@@ -264,6 +264,7 @@
   let themeTransitionGeneration = 0;
   let noteListTransitionGeneration = 0;
   let activeNoteListTransition = null;
+  let noteOpenRequest = 0;
   let folderActionPath = "";
   let folderActionInvoker = null;
   let folderArchivePendingPath = "";
@@ -2557,9 +2558,10 @@
       newButton.addEventListener("click", createPendingBlankNote);
     }
     newButton.hidden = state.showingArchive || !state.preferences.tabsEnabled || state.searchPage;
-    strip.replaceChildren(historyControls, track);
-    track.replaceChildren(tabList, newButton);
-    tabList.replaceChildren(highlight);
+    if (!historyControls.parentNode) strip.appendChild(historyControls);
+    if (!track.parentNode) strip.appendChild(track);
+    if (!tabList.parentNode) track.appendChild(tabList);
+    if (!newButton.parentNode) track.appendChild(newButton);
     historyControls.hidden = state.searchPage;
     $("note-history-back").disabled = state.noteHistory.index <= 0;
     $("note-history-forward").disabled = state.noteHistory.index < 0 || state.noteHistory.index >= state.noteHistory.recordNames.length - 1;
@@ -2595,72 +2597,81 @@
     if (notePage) notePage.removeAttribute("aria-labelledby");
     if (!state.preferences.tabsEnabled || state.searchPage) {
       if (notePane) notePane.classList.remove("has-open-tabs");
+      reconcileNoteChildren(tabList, [highlight]);
       return;
     }
     if (notePane) notePane.classList.add("has-open-tabs");
+    const existingGroups = new Map(Array.from(tabList.querySelectorAll(".note-tab-group"), group => [group.firstElementChild.dataset.recordName, group]));
+    const groups = [highlight];
     openNotes.forEach(function (note, index) {
-      const group = document.createElement("div");
-      group.className = "note-tab-group";
-      group.setAttribute("role", "presentation");
-      const tab = document.createElement("button");
-      tab.type = "button";
-      tab.className = "note-tab";
-      tab.id = "note-tab-" + index;
-      tab.dataset.recordName = note.recordName;
-      tab.setAttribute("role", "tab");
-      tab.setAttribute("aria-controls", "note-page");
+      let group = existingGroups.get(note.recordName);
+      if (!group) {
+        group = document.createElement("div");
+        group.className = "note-tab-group";
+        group.setAttribute("role", "presentation");
+        const tab = document.createElement("button");
+        tab.type = "button";
+        tab.className = "note-tab";
+        tab.dataset.recordName = note.recordName;
+        tab.setAttribute("role", "tab");
+        tab.setAttribute("aria-controls", "note-page");
+        const title = document.createElement("span");
+        title.className = "note-tab-title";
+        tab.appendChild(title);
+        tab.addEventListener("click", function () { openNote(note.recordName, { tabIntent: "activate" }); });
+        tab.addEventListener("auxclick", function (event) {
+          if (event.button !== 1) return;
+          event.preventDefault();
+          closeNoteTab(note.recordName).then(function (nextName) {
+            const focusName = nextName || state.selectedRecordName;
+            const nextTab = Array.from(strip.querySelectorAll('[role="tab"]')).find(function (item) { return item.dataset.recordName === focusName; });
+            if (nextTab) nextTab.focus();
+          });
+        });
+        tab.addEventListener("keydown", function (event) {
+          const tabs = Array.from(strip.querySelectorAll('[role="tab"]'));
+          const currentIndex = tabs.indexOf(tab);
+          let nextIndex = currentIndex;
+          if (event.key === "ArrowRight") nextIndex = (currentIndex + 1) % tabs.length;
+          else if (event.key === "ArrowLeft") nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+          else if (event.key === "Home") nextIndex = 0;
+          else if (event.key === "End") nextIndex = tabs.length - 1;
+          else return;
+          event.preventDefault();
+          const nextName = tabs[nextIndex].dataset.recordName;
+          openNote(nextName, { tabIntent: "activate" }).then(function () {
+            const nextTab = Array.from(strip.querySelectorAll('[role="tab"]')).find(function (item) { return item.dataset.recordName === nextName; });
+            if (nextTab) nextTab.focus();
+          });
+        });
+        const close = document.createElement("button");
+        close.type = "button";
+        close.className = "note-tab-close";
+        close.dataset.recordName = note.recordName;
+        close.title = "Close tab";
+        close.textContent = "×";
+        close.addEventListener("click", function () {
+          closeNoteTab(note.recordName).then(function (nextName) {
+            if (!nextName) return;
+            const nextTab = Array.from(strip.querySelectorAll('[role="tab"]')).find(function (item) { return item.dataset.recordName === nextName; });
+            if (nextTab) nextTab.focus();
+          });
+        });
+        group.append(tab, close);
+      }
+      const tab = group.firstElementChild;
       const active = note.recordName === state.selectedRecordName;
+      tab.id = "note-tab-" + index;
       group.classList.toggle("is-active", active);
       tab.setAttribute("aria-selected", String(active));
       tab.tabIndex = active ? 0 : -1;
-      const title = document.createElement("span");
-      title.className = "note-tab-title";
-      title.textContent = note.title || "Untitled";
-      tab.appendChild(title);
-      tab.addEventListener("click", function () { openNote(note.recordName, { tabIntent: "activate" }); });
-      tab.addEventListener("auxclick", function (event) {
-        if (event.button !== 1) return;
-        event.preventDefault();
-        closeNoteTab(note.recordName).then(function (nextName) {
-          const focusName = nextName || state.selectedRecordName;
-          const nextTab = Array.from(strip.querySelectorAll('[role="tab"]')).find(function (item) { return item.dataset.recordName === focusName; });
-          if (nextTab) nextTab.focus();
-        });
-      });
-      tab.addEventListener("keydown", function (event) {
-        const tabs = Array.from(strip.querySelectorAll('[role="tab"]'));
-        const currentIndex = tabs.indexOf(tab);
-        let nextIndex = currentIndex;
-        if (event.key === "ArrowRight") nextIndex = (currentIndex + 1) % tabs.length;
-        else if (event.key === "ArrowLeft") nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
-        else if (event.key === "Home") nextIndex = 0;
-        else if (event.key === "End") nextIndex = tabs.length - 1;
-        else return;
-        event.preventDefault();
-        const nextName = tabs[nextIndex].dataset.recordName;
-        openNote(nextName, { tabIntent: "activate" }).then(function () {
-          const nextTab = Array.from(strip.querySelectorAll('[role="tab"]')).find(function (item) { return item.dataset.recordName === nextName; });
-          if (nextTab) nextTab.focus();
-        });
-      });
-      const close = document.createElement("button");
-      close.type = "button";
-      close.className = "note-tab-close";
-      close.dataset.recordName = note.recordName;
-      close.setAttribute("aria-label", "Close note tab: " + (note.title || "Untitled"));
-      close.title = "Close tab";
-      close.textContent = "×";
-      close.addEventListener("click", function () {
-        closeNoteTab(note.recordName).then(function (nextName) {
-          if (!nextName) return;
-          const nextTab = Array.from(strip.querySelectorAll('[role="tab"]')).find(function (item) { return item.dataset.recordName === nextName; });
-          if (nextTab) nextTab.focus();
-        });
-      });
-      group.append(tab, close);
-      tabList.appendChild(group);
+      const title = note.title || "Untitled";
+      if (tab.firstElementChild.textContent !== title) tab.firstElementChild.textContent = title;
+      group.lastElementChild.setAttribute("aria-label", "Close note tab: " + title);
+      groups.push(group);
       if (notePage && active) notePage.setAttribute("aria-labelledby", tab.id);
     });
+    reconcileNoteChildren(tabList, groups);
     track.classList.toggle("is-overflowing", track.scrollWidth > track.clientWidth + 1);
     const emphasis = track.querySelector(".note-tab-group:focus-within") || track.querySelector(".note-tab-group:hover") || track.querySelector(".note-tab-group.is-active");
     moveNoteTabHighlight(track, emphasis);
@@ -7653,7 +7664,7 @@
     $("rich-editor").replaceChildren(message);
   }
 
-  function selectNote(note) {
+  function selectNote(note, listUnchanged) {
     window.clearTimeout(state.proofreadingTimer);
     window.clearTimeout(state.capitalizationContextTimer);
     window.clearTimeout(state.capitalizationContextTimeout);
@@ -7690,12 +7701,12 @@
       renderAccountGreeting();
       return;
     }
+    const previousTitle = note.title;
     useWarmPreviewBody(note);
     state.selectedRecord = note.record;
     state.selectedRecordName = note.recordName;
     applyNoteFontStyle(note);
     registerOpenNote(note);
-    renderOpenNoteTabs();
     $("note-actions-button").hidden = Boolean(state.searchPage);
     state.dirty = false;
     state.bodyDirty = false;
@@ -7742,9 +7753,8 @@
         state.selectedRecord = note.record;
         $("note-title").value = note.title === "Untitled" && !note.body ? "" : note.title;
         rememberSyncBaseline(note.recordName, { title: note.title, body: note.editorBody || "" });
-        createEditor(note.editorBody);
         $("note-title").readOnly = false;
-        revealRecoveredDraft(note);
+        if (!revealRecoveredDraft(note)) createEditor(note.editorBody);
         renderNotes();
       }).catch(function () {
         if (session !== state.accountSession || state.selectedRecordName !== recordName || !loading.isConnected) return;
@@ -7754,26 +7764,26 @@
       if (!state.noteSaveFlights.has(note.recordName)) {
         rememberSyncBaseline(note.recordName, { title: note.title, body: note.editorBody || "" });
       }
-      createEditor(note.editorBody);
-      revealRecoveredDraft(note);
+      if (!revealRecoveredDraft(note)) createEditor(note.editorBody);
     }
     if (window.matchMedia("(max-width: 760px)").matches) frame.classList.add("mobile-note-open", "mobile-editor-open");
-    renderNotes();
+    if (listUnchanged && (previousTitle === note.title || noteSorting.dateFieldFor(state.preferences.noteSortOrder))) {
+      renderOpenNoteTabs();
+      updatePreviewRow(note.recordName);
+      applyListCursor();
+    } else renderNotes();
     renderAccountGreeting();
   }
 
-  async function prepareEditorNavigation(useBackgroundSave) {
+  async function prepareEditorNavigation() {
     const recordName = state.selectedRecordName;
     const saves = state.noteSaveFlights.get(recordName) || [];
-    if (useBackgroundSave && !state.pendingEditFlush && saves.length <= 1) {
-      if (!state.dirty) {
-        if (!saves.length || sameSyncDocument(draftFor(recordName), saves[0])) return true;
-      } else if (!saves.length) {
-        persistCurrentDraft();
-        if (sameSyncDocument(draftFor(recordName), editorDraftParts())) {
-          flushSave().catch(function () {});
-          return true;
-        }
+    if (!state.dirty && (!saves.length || sameSyncDocument(draftFor(recordName), saves[saves.length - 1]))) return true;
+    if (state.dirty && state.pendingEditFlush?.recordName !== recordName) {
+      persistCurrentDraft();
+      if (sameSyncDocument(draftFor(recordName), editorDraftParts())) {
+        flushSave().catch(function () {});
+        return true;
       }
     }
     await flushSave();
@@ -7783,6 +7793,7 @@
   }
 
   async function openNote(recordName, options) {
+    const request = ++noteOpenRequest;
     const tabIntent = options && options.tabIntent === "new" ? "new" : "replace";
     const session = state.accountSession;
     state.restoreHiddenNoteName = "";
@@ -7794,32 +7805,34 @@
       applyListCursor(); return true;
     }
     try {
-      await state.noteStyleSavePromise.catch(function () {});
-      const target = state.notes.find(function (item) { return item.recordName === recordName; });
-      if (!(await prepareEditorNavigation(noteBodyLoaded(target)))) return false;
+      if (!(await prepareEditorNavigation())) return false;
       const hasSavedLibrary = state.paintedFromCache && state.cacheKey;
-      if (session !== state.accountSession || state.accountCacheSuspended || (!state.database && !hasSavedLibrary)) return false;
+      if (request !== noteOpenRequest || session !== state.accountSession || state.accountCacheSuspended || (!state.database && !hasSavedLibrary)) return false;
       const note = state.notes.find(function (item) { return item.recordName === recordName; });
       if (!note) return false;
       prepareNoteTabOpen(recordName, tabIntent);
       if (!options || !options.skipHistory) recordNoteHistory(recordName);
-      selectNote(note);
+      selectNote(note, !state.skipNextListTransition);
       return true;
     } catch (error) { showToast(readableError(error), true); }
     return false;
   }
 
   async function closeNoteTab(recordName) {
-    const index = state.openNoteTabs.indexOf(recordName);
+    let index = state.openNoteTabs.indexOf(recordName);
     if (index < 0) return "";
+    const session = state.accountSession;
+    if (state.selectedRecordName === recordName || state.activeNoteTabName === recordName) {
+      try { if (!(await prepareEditorNavigation())) return ""; }
+      catch (error) { showToast(readableError(error), true); return ""; }
+      if (session !== state.accountSession) return "";
+      index = state.openNoteTabs.indexOf(recordName);
+      if (index < 0) return "";
+    }
     const wasActive = state.selectedRecordName === recordName || state.activeNoteTabName === recordName;
     const nextName = wasActive ? (state.openNoteTabs[index + 1] || state.openNoteTabs[index - 1] || "") : "";
-    if (wasActive) {
-      try { await flushSave(); }
-      catch (error) { showToast(readableError(error), true); return ""; }
-    }
     const pendingNote = state.notes.find(function (note) { return note.recordName === recordName; });
-    if (state.pendingNewNoteRecords.has(recordName) && pendingNote && pendingNote.title === "Untitled" && !String(pendingNote.editorBody || "")) {
+    if (state.pendingNewNoteRecords.has(recordName) && !state.noteSaveFlights.has(recordName) && pendingNote && pendingNote.title === "Untitled" && !String(pendingNote.editorBody || "")) {
       state.pendingNewNoteRecords.delete(recordName);
       state.pendingNewNoteNavigation.delete(recordName);
       state.records.delete(recordName);
@@ -10530,6 +10543,7 @@
       }
       try {
         rememberPendingEditBaseline(edit);
+        state.pendingEditFlush.recordName = edit.recordName;
         await saveRecord(based, edit.body);
         if (!accountSessionCurrent(session)) return;
         const submitted = recoveredEditDocument(edit);
@@ -10553,6 +10567,8 @@
           continue;
         }
         showSaveProblem(saveProblemMessage(error), edit.recordName);
+      } finally {
+        if (state.pendingEditFlush?.session === session) state.pendingEditFlush.recordName = null;
       }
     }
   }
@@ -10575,7 +10591,6 @@
       showSaveProblem("This note changed in iCloud. Arbor kept your edits on this browser.", recordName);
       return state.savePromise.catch(function () {});
     }
-    const body = currentMarkdown();
     const isFirstSaveForNewNote = state.pendingNewNoteRecords.has(recordName);
     const session = state.accountSession;
     const parts = editorDraftParts();
@@ -10588,12 +10603,35 @@
     state.dirty = false;
     const noteSaveFlights = state.noteSaveFlights;
     const flights = noteSaveFlights.get(recordName) || [];
+    const previous = flights[flights.length - 1];
+    if (previous?.generation === generation && !previous.started && !previous.operationContext && !operationContext) {
+      // Keep the newest editor snapshot if the previous one has yet to start.
+      previous.title = parts.title;
+      previous.body = parts.body;
+      return state.savePromise;
+    }
+    parts.generation = generation;
+    parts.operationContext = operationContext;
     flights.push(parts);
     noteSaveFlights.set(recordName, flights);
     state.saveFlightCount += 1;
     state.savePromise = state.savePromise.catch(function () {}).then(async function () {
       try {
         if (generation !== state.saveGeneration) return;
+        parts.started = true;
+        let documentToSave = parts;
+        // An earlier write may have merged remote text while this edit was queued.
+        if (previous?.blocked || (previous?.savedDocument && !sameSyncDocument(previous, previous.savedDocument))) {
+          const rebased = previous.blocked ? { conflict: true } : noteSync.mergeDocument(previous, parts, previous.savedDocument);
+          if (rebased.conflict) {
+            parts.blocked = true;
+            state.recoveredEditNames.add(recordName);
+            const error = new Error("A later edit overlaps with a change from another device. Arbor kept your latest text as a local draft.");
+            error.arborPreservedDraft = true;
+            throw error;
+          }
+          documentToSave = rebased.merged;
+        }
         const selectedNote = state.notes.find(function (note) { return note.recordName === recordName; });
         const nativeSchema = operationContext ? operationContext.nativeSchema : state.nativeSchema;
         if (nativeSchema && selectedNote) {
@@ -10607,15 +10645,18 @@
         // save finished. Once that save is stored, use its tag. The snapshot
         // from when this save was scheduled is only a fallback for a pending
         // edit that still names the pre-save revision.
-        const latest = pendingNow
+        const latest = previous?.savedRecord || (pendingNow
           ? (recordForPendingEdit(liveRecord, pendingNow) || basedRecord)
-          : (liveRecord || basedRecord);
-        rememberPendingEditBaseline(pendingNow);
+          : (liveRecord || basedRecord));
+        if (previous?.savedDocument) rememberSyncBaseline(recordName, previous.savedDocument);
+        else rememberPendingEditBaseline(pendingNow);
+        const body = saveBodyForDocument(documentToSave, latest);
         const submittedDocument = documentForSaveBody(body, latest);
         const saved = await saveRecord(latest, body, undefined, null, undefined, operationContext);
         if (superseded()) return;
         const savedDocument = state.syncBaselines.get(recordName) || submittedDocument;
-        adoptSavedPendingBase(recordName, saved, savedDocument);
+        parts.savedRecord = saved;
+        parts.savedDocument = savedDocument;
         const savedMarkdown = state.nativeSchema ? savedDocument.body : savedDocument.title + "\n\n" + savedDocument.body;
         rememberRecordBody(recordName, savedMarkdown, session);
         const active = state.selectedRecordName === recordName;
@@ -10623,12 +10664,15 @@
         const pendingDocument = recoveredEditDocument(pendingEditFor(recordName));
         const newerDraft = (storedDraft && !sameSyncDocument(storedDraft, parts)) ||
           (pendingDocument && !sameSyncDocument(pendingDocument, parts));
+        const documentChanged = !sameSyncDocument(parts, savedDocument);
+        if (!newerDraft || !documentChanged) adoptSavedPendingBase(recordName, saved, savedDocument);
+        const queuedFollowUp = flights.length > 1;
         let newerEdit = active && state.dirty;
-        if (active && !newerEdit && !sameSyncDocument(submittedDocument, savedDocument)) {
+        if (active && !queuedFollowUp && !newerEdit && documentChanged) {
           replaceActiveEditorDocument(recordName, savedDocument);
-        } else if (newerEdit && !sameSyncDocument(submittedDocument, savedDocument)) {
+        } else if (newerEdit && !queuedFollowUp && documentChanged) {
           const currentDocument = editorDraftParts();
-          const combined = noteSync.mergeDocument(submittedDocument, currentDocument, savedDocument);
+          const combined = noteSync.mergeDocument(parts, currentDocument, savedDocument);
           if (!combined.conflict) {
             replaceActiveEditorDocument(recordName, combined.merged);
             state.dirty = true;
@@ -10636,10 +10680,12 @@
             state.editorHistoryBaseline = captureEditorHistorySnapshot({ editorBodyChanged: true });
             rememberSyncBaseline(recordName, savedDocument);
             persistCurrentDraft();
+            adoptSavedPendingBase(recordName, saved, savedDocument);
+            rememberPendingEdit(recordName, currentMarkdown());
             window.clearTimeout(state.saveTimer);
             state.saveTimer = window.setTimeout(function () { flushSave().catch(function () {}); }, 350);
           } else {
-            rememberSyncBaseline(recordName, submittedDocument);
+            state.recoveredEditNames.add(recordName);
             state.pendingRemoteRecords.set(recordName, saved);
             persistCurrentDraft();
             showSaveProblem("A later edit overlaps with a change from another device. Arbor saved the earlier merge to iCloud and kept your latest text as a local draft.", recordName);
@@ -10678,19 +10724,19 @@
           }
           scheduleLibraryCacheWrite();
         }
-        if (!newerEdit && !newerDraft) {
+        if (!newerEdit && !newerDraft && !queuedFollowUp) {
           clearDraft(recordName);
           dropPendingEdit(recordName);
         }
         if (state.selectedRecordName === recordName) {
           state.selectedRecord = saved;
-          if (!newerEdit) state.bodyDirty = false;
+          if (!newerEdit && !queuedFollowUp) state.bodyDirty = false;
           const updated = state.notes.find(function (note) { return note.recordName === recordName; });
           if (updated) {
             advanceSemanticRevision(updated);
             renderNoteDate(updated);
           }
-          if (!state.dirty) {
+          if (!state.dirty && !queuedFollowUp) {
             hideDraftBanner();
             state.draftBaseline = null;
             clearSaveProblem(recordName);
@@ -10752,7 +10798,7 @@
     const session = state.accountSession;
     const navigationBefore = navigationSnapshot();
     try {
-      if (!(await prepareEditorNavigation(true))) return;
+      if (!(await prepareEditorNavigation())) return;
       if (!accountSessionCurrent(session)) return;
       const id = crypto.randomUUID().toUpperCase();
       const recordName = state.nativeSchema ? "CD_CapturedNote_" + id : "Note-" + id;

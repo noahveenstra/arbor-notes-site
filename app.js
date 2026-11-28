@@ -2338,11 +2338,7 @@
   }
 
   function renderNoteSelectionResult() {
-    const status = $("note-selection-result");
-    const visible = Boolean(noteSelectionOperation?.optimisticArchive && state.noteSelectionResult);
-    status.classList.toggle("sr-only", !visible);
-    status.classList.toggle("note-selection-progress", visible);
-    status.textContent = state.noteSelectionResult;
+    $("note-selection-result").textContent = state.noteSelectionResult;
   }
 
   function syncListCursor(visible) {
@@ -12089,7 +12085,7 @@
 
   const ARCHIVE_BATCH_SIZE = 100;
 
-  async function archiveSelectedBatch(recordNames, batch, progress) {
+  async function archiveSelectedBatch(recordNames, batch) {
     const zoneID = batch.nativeSchema ? batch.nativeZoneID : cloudKitWebZone.ARBOR_WEB_ZONE_ID;
     const database = batch.database;
     const client = typeof database.updateMetadataRecords === "function" ? null : noteMetadataClient(batch);
@@ -12147,7 +12143,6 @@
           results.push({ recordName: recordName, status: "failed", error: readableError(error) });
         }
       }
-      if (isCurrent()) progress(results.length);
     }
     if (!noteMetadataAccountContextCurrent(batch) || !confirmed.length) return results;
 
@@ -12218,8 +12213,8 @@
     const recordNames = captured.selectedIds.slice();
     if (!recordNames.length || !batch.database || state.noteSelectionBusy || !noteSelectionBatchContextCurrent(batch)) return;
     const originalNotes = new Map(state.notes.map(function (note) { return [note.recordName, note.title]; }));
-    let completed = 0;
-    const operation = beginNoteSelectionOperation(batch, action.label + " 0 of " + recordNames.length + " notes…", action.applyBatch);
+    const status = action.applyBatch ? "" : action.label + " 0 of " + recordNames.length + " notes…";
+    const operation = beginNoteSelectionOperation(batch, status, action.applyBatch);
     if (!operation) return;
     if (operation.optimisticArchive) {
       state.pendingArchiveIDs = new Set(recordNames);
@@ -12241,22 +12236,22 @@
       if (state.dirty || state.saveFlightCount > 0) {
         throw new Error("Your latest edit is still on this browser. Sync it before changing selected notes.");
       }
-      const progress = function (count) {
-        state.noteSelectionResult = action.label + " " + count + " of " + recordNames.length + " notes…";
-        renderNoteSelectionResult();
-      };
       if (action.applyBatch) {
         // Let a previously started change-feed refresh settle before collecting revisions.
         await state.realtimeSyncPromise;
         if (!noteSelectionBatchContextCurrent(batch)) return;
-        results = await action.applyBatch(recordNames, batch, progress);
+        results = await action.applyBatch(recordNames, batch);
       } else {
+        let completed = 0;
         results = await runSnapshotBatch(recordNames, async function (recordName) {
           if (!noteSelectionBatchContextCurrent(batch)) return { ok: false, error: "The account or source collection changed." };
           const note = state.notes.find(function (item) { return item.recordName === recordName; });
           if (!note) return { ok: false, error: "The note is no longer available in this account." };
           const result = await action.apply(recordName, note, batch);
-          if (noteSelectionBatchContextCurrent(batch)) progress(++completed);
+          if (noteSelectionBatchContextCurrent(batch)) {
+            state.noteSelectionResult = action.label + " " + ++completed + " of " + recordNames.length + " notes…";
+            renderNoteSelectionResult();
+          }
           return result;
         }, function () {
           return noteSelectionBatchContextCurrent(batch);
@@ -12288,15 +12283,19 @@
         applyListCursor();
       }
 
-      const target = destinationLabel ? " to " + destinationLabel : " to Archive";
-      summary = action.successLabel + " " + successful.length + " of " + recordNames.length + " selected notes" + target + ".";
-      if (unchanged.length) summary += " " + unchanged.length + " were already there.";
-      if (failed.length) summary += " " + failed.length + " failed and remain available.";
-      if (skipped.length) summary += " " + skipped.length + " were not attempted after the account or folder scope changed.";
+      if (operation.optimisticArchive) {
+        if (failed.length === 1) summary = "1 note couldn't be archived and is back in the list.";
+        if (failed.length > 1) summary = failed.length + " notes couldn't be archived and are back in the list.";
+      } else {
+        summary = action.successLabel + " " + successful.length + " of " + recordNames.length + " selected notes to " + destinationLabel + ".";
+        if (unchanged.length) summary += " " + unchanged.length + " were already there.";
+        if (failed.length) summary += " " + failed.length + " failed and remain available.";
+        if (skipped.length) summary += " " + skipped.length + " were not attempted after the account or folder scope changed.";
+      }
       summaryIsError = Boolean(failed.length || skipped.length);
     } catch (error) {
       if (noteSelectionBatchContextCurrent(batch)) {
-        summary = action.successLabel + " failed: " + readableError(error);
+        summary = (operation.optimisticArchive ? "Archive" : action.successLabel) + " failed: " + readableError(error);
         summaryIsError = true;
       }
     } finally {
@@ -12409,10 +12408,8 @@
       return;
     }
     await performSelectedNoteBatch({
-      label: "Archiving",
-      successLabel: "Archived",
       applyBatch: archiveSelectedBatch
-    }, "Archive", batch);
+    }, null, batch);
   }
 
   async function restoreArchivedNote(recordName) {

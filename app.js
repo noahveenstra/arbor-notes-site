@@ -13357,8 +13357,8 @@
   function closeNoteActions(restoreFocus) {
     const menu = $("note-action-menu");
     if (menu) setMotionVisibility(menu, false);
-    setMotionVisibility($("note-context-menu"), false);
     closeFolderSubmenu(false);
+    setMotionVisibility($("note-context-menu"), false);
     const trigger = $("note-actions-button");
     if (trigger) trigger.setAttribute("aria-expanded", String(Boolean($("about-note-panel") && $("about-note-panel").classList.contains("is-open"))));
     document.querySelectorAll(".note-row[aria-expanded='true']").forEach(function (row) { row.setAttribute("aria-expanded", "false"); });
@@ -13406,6 +13406,7 @@
   function closeFolderSubmenu(restoreFocus) {
     const submenu = $("note-folder-submenu");
     if (submenu) setMotionVisibility(submenu, false);
+    coverNoteContextMenu(false);
     const trigger = $("context-move-folder");
     if (trigger) {
       trigger.setAttribute("aria-expanded", "false");
@@ -13416,7 +13417,24 @@
     }
   }
 
-  function positionFolderSubmenu() {
+  function coverNoteContextMenu(covered) {
+    const menu = $("note-context-menu");
+    if (!menu || menu.classList.contains("is-covered") === covered) return;
+    menu.classList.toggle("is-covered", covered);
+    menu.inert = covered;
+    menu.setAttribute("aria-hidden", String(covered));
+  }
+
+  function positionNoteContextMenu(menu, clientX, clientY) {
+    const zoom = Number.parseFloat(getComputedStyle(document.body).zoom) || 1;
+    const inset = 12;
+    const x = clientX ?? (Number.parseFloat(menu.style.left) || 0) * zoom;
+    const y = clientY ?? (Number.parseFloat(menu.style.top) || 0) * zoom;
+    menu.style.left = Math.max(inset, Math.min(x, window.innerWidth - menu.offsetWidth * zoom - inset)) / zoom + "px";
+    menu.style.top = Math.max(inset, Math.min(y, window.innerHeight - menu.offsetHeight * zoom - inset)) / zoom + "px";
+  }
+
+  function positionFolderSubmenu(allowReplace = true) {
     const menu = $("note-context-menu");
     const trigger = $("context-move-folder");
     const submenu = $("note-folder-submenu");
@@ -13425,42 +13443,42 @@
     const menuLeft = (Number.parseFloat(menu.style.left) || 0) * zoom;
     const menuTop = (Number.parseFloat(menu.style.top) || 0) * zoom;
     const menuWidth = menu.offsetWidth * zoom;
-    const menuHeight = menu.offsetHeight * zoom;
-    const triggerTop = menuTop + trigger.offsetTop * zoom;
+    const triggerTop = menuTop + (trigger.offsetTop - menu.scrollTop) * zoom;
     const width = submenu.offsetWidth * zoom;
-    const height = submenu.offsetHeight * zoom;
-    const gap = 9;
-    let left;
-    let top;
+    const gap = 10;
+    const inset = 12;
     const leftOption = menuLeft - width - gap;
     const rightOption = menuLeft + menuWidth + gap;
-    const canPlaceLeft = leftOption >= 8;
-    const canPlaceRight = rightOption + width <= window.innerWidth - 8;
-    if (!canPlaceLeft && !canPlaceRight) {
-      submenu.dataset.placement = "below";
-      left = Math.max(8, Math.min(menuLeft, window.innerWidth - width - 8));
-      top = menuTop + menuHeight + gap;
-      if (top + height > window.innerHeight - 8) top = menuTop - height - gap;
-    } else {
-      submenu.dataset.placement = "side";
-      left = canPlaceRight ? rightOption : leftOption;
-      top = triggerTop;
-    }
-    left = Math.max(8, Math.min(left, window.innerWidth - width - 8));
-    top = Math.max(8, Math.min(top, window.innerHeight - height - 8));
+    const canPlaceLeft = leftOption >= inset;
+    const canPlaceRight = rightOption + width <= window.innerWidth - inset;
+    const replace = window.matchMedia("(any-pointer: coarse)").matches || (!canPlaceLeft && !canPlaceRight);
+    if (replace && !allowReplace) return false;
+    submenu.dataset.placement = replace ? "replace" : "side";
+    $("context-folder-back").hidden = !replace;
+    const height = submenu.offsetHeight * zoom;
+    const left = Math.max(inset, Math.min(replace ? menuLeft : (canPlaceRight ? rightOption : leftOption), window.innerWidth - width - inset));
+    const top = Math.max(inset, Math.min(replace ? menuTop : triggerTop, window.innerHeight - height - inset));
     submenu.style.left = left / zoom + "px";
     submenu.style.top = top / zoom + "px";
+    const moveFocus = replace && menu.contains(document.activeElement);
+    coverNoteContextMenu(replace);
+    if (moveFocus) $("context-folder-back").focus({ preventScroll: true });
+    return true;
   }
 
   function openFolderSubmenu(focusFirst) {
     const trigger = $("context-move-folder");
     const submenu = $("note-folder-submenu");
     if (!trigger || trigger.hidden || !submenu || $("note-context-menu").hidden) return;
+    if (!focusFirst && window.matchMedia("(any-pointer: coarse)").matches) return;
     trigger.setAttribute("aria-expanded", "true");
     setMotionVisibility(submenu, true);
-    positionFolderSubmenu();
+    if (!positionFolderSubmenu(focusFirst)) {
+      closeFolderSubmenu(false);
+      return;
+    }
     if (focusFirst) {
-      const first = submenu.querySelector('[role="menuitem"]');
+      const first = submenu.querySelector('[role="menuitem"]:not([hidden])');
       if (first) first.focus();
     }
   }
@@ -13649,7 +13667,8 @@
       leafNames.set(name, (leafNames.get(name) || 0) + 1);
     });
     const rootDestination = selected ? '<button class="note-folder-item" type="button" role="menuitem" tabindex="-1" data-folder-path=""><span>All Notes</span></button>' : "";
-    submenu.innerHTML = rootDestination + (folders.length ? folders.map(function (folder) {
+    const back = '<button class="context-menu-item" id="context-folder-back" type="button" role="menuitem" tabindex="-1" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"></path></svg><span>Back to Note Actions</span></button>';
+    submenu.innerHTML = back + rootDestination + (folders.length ? folders.map(function (folder) {
       const descendants = folder.path + "/";
       const count = state.notes.filter(function (candidate) {
         return !isArchived(candidate.record) && (candidate.folderPath === folder.path || candidate.folderPath.indexOf(descendants) === 0);
@@ -13662,17 +13681,14 @@
     }).join("") : selected ? "" : '<div class="note-folder-empty">No folders yet.</div>');
     setMotionVisibility(submenu, false);
     setMotionVisibility(menu, true);
-    const zoom = Number.parseFloat(getComputedStyle(document.body).zoom) || 1;
-    const width = menu.offsetWidth;
-    const height = menu.offsetHeight;
-    const maxLeft = Math.max(8, window.innerWidth / zoom - width - 8);
-    const maxTop = Math.max(8, window.innerHeight / zoom - height - 8);
-    menu.style.left = Math.max(8, Math.min(maxLeft, Number(clientX || 8) / zoom)) + "px";
-    menu.style.top = Math.max(8, Math.min(maxTop, Number(clientY || 8) / zoom)) + "px";
+    menu.scrollTop = 0;
+    positionNoteContextMenu(menu, clientX, clientY);
     const row = document.getElementById("note-row-" + String(recordName).replace(/[^A-Za-z0-9_-]/g, ""));
     if (row) row.setAttribute("aria-expanded", "true");
-    const first = menu.querySelector('[role="menuitem"]:not([hidden])');
+    const first = menu.querySelector('[role="menuitem"]:not([hidden]):not(:disabled)');
+    if (first === folderButton) folderButton.dataset.suppressOpenOnFocus = "true";
     if (first) first.focus({ preventScroll: true });
+    delete folderButton.dataset.suppressOpenOnFocus;
   }
 
   function archiveTargetName() {
@@ -14086,7 +14102,9 @@
       closeNoteActions();
       if (recordName) openNote(recordName, { tabIntent: state.preferences.tabsEnabled ? "new" : "replace" });
     });
-    $("context-move-folder").addEventListener("pointerenter", function () { openFolderSubmenu(false); });
+    $("context-move-folder").addEventListener("pointerenter", function (event) {
+      if (event.pointerType !== "touch") openFolderSubmenu(false);
+    });
     $("context-move-folder").addEventListener("focus", function () {
       if (this.dataset.suppressOpenOnFocus === "true") {
         delete this.dataset.suppressOpenOnFocus;
@@ -14094,13 +14112,7 @@
       }
       openFolderSubmenu(false);
     });
-    $("context-move-folder").addEventListener("click", function () {
-      if ($("note-folder-submenu").hidden) openFolderSubmenu(true);
-      else {
-        const first = $("note-folder-submenu").querySelector('[role="menuitem"]');
-        if (first) first.focus();
-      }
-    });
+    $("context-move-folder").addEventListener("click", function () { openFolderSubmenu(true); });
     $("note-context-menu").addEventListener("pointerover", function (event) {
       if (event.target.closest("#context-move-folder")) return;
       const pointerMoved = event.movementX !== 0 || event.movementY !== 0;
@@ -14130,6 +14142,10 @@
       }
     });
     $("note-folder-submenu").addEventListener("click", function (event) {
+      if (event.target.closest("#context-folder-back")) {
+        closeFolderSubmenu(true);
+        return;
+      }
       const folder = event.target.closest("[data-folder-path]");
       if (!folder) return;
       const recordName = state.actionMenuRecordName;
@@ -14172,14 +14188,7 @@
         if (!$("folder-move-submenu").hidden) positionFolderMoveSubmenu();
       }
       if (!$("note-context-menu").hidden) {
-        const menu = $("note-context-menu");
-        const width = menu.offsetWidth;
-        const height = menu.offsetHeight;
-        const zoom = Number.parseFloat(getComputedStyle(document.body).zoom) || 1;
-        const maxLeft = Math.max(8, window.innerWidth / zoom - width - 8);
-        const maxTop = Math.max(8, window.innerHeight / zoom - height - 8);
-        menu.style.left = Math.min(maxLeft, Number.parseFloat(menu.style.left) || 8) + "px";
-        menu.style.top = Math.min(maxTop, Number.parseFloat(menu.style.top) || 8) + "px";
+        positionNoteContextMenu($("note-context-menu"));
         if (!$("note-folder-submenu").hidden) positionFolderSubmenu();
       }
     });

@@ -295,6 +295,55 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 .note-folder-item:hover, .note-folder-item:focus-visible { background: color-mix(in srgb, var(--label) 10%, var(--surface-control)); outline: none; }
 .note-folder-item-count { flex: 0 0 auto; color: var(--secondary-label); font: 500 var(--text-footnote-size)/1.2 var(--font-sans); }
 .note-folder-empty { padding: var(--space-2); color: var(--secondary-label); font-size: var(--text-subheadline-size); }
+#note-context-menu { gap: 0; overflow-y: auto; }
+.note-context-group { display: flex; flex-direction: column; gap: var(--space-1); flex: 0 0 auto; }
+.note-context-group:not(:has(> button:not([hidden]))) { display: none; }
+.note-context-group:has(> button:not([hidden])) ~ .note-context-group:has(> button:not([hidden])) {
+  margin-top: var(--space-2);
+  padding-top: var(--context-group-padding, var(--space-1));
+  border-top: 1px solid var(--separator);
+}
+#note-context-menu.is-covered { visibility: hidden; }
+#note-folder-submenu .note-folder-item { flex-shrink: 0; }
+#note-folder-submenu .note-folder-item > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+#context-folder-back { justify-content: flex-start; flex-shrink: 0; font-weight: 600; }
+@media (any-pointer: coarse), (min-width: 768px) and (max-width: 1200px) {
+  #note-context-menu { --context-group-padding: var(--space-2); }
+  #note-context-menu, #note-folder-submenu {
+    width: min(24rem, calc((100vw - 24px) / .75));
+    max-height: min(38rem, calc((100dvh - 24px) / .75));
+    padding: var(--space-3);
+    border-radius: var(--radius-xl);
+    overscroll-behavior: contain;
+  }
+  #note-context-menu .context-menu-item,
+  #note-folder-submenu .context-menu-item,
+  #note-folder-submenu .note-folder-item {
+    min-height: calc(var(--hit-touch) / .75);
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-md);
+    font-size: 1.25rem;
+    line-height: 1.25;
+  }
+  #note-context-menu .note-context-summary {
+    padding: var(--space-2) var(--space-3) var(--space-3);
+    font-size: 1.1rem;
+    font-weight: 600;
+  }
+  #note-folder-submenu .note-folder-item-count { font-size: 1rem; }
+  #note-folder-submenu[data-placement="replace"] {
+    gap: var(--space-1);
+    border-color: var(--separator);
+    background: var(--surface-editor);
+  }
+  #note-folder-submenu[data-placement="replace"] .note-folder-item:hover,
+  #note-folder-submenu[data-placement="replace"] .note-folder-item:focus-visible { background: var(--surface-control); }
+  #context-folder-back {
+    margin-bottom: var(--space-1);
+    border-bottom: 1px solid var(--separator);
+    border-radius: 0;
+  }
+}
 .back-button { display: none; }
 
 .folder-dialog, .quick-dialog { color: var(--ink); background: var(--modal); }

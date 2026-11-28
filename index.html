@@ -34,7 +34,7 @@
   <link rel="preload" href="./vendor/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./fonts.css?v=arb-21-109-geist-fonts-20261120-a">
   <link rel="stylesheet" href="./styles.css?v=arb-237-preparation-progress-20261128-a">
-  <link rel="stylesheet" href="./ui.css?v=arb-238-inline-preview-time-20261128-a">
+  <link rel="stylesheet" href="./ui.css?v=arb-239-tablet-context-menu-20261128-a">
   <link rel="stylesheet" href="./pwa.css?v=arb-94-update-action-20261119-a">
   <link rel="stylesheet" href="./shortcuts.css?v=arb-62-transparency-20261126-a">
   <script src="./cloudkit-config.js?v=cloudkit-20261124-production-b" data-required-global="ARBOR_CLOUDKIT_CONFIG"></script>
@@ -55,7 +55,7 @@
   <script src="./search-logic.js?v=arb-related-margin-20261125-a" data-required-global="ArborSearchLogic" defer></script>
   <script src="./note-sync.js?v=arb-214-remote-deletions-20261126-a" data-required-global="ArborNoteSync" defer></script>
   <script src="./launch-library.js?v=arb-214-save-conflict-20261126-a" data-required-global="ArborLaunchLibrary" defer></script>
-  <script src="./app-bootstrap.js?v=arb-238-inline-preview-time-20261128-a" defer></script>
+  <script src="./app-bootstrap.js?v=arb-239-tablet-context-menu-20261128-a" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -272,23 +272,29 @@ Try replacing this example with something you want to remember.</textarea>
     </div>
     <div class="note-context-menu" id="note-context-menu" role="menu" aria-label="Note actions" aria-hidden="true" hidden inert>
       <div class="note-context-summary" id="note-selection-summary" role="presentation" hidden></div>
-      <button class="context-menu-item" id="context-open-note" type="button" role="menuitem" tabindex="-1">
-        <span>Open Note</span>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 5h6v6M19 5 9 15"></path></svg>
-      </button>
-      <button class="context-menu-item" id="context-move-folder" type="button" role="menuitem" tabindex="-1" aria-haspopup="menu" aria-controls="note-folder-submenu" aria-expanded="false">
-        <span>Move to Folder</span>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"></path></svg>
-      </button>
-      <button class="context-menu-item" id="context-archive-note" type="button" role="menuitem" tabindex="-1" aria-label="Move note to Archive">
-        <span>Move to Archive</span>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"></path></svg>
-      </button>
-      <button class="context-menu-item" id="context-select-note" type="button" role="menuitem" tabindex="-1">Select</button>
-      <button class="context-menu-item" id="note-selection-new-folder" type="button" role="menuitem" tabindex="-1" hidden>New Folder with Selection</button>
-      <button class="context-menu-item" id="note-selection-delete" type="button" role="menuitem" tabindex="-1" hidden>Move to Archive</button>
-      <button class="context-menu-item" id="note-selection-select-all" type="button" role="menuitem" tabindex="-1" hidden>Select All</button>
-      <button class="context-menu-item" id="note-selection-done" type="button" role="menuitem" tabindex="-1" hidden>Done Selecting</button>
+      <div class="note-context-group" role="group">
+        <button class="context-menu-item" id="context-open-note" type="button" role="menuitem" tabindex="-1">
+          <span>Open Note</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 5h6v6M19 5 9 15"></path></svg>
+        </button>
+      </div>
+      <div class="note-context-group" role="group">
+        <button class="context-menu-item" id="context-move-folder" type="button" role="menuitem" tabindex="-1" aria-haspopup="menu" aria-controls="note-folder-submenu" aria-expanded="false">
+          <span>Move to Folder</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg>
+        </button>
+        <button class="context-menu-item" id="context-archive-note" type="button" role="menuitem" tabindex="-1" aria-label="Move note to Archive">
+          <span>Move to Archive</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"></path></svg>
+        </button>
+        <button class="context-menu-item" id="note-selection-new-folder" type="button" role="menuitem" tabindex="-1" hidden>New Folder with Selection</button>
+        <button class="context-menu-item" id="note-selection-delete" type="button" role="menuitem" tabindex="-1" hidden>Move to Archive</button>
+      </div>
+      <div class="note-context-group" role="group">
+        <button class="context-menu-item" id="context-select-note" type="button" role="menuitem" tabindex="-1">Select</button>
+        <button class="context-menu-item" id="note-selection-select-all" type="button" role="menuitem" tabindex="-1" hidden>Select All</button>
+        <button class="context-menu-item" id="note-selection-done" type="button" role="menuitem" tabindex="-1" hidden>Done Selecting</button>
+      </div>
     </div>
     <div class="note-folder-submenu" id="note-folder-submenu" role="menu" aria-label="Folders" aria-hidden="true" hidden inert></div>
     <div class="note-context-menu folder-context-menu" id="folder-context-menu" role="menu" aria-label="Folder actions" aria-hidden="true" hidden inert>

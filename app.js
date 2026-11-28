@@ -1883,19 +1883,6 @@
       emptyGreeting.textContent = text;
       emptyGreeting.hidden = loading || !text;
     }
-    const noteGreeting = $("note-greeting");
-    if (!noteGreeting) return;
-    const title = $("note-title");
-    const titleText = title ? title.value.trim() : "";
-    const defaultTitle = !titleText || titleText === "Untitled";
-    let body = "";
-    if (state.selectedRecordName) {
-      try { body = currentEditorBodyMarkdown(); }
-      catch (_) { body = ""; }
-    }
-    const blank = Boolean(state.selectedRecordName) && !state.searchPage && defaultTitle && !String(body || "").trim();
-    noteGreeting.textContent = blank ? text : "";
-    noteGreeting.hidden = !blank || !text;
   }
 
   function updateArborName() {
@@ -7852,7 +7839,6 @@
       updatePreviewRow(note.recordName);
       applyListCursor();
     } else renderNotes();
-    renderAccountGreeting();
   }
 
   async function prepareEditorNavigation() {
@@ -10337,7 +10323,6 @@
       } else if (row) updatePreviewRow(recordName);
       if (bodyChanged === false) renderOpenNoteTabs();
     }
-    renderAccountGreeting();
   }
 
   function setField(record, name, value) {

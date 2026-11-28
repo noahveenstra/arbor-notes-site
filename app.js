@@ -2259,18 +2259,14 @@
 
     const title = document.createElement("span");
     title.className = "note-card-title note-row-title";
-    const detail = document.createElement("span");
-    detail.className = "note-card-detail";
     const preview = document.createElement("span");
-    preview.className = "note-card-preview note-row-excerpt";
-    detail.appendChild(preview);
-
-    const footer = document.createElement("span");
-    footer.className = "note-row-footer";
+    preview.className = "note-card-preview";
     const date = document.createElement("span");
-    date.className = "note-card-date note-row-date";
-    footer.appendChild(date);
-    card.append(title, detail, footer);
+    date.className = "note-row-date";
+    const excerpt = document.createElement("span");
+    excerpt.className = "note-row-excerpt";
+    preview.append(date, " ", excerpt);
+    card.append(title, preview);
     return card;
   }
 
@@ -2284,14 +2280,16 @@
 
     if (card.dataset.folderPath !== note.folderPath) {
       card.dataset.folderPath = note.folderPath;
-      const footer = card.querySelector(".note-row-footer");
-      footer.querySelector(".note-row-folder")?.remove();
-      footer.classList.toggle("is-unfiled", !note.folderPath);
+      card.querySelector(".note-row-folder")?.remove();
       if (note.folderPath) {
         const folder = document.createElement("span");
         folder.className = "note-card-folder note-row-folder";
-        folder.append(folderIcon(false), document.createTextNode(note.folderPath.split("/").pop()));
-        footer.appendChild(folder);
+        folder.innerHTML = '<svg viewBox="0 0 14 11" aria-hidden="true"><path d="M2 10h10a1 1 0 0 0 1-1V3.7a1 1 0 0 0-1-1H8L6.4 1.2a1 1 0 0 0-.7-.2H2a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1Z"/></svg>';
+        const label = document.createElement("span");
+        label.className = "note-row-folder-name";
+        label.textContent = note.folderPath.split("/").pop();
+        folder.appendChild(label);
+        card.appendChild(folder);
       }
     }
 
@@ -2577,20 +2575,14 @@
       title.className = "note-card-title note-row-title note-skeleton-title";
       addBar(title, "note-skeleton-title-bar", titleWidth);
       row.appendChild(title);
-      const detail = document.createElement("span");
-      detail.className = "note-card-detail";
       const preview = document.createElement("span");
-      preview.className = "note-card-preview note-row-excerpt note-skeleton-preview";
+      preview.className = "note-card-preview note-skeleton-preview";
       addBar(preview, "note-skeleton-preview-bar", index % 2 ? "72%" : "88%");
-      detail.appendChild(preview);
-      row.appendChild(detail);
-      const footer = document.createElement("span");
-      footer.className = "note-row-footer is-unfiled";
-      const date = document.createElement("span");
-      date.className = "note-card-date note-row-date note-skeleton-date";
-      addBar(date, "note-skeleton-date-bar", "48px");
-      footer.appendChild(date);
-      row.appendChild(footer);
+      row.appendChild(preview);
+      const folder = document.createElement("span");
+      folder.className = "note-skeleton-folder";
+      addBar(folder, "note-skeleton-folder-bar", "48px");
+      row.appendChild(folder);
       target.appendChild(row);
     });
     if (section) list.appendChild(section);

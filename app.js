@@ -2329,15 +2329,11 @@
     const selection = noteSelection.snapshot();
     state.noteSelectionSelectedIDs = new Set(selection.selectedIds);
     const list = $("note-list");
-    const summary = $("note-selection-summary");
     if (selection.active) list.setAttribute("aria-multiselectable", "true");
     else {
       list.removeAttribute("aria-multiselectable");
       state.noteSelectionResult = "";
     }
-    summary.textContent = selection.active
-      ? selection.selectedIds.length + " selected · " + scope.ids.length + " notes in " + scope.label
-      : "";
     renderNoteSelectionResult();
   }
 
@@ -13634,9 +13630,6 @@
     state.actionMenuInvoker = invoker || document.activeElement;
     state.actionMenuSelection = selected;
     menu.setAttribute("aria-label", selected ? "Selected note actions" : "Note actions");
-    $("note-selection-summary").hidden = !selected;
-    if (selected) menu.setAttribute("aria-describedby", "note-selection-summary");
-    else menu.removeAttribute("aria-describedby");
     openButton.hidden = selected;
     folderButton.hidden = archived;
     folderButton.disabled = selected && (state.noteSelectionBusy || !state.database);

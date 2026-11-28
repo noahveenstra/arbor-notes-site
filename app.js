@@ -1531,18 +1531,21 @@
 
   function showSetup(message) {
     if (message) $("setup-copy").textContent = message;
+    stopWelcomePreparation();
     $("welcome-screen").hidden = true;
     $("setup-screen").hidden = false;
     frame.hidden = true;
   }
 
   function showApp() {
+    stopWelcomePreparation();
     $("welcome-screen").hidden = true;
     $("setup-screen").hidden = true;
     frame.hidden = false;
   }
 
   function setWelcomeStatus(text, pending) {
+    stopWelcomePreparation();
     const status = $("welcome-status");
     if (!status) return;
     status.hidden = false;
@@ -1550,7 +1553,100 @@
     status.classList.toggle("is-pending", Boolean(pending));
   }
 
+  const WELCOME_PREPARATION_LINES = [
+    "Getting your workspace ready…",
+    "Sprucing things up…",
+    "Making room for good ideas…",
+    "Planting a few creative seeds…",
+    "Watering the idea garden…",
+    "Dusting off the writing desk…",
+    "Putting down roots…",
+    "Giving your notes room to grow…",
+    "Tending to the details…",
+    "Sharpening the pencils…",
+    "Letting a little light in…",
+    "Settling your notes in…",
+    "Making space for your next thought…",
+    "Setting out a fresh notebook…",
+    "Cultivating a little inspiration…"
+  ];
+  let welcomePreparationTimer = null;
+
+  function stopWelcomePreparation() {
+    if (welcomePreparationTimer === null) return;
+    window.clearInterval(welcomePreparationTimer);
+    welcomePreparationTimer = null;
+    $("welcome-preparation").hidden = true;
+    $("welcome-screen").setAttribute("aria-labelledby", "welcome-status");
+  }
+
+  function preparationTimeRemaining(milliseconds) {
+    const seconds = Math.ceil(milliseconds / 5000) * 5;
+    if (seconds < 60) return "About " + seconds + " seconds left";
+    const minutes = Math.round(seconds / 60);
+    return minutes === 1 ? "About a minute left" : "About " + minutes + " minutes left";
+  }
+
+  function startWelcomePreparation(session) {
+    stopWelcomePreparation();
+    const line = $("welcome-preparation-line");
+    const bar = $("welcome-preparation-progress");
+    const time = $("welcome-preparation-time");
+    const startedAt = performance.now();
+    let total = null;
+    let ready = 0;
+    let lastProgressAt = startedAt;
+    let sampleAt = startedAt;
+    let sampleReady = 0;
+    let millisecondsPerNote = null;
+
+    function render(now) {
+      const lineIndex = Math.floor((now - startedAt) / 4000) % WELCOME_PREPARATION_LINES.length;
+      const quip = WELCOME_PREPARATION_LINES[lineIndex];
+      if (line.textContent !== quip) line.textContent = quip;
+      let remaining = "Estimating time remaining…";
+      if (total !== null && ready >= total) remaining = "Opening your workspace…";
+      else if (now - lastProgressAt >= NOTE_LOAD_SLOW_NOTICE_MS) remaining = "Waiting for iCloud…";
+      else if (millisecondsPerNote !== null) remaining = preparationTimeRemaining((total - ready) * millisecondsPerNote);
+      if (time.textContent !== remaining) time.textContent = remaining;
+    }
+
+    bar.removeAttribute("value");
+    render(startedAt);
+    $("welcome-status").hidden = true;
+    $("welcome-preparation").hidden = false;
+    $("welcome-screen").setAttribute("aria-labelledby", "welcome-preparation-line");
+    const timer = window.setInterval(function () {
+      if (session !== state.accountSession) stopWelcomePreparation();
+      else render(performance.now());
+    }, 1000);
+    welcomePreparationTimer = timer;
+    return function (nextReady, nextTotal) {
+      if (welcomePreparationTimer !== timer || session !== state.accountSession) return;
+      const now = performance.now();
+      if (total === null) {
+        sampleAt = lastProgressAt = now;
+        sampleReady = nextReady;
+      } else if (nextReady > ready) {
+        lastProgressAt = now;
+        const elapsed = now - sampleAt;
+        if (elapsed >= 1000) {
+          const sample = elapsed / (nextReady - sampleReady);
+          millisecondsPerNote = millisecondsPerNote === null ? sample : 0.65 * millisecondsPerNote + 0.35 * sample;
+          sampleAt = now;
+          sampleReady = nextReady;
+        }
+      }
+      total = nextTotal;
+      ready = nextReady;
+      bar.max = Math.max(1, total);
+      bar.value = total ? ready : 1;
+      render(now);
+    };
+  }
+
   function showWelcomeStep(step) {
+    stopWelcomePreparation();
     const screen = $("welcome-screen");
     screen.hidden = false;
     screen.dataset.step = step;
@@ -8610,13 +8706,13 @@
     });
   }
 
-  async function prepareFirstNotes(session) {
+  async function prepareFirstNotes(session, updateProgress) {
     const notes = orderedLibraryNotes().filter(function (note) { return !isArchived(note.record); }).slice(0, FIRST_READY_NOTES);
     const showProgress = function () {
       const ready = notes.filter(function (note) { return state.bodyCache.has(note.recordName); }).length;
-      setWelcomeStatus("Preparing your notes… " + ready + " of " + notes.length + " ready", true);
+      updateProgress(ready, notes.length);
     };
-    if (notes.length) showProgress();
+    showProgress();
     return fillLibraryBodies(notes, session, showProgress);
   }
 
@@ -8791,6 +8887,7 @@
   async function loadConnectedLibrary(session, userID, signedInDuringWelcome) {
     const available = $("welcome-open-available");
     const retry = $("welcome-retry");
+    const updatePreparation = state.prepareInitialNotes ? startWelcomePreparation(session) : null;
     const retryPreparation = function (message) {
       setWelcomeStatus(message, false);
       retry.textContent = "Try Again";
@@ -8812,7 +8909,7 @@
     }
     if (!accountSessionCurrent(session)) return;
     if (state.prepareInitialNotes) {
-      const ready = await prepareFirstNotes(session);
+      const ready = await prepareFirstNotes(session, updatePreparation);
       if (!accountSessionCurrent(session)) return;
       if (!ready) {
         retryPreparation("Some notes couldn’t download. Try again or open the notes already available.");
@@ -8871,7 +8968,6 @@
         ? "Your loaded notes remain available while Arbor checks iCloud for updates. This is taking longer than usual."
         : "Still loading your notes from iCloud. This is taking longer than usual; Arbor will show them here as soon as they arrive.";
       setConnection(state.notes.length ? "Still checking iCloud for note updates…" : "Still loading your notes from iCloud…", false);
-      if (state.prepareInitialNotes) setWelcomeStatus("Still preparing your notes. Arbor is waiting for iCloud…", true);
       renderAll();
     }, NOTE_LOAD_SLOW_NOTICE_MS);
     try {

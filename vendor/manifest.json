@@ -312,6 +312,21 @@
       "path": "models/gector-bert-en@107219645ad50dc859a4b55d73bf9e0c7bb2773f/NOTICE",
       "bytes": 616,
       "sha384": "eWgPzccQO8PbPehIk5tKBcMnIfudBEGzMSOvBmRQRengXF1bJkSAA1+FYCJKec/6"
+    },
+    {
+      "path": "vendor/spellcheck/esdb-2026.02.25/README_en_US-large.txt",
+      "bytes": 6985,
+      "sha384": "1iTMr/znJh4QwTDx3XxTkDJqPPiy2CevlZXizPEl6qhQqrmMhPuz2ZvCoEjUCc80"
+    },
+    {
+      "path": "vendor/spellcheck/esdb-2026.02.25/en_US-large.aff",
+      "bytes": 3246,
+      "sha384": "royDgEQbyZB3tI1G0YvKtbHq0LXeJMy+TlNxHjh6VBQkjDjViw6EL+g/Oq1N7IFx"
+    },
+    {
+      "path": "vendor/spellcheck/esdb-2026.02.25/en_US-large.dic",
+      "bytes": 842588,
+      "sha384": "Q7rXxAD2my8N1AWw9xiDMpp+sm1EqenZ8kpcqgi6Z7DgRYIJSolB6asJ9F7/gBg/"
     }
   ],
   "fonts": {

@@ -194,8 +194,18 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 .note-action-menu button { min-height: 34px; padding: 8px 9px; border: 0; border-radius: 6px; color: var(--label); background: transparent; text-align: left; font-size: 13px; cursor: pointer; }
 .note-action-menu button:hover { background: var(--surface-control); }
 .note-action-menu button:focus-visible, .note-action-menu select:focus-visible { outline: 2px solid var(--system-blue); outline-offset: 1px; }
-.correction-mark { border-radius: 3px; color: inherit; text-decoration-line: underline; text-decoration-style: solid; text-decoration-color: color-mix(in srgb, var(--secondary-label) 84%, transparent); text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: default; }
-.correction-mark[data-correction-kind="style"] { text-decoration-style: dashed; text-decoration-color: var(--system-blue); }
+/* Native editing can copy text-decoration into the note when replacing a
+   selection that starts in a mark. Paint the underline without a text style. */
+.correction-mark { color: inherit; cursor: default; }
+.correction-mark:not([data-correction-insertion]) {
+  --correction-underline: color-mix(in srgb, var(--secondary-label) 84%, transparent);
+  background: linear-gradient(var(--correction-underline), var(--correction-underline)) no-repeat left bottom / 100% 1px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.correction-mark[data-correction-kind="style"]:not([data-correction-insertion]) {
+  background-image: repeating-linear-gradient(90deg, var(--system-blue) 0 4px, transparent 4px 7px);
+}
 /* An empty inline anchor keeps the note and its line breaks intact. Its
    positioned underline gives pointer users a target at the insertion point. */
 .correction-mark[data-correction-insertion] { position: relative; }
@@ -208,7 +218,7 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
   height: 0.85em;
   border-bottom: 2px solid var(--secondary-label);
 }
-.correction-mark:hover, .correction-mark:focus { background: transparent; outline: none; }
+.correction-mark:hover, .correction-mark:focus { outline: none; }
 .correction-popover { position: fixed; z-index: 110; display: flex; width: 280px; max-width: calc(100% - 20px); flex-direction: column; align-items: stretch; overflow: auto; overscroll-behavior: contain; border: 1px solid color-mix(in srgb, var(--secondary-label) 25%, transparent); border-radius: 10px; color: var(--label); background: var(--surface-elevated); background: light-dark(var(--surface-elevated), #171717); box-shadow: 0 10px 28px rgb(0 0 0 / 34%); opacity: 0; pointer-events: none; transform: translate(-50%, -100%) translateY(-3px) scale(.985); transition: opacity 140ms ease-in, transform 140ms cubic-bezier(.4, 0, 1, 1), visibility 0s linear 140ms; }
 .correction-popover[data-placement="bottom"] { transform: translateX(-50%) translateY(3px) scale(.985); }
 .correction-popover.is-open { visibility: visible; opacity: 1; pointer-events: auto; transform: translate(-50%, -100%) translateY(0) scale(1); transition: opacity 180ms ease, transform 220ms cubic-bezier(.22, 1, .36, 1), visibility 0s; }

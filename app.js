@@ -5795,6 +5795,7 @@
       // omits that space, but proofreading needs its word boundary.
       if (!autoCorrection && !acceptedSuggestion && !state.selectionReviewApplying &&
           (state.proofreadingDomDepth > 0 || (event.isTrusted && event.data == null && editorTextUnchanged()))) return;
+      if (!event.isComposing) discardStaleProofreadingMarks(body);
       cancelAutomaticSpellingContextRequests();
       if (!state.selectionReviewApplying) closeSelectionReview(false);
       const history = autoCorrection
@@ -5892,7 +5893,7 @@
     if (state.proofreadingWorker) return state.proofreadingWorker;
     if (typeof Worker !== "function") return null;
     try {
-      const worker = new Worker("./proofreading-worker.js?v=arb-260-coverage", { name: "arbor-local-proofreading" });
+      const worker = new Worker("./proofreading-worker.js?v=arb-266-proofreading-marks", { name: "arbor-local-proofreading" });
       worker.addEventListener("message", onProofreadingMessage);
       worker.addEventListener("error", function (event) {
         console.warn("Local writing suggestions could not start.", event.message || "Worker error");
@@ -6046,13 +6047,23 @@
     finally { state.proofreadingDomDepth = Math.max(0, state.proofreadingDomDepth - 1); }
   }
 
-  function unwrapProofreadingMarks(body) {
-    withProofreadingDom(function () { unwrapProofreadingMarksNow(body); });
+  function discardStaleProofreadingMarks(body) {
+    if (!state.proofreadingCorrections.size) return;
+    const marks = Array.from(body.querySelectorAll("[data-correction-id]")).filter(function (mark) {
+      const entry = state.proofreadingCorrections.get(mark.dataset.correctionId);
+      return !entry || entry.marker !== mark || entry.word !== mark.textContent;
+    });
+    if (marks.length) unwrapProofreadingMarks(body, marks);
+    if (state.proofreadingActive && !state.proofreadingActive.marker.isConnected) closeCorrectionPopover(false);
   }
 
-  function unwrapProofreadingMarksNow(body) {
+  function unwrapProofreadingMarks(body, marks = body.querySelectorAll("[data-correction-id]")) {
+    withProofreadingDom(function () { unwrapProofreadingMarksNow(body, marks); });
+  }
+
+  function unwrapProofreadingMarksNow(body, marks) {
     const saved = captureProofreadingSelection(body);
-    body.querySelectorAll("[data-correction-id]").forEach(function (mark) {
+    marks.forEach(function (mark) {
       if (saved && (saved.anchorNode === mark || saved.focusNode === mark)) {
         const parent = mark.parentNode;
         const index = Array.prototype.indexOf.call(parent.childNodes, mark);
@@ -6109,7 +6120,9 @@
 
   function ignoredCorrectionKey(text, item) {
     const before = text.slice(Math.max(0, item.start - 18), item.start).replace(/\s+/g, " ");
-    const after = text.slice(item.end, item.end + 18).replace(/\s+/g, " ");
+    // Keep existing capitalization dismissals keyed to the initial.
+    const end = item.kind === "capitalization" ? item.start + 1 : item.end;
+    const after = text.slice(end, end + 18).replace(/\s+/g, " ");
     return [item.kind, String(item.word).toLocaleLowerCase(), before, after].join("\u001f");
   }
 
@@ -7074,11 +7087,11 @@
         if (!position || position.node.nodeValue.slice(position.offset, position.offset + suggestion.word.length) !== suggestion.word) return;
         const item = {
           start: position.offset,
-          end: position.offset + 1,
+          end: position.offset + suggestion.word.length,
           kind: "capitalization",
           word: suggestion.word,
           message: "Capitalization suggestion",
-          options: [{ label: "Click to capitalize", replacement: suggestion.replacement[0] }]
+          options: [{ label: suggestion.replacement, replacement: suggestion.replacement }]
         };
         const overlaps = entries.some(function (entry) {
           return entry.nodeIndex === position.nodeIndex && entry.item.start < item.end && entry.item.end > item.start;
@@ -7135,34 +7148,6 @@
     return target && $("note-body") && $("note-body").contains(target) ? target : null;
   }
 
-  function capitalizationCorrectionFromEvent(body, event) {
-    let point = null;
-    if (typeof document.caretPositionFromPoint === "function") {
-      const position = document.caretPositionFromPoint(event.clientX, event.clientY);
-      if (position) point = { node: position.offsetNode, offset: position.offset };
-    } else if (typeof document.caretRangeFromPoint === "function") {
-      const range = document.caretRangeFromPoint(event.clientX, event.clientY);
-      if (range) point = { node: range.startContainer, offset: range.startOffset };
-    }
-    if ((!point || !body.contains(point.node)) && window.getSelection) {
-      const selection = window.getSelection();
-      if (selection && selection.anchorNode && body.contains(selection.anchorNode)) {
-        point = { node: selection.anchorNode, offset: selection.anchorOffset };
-      }
-    }
-    if (!point || !body.contains(point.node)) return null;
-
-    for (const entry of (state.proofreadingCorrections || new Map()).values()) {
-      if (entry.kind !== "capitalization" || !entry.marker || !entry.marker.isConnected) continue;
-      if (entry.marker.contains(point.node)) return entry;
-      const remainder = entry.marker.nextSibling;
-      const wordRemainder = entry.word.slice(1);
-      if (wordRemainder && remainder && remainder.nodeType === Node.TEXT_NODE && point.node === remainder &&
-          remainder.nodeValue.slice(0, wordRemainder.length) === wordRemainder && point.offset <= wordRemainder.length) return entry;
-    }
-    return null;
-  }
-
   function onCorrectionPointerOver(event) {
     if (event.pointerType !== "mouse") return;
     const mark = correctionMarkFromEvent(event);
@@ -7187,9 +7172,8 @@
       return;
     }
     const mark = correctionMarkFromEvent(event);
-    let entry = mark && state.proofreadingCorrections && state.proofreadingCorrections.get(mark.dataset.correctionId);
+    const entry = mark && state.proofreadingCorrections && state.proofreadingCorrections.get(mark.dataset.correctionId);
     const pointerType = event.pointerType || state.proofreadingLastPointerType;
-    if (!entry && body && event.detail > 0) entry = capitalizationCorrectionFromEvent(body, event);
     if (entry && entry.kind === "capitalization" && event.detail > 0 && pointerType === "mouse") {
       event.preventDefault();
       applyCorrectionOption(0, entry);
@@ -7234,7 +7218,7 @@
       button.setAttribute("aria-selected", String(selectedIndex < 0 ? index === 0 : index === selectedIndex));
       let label = "Replace “" + entry.word + "” with “" + option.label + "”";
       if (entry.insertionKey) label = option.label;
-      if (entry.kind === "capitalization") label = "Click to capitalize " + entry.word;
+      if (entry.kind === "capitalization") label = "Click to capitalize " + option.label;
       button.setAttribute("aria-label", label);
       button.textContent = option.label;
       button.dataset.correctionOption = String(index);
@@ -7263,19 +7247,7 @@
   function positionCorrectionPopover(entry, popover) {
     const mark = entry && entry.marker;
     if (!mark) return;
-    let bounds = mark.getBoundingClientRect();
-    if (entry.kind === "capitalization") {
-      const remainder = mark.nextSibling;
-      const remainderText = entry.word.slice(1);
-      if (remainderText && remainder && remainder.nodeType === Node.TEXT_NODE && remainder.nodeValue.startsWith(remainderText)) {
-        try {
-          const range = document.createRange();
-          range.setStart(mark.firstChild || mark, 0);
-          range.setEnd(remainder, remainderText.length);
-          bounds = range.getBoundingClientRect();
-        } catch (_) {}
-      }
-    }
+    const bounds = mark.getBoundingClientRect();
     const padding = 10;
     const gap = 6;
     const zoom = Number.parseFloat(getComputedStyle(document.body).zoom) || 1;
@@ -7302,7 +7274,7 @@
     }
     popover.style.maxHeight = (openBelow ? below : above) / zoom + "px";
     const rects = mark.getClientRects();
-    const anchor = entry.kind === "capitalization" || !rects.length ? bounds : rects[openBelow ? rects.length - 1 : 0];
+    const anchor = rects.length ? rects[openBelow ? rects.length - 1 : 0] : bounds;
     const width = popover.offsetWidth;
     const center = Math.max(padding / zoom + width / 2, Math.min(window.innerWidth / zoom - padding / zoom - width / 2, (anchor.left + anchor.width / 2) / zoom));
     popover.style.left = center + "px";

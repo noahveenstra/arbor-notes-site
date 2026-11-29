@@ -119,9 +119,9 @@
         if (word[0] !== word[0].toLowerCase() || word.toLowerCase() === "i") continue;
         const start = match.index + match[0].length - word.length;
         const suggestion = word[0].toUpperCase() + word.slice(1);
-        result.push(issue(start, start + 1, "capitalization", word, [{
-          label: "Click to capitalize",
-          replacement: word[0].toUpperCase()
+        result.push(issue(start, start + word.length, "capitalization", word, [{
+          label: suggestion,
+          replacement: suggestion
         }], "Capitalization suggestion"));
       }
     }
@@ -177,9 +177,9 @@
         return candidate.replacement === caseOnlyValue && candidate.replacement !== word;
       });
       if (caseOnlyCandidate) {
-        const capitalization = issue(match.index, match.index + 1, "capitalization", word, [{
-          label: "Click to capitalize",
-          replacement: caseOnlyValue[0]
+        const capitalization = issue(match.index, match.index + word.length, "capitalization", word, [{
+          label: caseOnlyValue,
+          replacement: caseOnlyValue
         }], "Capitalization suggestion");
         if (capitalization) result.push(capitalization);
         continue;

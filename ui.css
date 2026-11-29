@@ -1,5 +1,6 @@
 /* Layout variables. Color, type, and material tokens live in styles.css. */
 :root {
+  --app-scale: .75;
   --note-body-width: 70%;
   --note-body-size: 18px;
 }
@@ -8,7 +9,7 @@
 [hidden] { display: none !important; }
 dialog:not([open]) { display: none; }
 html, body { width: 100%; height: 100%; margin: 0; }
-body { width: 133.333vw; height: 133.333vh; overflow: hidden; color: var(--ink); background: var(--surface-canvas); zoom: .75; }
+body { width: 133.333vw; height: 133.333vh; overflow: hidden; color: var(--ink); background: var(--surface-canvas); zoom: var(--app-scale); }
 button, input, select, textarea { font: inherit; }
 button { color: inherit; }
 .app-shell {
@@ -480,7 +481,10 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 #note-workspace .editor-scroll { width: 100%; max-width: none; align-self: stretch; padding: 11px 38px 40px; }
 #note-page { width: 100%; margin: 0 auto; }
 #note-title { width: min(var(--note-body-width), 100%); margin: 0 auto 28px; }
-#rich-editor { position: relative; min-height: 300px; }
+/* Writing extensions position overlays here using viewport-pixel bounds.
+   Keep that coordinate space at scale 1 and scale the editor content itself. */
+#rich-editor { position: relative; zoom: calc(1 / var(--app-scale)); min-height: calc(300px * var(--app-scale)); }
+#rich-editor > :is(.note-body, .editor-load-state) { zoom: var(--app-scale); }
 #rich-editor .editor-note-loading { width: min(var(--note-body-width), 100%); margin-inline: auto; }
 #rich-editor .editor-note-loading::before { display: none; }
 #rich-editor .editor-note-skeleton { display: grid; align-content: start; gap: .85em; width: 100%; font-size: 16px; }

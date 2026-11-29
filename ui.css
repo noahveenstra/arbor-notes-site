@@ -177,7 +177,6 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 .editor-scroll { min-height: 0; flex: 1; overflow: auto; padding: 11px 38px 40px; scrollbar-color: var(--separator) transparent; scrollbar-width: thin; }
 .note-page { width: 100%; margin: 0 auto; }
 .note-title { display: block; width: min(var(--note-body-width), 100%); min-height: 44px; margin: 0 auto 28px; padding: 0; resize: none; overflow: hidden; border: 0; border-radius: 0; outline: 0; color: var(--label); background: transparent; font: 700 31px/1.2 var(--font-sans); letter-spacing: var(--text-large-title-tracking); text-align: left; }
-.note-title::placeholder { color: var(--secondary-label); }
 .note-body { width: min(var(--note-body-width), 100%); min-height: 520px; margin: 0 auto; color: var(--label); font-size: var(--note-body-size); line-height: 1.42; white-space: pre-wrap; overflow-wrap: anywhere; }
 .note-body:focus { outline: 0; }
 .note-body [data-arbor-duplicate-title-heading="true"] { display: none; }
@@ -736,8 +735,10 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
   color: var(--label);
 }
 .note-title::placeholder {
-  color: var(--placeholder-text);
+  color: var(--label);
+  opacity: 0.5;
 }
+.note-title:focus::placeholder { opacity: 0; }
 .note-body,
 #rich-editor .note-body {
   font-family: var(--font-sans);

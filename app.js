@@ -5086,6 +5086,13 @@
     }
   }
 
+  function editorTitleValue(note) {
+    if (note.title !== "Untitled") return note.title;
+    if (state.pendingNewNoteRecords.has(note.recordName) && !note.editorBody) return "";
+    if (note.body || fieldValue(note.record, "userTitle") || fieldValue(note.record, "generatedTitle")) return note.title;
+    return "";
+  }
+
   function fitTitle() {
     const title = $("note-title");
     title.style.height = "auto";
@@ -8321,7 +8328,7 @@
     state.dirty = false;
     state.bodyDirty = false;
     state.showCreatedDate = false;
-    $("note-title").value = note.title === "Untitled" && !note.body ? "" : note.title;
+    $("note-title").value = editorTitleValue(note);
     fitTitle();
     renderNoteDate(note);
     $("folder-select").innerHTML = '<option value="">Unfiled</option>' + state.folders.map(function (folder) {
@@ -8361,7 +8368,7 @@
           return;
         }
         state.selectedRecord = note.record;
-        $("note-title").value = note.title === "Untitled" && !note.body ? "" : note.title;
+        $("note-title").value = editorTitleValue(note);
         rememberSyncBaseline(note.recordName, { title: note.title, body: note.editorBody || "" });
         $("note-title").readOnly = false;
         if (!revealRecoveredDraft(note)) createEditor(note.editorBody);
@@ -8650,7 +8657,7 @@
     refreshLexicalNote(note);
     const titleInput = $("note-title");
     if (titleInput && document.activeElement !== titleInput) {
-      titleInput.value = documentValue.title === "Untitled" && !documentValue.body ? "" : documentValue.title;
+      titleInput.value = editorTitleValue(note);
       fitTitle();
     }
     if (state.editor.getMarkdown() !== documentValue.body) state.editor.replaceMarkdown(documentValue.body);
@@ -13369,7 +13376,7 @@
         const activeBody = $("note-body");
         const scrollTop = activeBody ? activeBody.scrollTop : 0;
         const titleInput = $("note-title");
-        titleInput.value = note.title === "Untitled" && !note.body ? "" : note.title;
+        titleInput.value = editorTitleValue(note);
         fitTitle();
         literalBlock = activeBody && renderEditorHistoryBody(activeBody, desired);
         if (activeBody) activeBody.scrollTop = scrollTop;

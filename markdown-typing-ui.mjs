@@ -1,5 +1,5 @@
 import { changeSetting, defaultSettings, effectiveRules, loadSettings, resetSetting, RULES } from "./trigger-settings.mjs";
-import { ACTIVE_LIST_IDS, matchList } from "./markdown-typing-list.mjs";
+import { matchPrefix, matchPair } from "./markdown-typing-rules.mjs";
 
 const storageKey = "arbor.web.markdown-typing.v1";
 const control = name => document.getElementById("markdown-typing-" + name);
@@ -13,20 +13,25 @@ function readSettings(fallback) {
 
 let profile = readSettings(defaultSettings());
 let rules = effectiveRules(profile);
+let pairRules = activePairs();
 let sessionOnly = false;
+
+function activePairs() {
+  return rules.filter(item => item.enabled && item.form === "pair");
+}
 
 function setProfile(next) {
   profile = next;
   rules = effectiveRules(profile);
+  pairRules = activePairs();
   window.dispatchEvent(new Event("arbor-markdown-typing-changed"));
 }
 
 function showRule() {
   const selected = rules.find(item => item.id === rule.value);
-  const active = ACTIVE_LIST_IDS.includes(selected.id);
-  control("availability").textContent = active
-    ? "Available on web. The trigger applies when you type it followed by a space at the start of a line."
-    : "Planned for web. You can save a preference now for when this shortcut becomes available.";
+  control("availability").textContent = selected.form === "pair"
+    ? "Type the trigger before and after the text to format it."
+    : "Type the trigger at the start of a paragraph, then press Space.";
   const hint = {
     number: "Use {n} for the list number.",
     line: "Enter the characters before the space.",
@@ -64,14 +69,7 @@ function update(action) {
   }
 }
 
-for (const active of [true, false]) {
-  const group = document.createElement("optgroup");
-  group.label = active ? "Available on web" : "Planned for web";
-  for (const item of RULES) {
-    if (ACTIVE_LIST_IDS.includes(item.id) === active) group.append(new Option(item.label, item.id));
-  }
-  rule.append(group);
-}
+for (const item of RULES) rule.append(new Option(item.label, item.id));
 rule.addEventListener("change", () => { showRule(); status.textContent = ""; });
 form.addEventListener("submit", event => {
   event.preventDefault();
@@ -94,4 +92,8 @@ window.addEventListener("storage", event => {
 showRule();
 form.hidden = false;
 status.textContent = "";
-window.ArborMarkdownTyping = Object.freeze({ matchList: marker => matchList(marker, rules) });
+window.ArborMarkdownTyping = Object.freeze({
+  matchPrefix: marker => matchPrefix(marker, rules),
+  matchPair: (source, end, typed) => matchPair(source, end, typed, pairRules),
+  canClosePair: data => pairRules.some(item => item.trigger.endsWith(data)),
+});

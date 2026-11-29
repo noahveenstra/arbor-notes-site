@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const { parseMarkdownListItem, markdownHTML, serializeMarkdownList, safeMarkdownHref } = window.ArborMarkdown;
+  const { parseMarkdownListItem, markdownHTML, serializeMarkdownList, safeMarkdownHref, richMarkDelimiters, splitRichMarkdown, markdownFence, RICH_FOOTER } = window.ArborMarkdown;
   const { field } = window.ArborCloudKitFields;
   const noteSorting = window.ArborNoteSorting;
   const noteSync = window.ArborNoteSync;
@@ -1946,7 +1946,9 @@
   }
 
   function previewText(text) {
-    return String(text || "")
+    const rich = splitRichMarkdown(text);
+    const source = rich.footer ? rich.body.replace(/<\/?u>|<mark data-arbor-color="(?:yellow|green|blue|pink)">|<\/mark>/g, "") : rich.body;
+    return source
       .replace(/^#{1,6}\s+/gm, "")
       .replace(/^\s*[-*+]\s+/gm, "")
       .replace(/^\s*>\s?/gm, "")
@@ -4340,14 +4342,35 @@
     });
   }
 
+  const TYPING_CARET = "\u200b";
+
+  function typedCaretText(node) {
+    const value = node.nodeValue || "";
+    return node.parentElement?.hasAttribute("data-typing-caret") ? value.replace(TYPING_CARET, "") : value;
+  }
+
   function textWithLineBreaks(node) {
-    if (node.nodeType === Node.TEXT_NODE) return node.nodeValue || "";
+    if (node.nodeType === Node.TEXT_NODE) return typedCaretText(node);
     if (node.nodeType === Node.ELEMENT_NODE && node.tagName === "BR") return "\n";
     return Array.from(node.childNodes || []).map(textWithLineBreaks).join("");
   }
 
+  function inlineFormatDelimiters(node) {
+    if (["STRONG", "B"].includes(node.tagName)) return ["**", "**"];
+    if (["EM", "I"].includes(node.tagName)) return ["*", "*"];
+    if (node.tagName === "CODE") return ["`", "`"];
+    if (["S", "DEL", "STRIKE"].includes(node.tagName)) return ["~~", "~~"];
+    const rich = richMarkDelimiters(node.tagName, node.dataset.arborColor);
+    return rich && node.closest("#note-body[data-rich-footer]")?.dataset.richFooter ? rich : ["", ""];
+  }
+
+  function renderEditableMarkdown(body, markdown) {
+    body.dataset.richFooter = state.nativeSchema ? "" : splitRichMarkdown(markdown).footer;
+    body.innerHTML = markdownHTML(markdown, !state.nativeSchema);
+  }
+
   function inlineMarkdown(node) {
-    if (node.nodeType === Node.TEXT_NODE) return node.nodeValue || "";
+    if (node.nodeType === Node.TEXT_NODE) return typedCaretText(node);
     if (node.nodeType !== Node.ELEMENT_NODE) return "";
     if (node.tagName === "BR") return "\n";
     const value = Array.from(node.childNodes).map(inlineMarkdown).join("");
@@ -4359,11 +4382,8 @@
       const title = node.getAttribute("data-markdown-title-source");
       return "[" + value + "](" + destination + (title ? " " + title : "") + ")";
     }
-    if (node.tagName === "STRONG" || node.tagName === "B") return "**" + value + "**";
-    if (node.tagName === "EM" || node.tagName === "I") return "*" + value + "*";
-    if (node.tagName === "CODE") return "`" + value + "`";
-    if (["S", "DEL", "STRIKE"].includes(node.tagName)) return "~~" + value + "~~";
-    return value;
+    const [open, close] = inlineFormatDelimiters(node);
+    return open + value + close;
   }
 
   function syncDuplicateTitleHeading(body, title) {
@@ -4446,7 +4466,7 @@
       if (block.node && block.markdown) parts.push({ node: block.node, markdown: block.markdown, start: start, end: start + block.markdown.length });
       offset += block.markdown.length;
     });
-    return { noteText: noteText, parts: parts };
+    return { noteText: noteText + (body.dataset.richFooter || ""), parts: parts };
   }
 
   function bodyMarkdown(body) {
@@ -4458,7 +4478,7 @@
     let markdown = prefix || "";
     function visit(node) {
       if (node.nodeType === Node.TEXT_NODE) {
-        const value = (node.nodeValue || "").replace(/\u00a0/g, " ");
+        const value = typedCaretText(node).replace(/\u00a0/g, " ");
         const positions = [];
         for (let index = 0; index <= value.length; index += 1) positions.push(markdown.length + index);
         offsets.set(node, positions);
@@ -4475,11 +4495,7 @@
       const linkDestination = linkHref ? (node.getAttribute("data-markdown-destination") || linkHref) : "";
       const linkTitle = linkHref ? node.getAttribute("data-markdown-title-source") : "";
       const marker = linkHref ? ["[", "](" + linkDestination + (linkTitle ? " " + linkTitle : "") + ")"]
-        : node.tagName === "STRONG" || node.tagName === "B" ? ["**", "**"]
-        : node.tagName === "EM" || node.tagName === "I" ? ["*", "*"]
-          : node.tagName === "CODE" ? ["`", "`"]
-            : ["S", "DEL", "STRIKE"].includes(node.tagName) ? ["~~", "~~"]
-            : ["", ""];
+        : inlineFormatDelimiters(node);
       const positions = [markdown.length + marker[0].length];
       markdown += marker[0];
       Array.from(node.childNodes).forEach(function (child) {
@@ -4956,8 +4972,8 @@
     return { selection: selection, block: block, before: textWithLineBreaks(before.cloneContents()), after: textWithLineBreaks(after.cloneContents()) };
   }
 
-  function matchTypedList(marker) {
-    if (window.ArborMarkdownTyping) return window.ArborMarkdownTyping.matchList(marker);
+  function matchTypedPrefix(marker) {
+    if (window.ArborMarkdownTyping) return window.ArborMarkdownTyping.matchPrefix(marker);
     // The settings module loads independently. Preserve the original five
     // defaults on a fresh installation, and never bypass a saved preference.
     try { if (localStorage.getItem("arbor.web.markdown-typing.v1") !== null) return null; }
@@ -4966,20 +4982,42 @@
     return match && { indentation: match[1], marker: match[2] || match[4], digits: match[3] || "" };
   }
 
-  function insideListMarkerFence(prefix) {
-    let fence = "";
-    for (const line of prefix.split("\n")) {
-      const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-      if (!match) continue;
-      if (!fence) fence = match[1];
-      else if (match[1][0] === fence[0] && match[1].length >= fence.length && !match[2].trim()) fence = "";
-    }
-    return Boolean(fence);
+  function insideTypedFence(prefix) {
+    return Boolean(prefix.split("\n").reduce(markdownFence, ""));
   }
 
-  function tryFormatTypedListMarker(body, typed, selection) {
+  function typedBlockPart(body, block, parts) {
+    return block === body
+      ? { start: 0, end: parts.noteText.length - (body.dataset.richFooter || "").length }
+      : parts.parts.find(function (entry) { return entry.node === block; });
+  }
+
+  function typedLiteralSnapshot(parts, start, end, literal, inline) {
+    const before = captureEditorHistorySnapshot({ editorBodyChanged: true });
+    if (!before) return null;
+    before.body = parts.noteText.slice(0, start) + literal + parts.noteText.slice(end);
+    // Keep the existing history field readable for saved list undo entries.
+    before.listLiteral = { start, text: literal, inline };
+    return before;
+  }
+
+  function makeTypedChecklistItem(item, checked) {
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = checked;
+    checkbox.contentEditable = "false";
+    checkbox.setAttribute("aria-label", "Checklist item");
+    const text = document.createElement("span");
+    text.appendChild(document.createElement("br"));
+    item.parentElement.dataset.checklist = "true";
+    item.replaceChildren(checkbox, text);
+    return text;
+  }
+
+  function tryFormatTypedPrefix(body, typed, selection) {
     const block = editorBlockForNode(body, selection.anchorNode);
-    if (!["P", "DIV"].includes(block.tagName) || (block !== body && block.parentElement !== body)) return null;
+    const bullet = block.tagName === "LI" && block.parentElement.tagName === "UL" && block.parentElement.parentElement === body;
+    if (!bullet && (!["P", "DIV"].includes(block.tagName) || (block !== body && block.parentElement !== body))) return null;
     // Replacing a marker must never consume adjacent structure, inline styles,
     // media, widgets, or a second empty line. Browsers may retain one final BR.
     if (Array.from(block.childNodes).some(function (child) {
@@ -4989,17 +5027,38 @@
     if (/[\r\n]/.test(literal) || editorTextOffset(block, selection.anchorNode, selection.anchorOffset) !== literal.length) return null;
     if (!literal.endsWith(" ")) return null;
     const marker = literal.slice(0, -1);
-    const matched = matchTypedList(marker);
+    const matched = matchTypedPrefix(marker);
     if (!matched || !typed.endsWith(marker.slice(matched.indentation.length) + " ")) return null;
 
+    const task = matched.id === "checkOpen" || matched.id === "checkDone";
+    if (bullet && !task) return null;
     const parts = bodyMarkdownParts(body);
-    const part = block === body ? { start: 0, end: parts.noteText.length }
-      : parts.parts.find(function (entry) { return entry.node === block; });
-    if (!part || insideListMarkerFence(parts.noteText.slice(0, part.start))) return null;
-    const before = captureEditorHistorySnapshot({ editorBodyChanged: true });
+    const part = typedBlockPart(body, bullet ? block.parentElement : block, parts);
+    if (!part || insideTypedFence(parts.noteText.slice(0, part.start))) return null;
+    let before;
+    if (bullet) {
+      const candidate = parts.noteText.indexOf(marker.trim(), part.start);
+      if (candidate < part.start || candidate >= part.end ||
+          candidate !== parts.noteText.lastIndexOf(marker.trim(), part.end - marker.trim().length)) return null;
+      before = typedLiteralSnapshot(parts, candidate, candidate + marker.trim().length, literal, true);
+    } else before = typedLiteralSnapshot(parts, part.start, part.end, literal, false);
     if (!before) return null;
-    before.body = parts.noteText.slice(0, part.start) + literal + parts.noteText.slice(part.end);
-    before.listLiteral = { start: part.start, text: literal };
+
+    if (bullet) {
+      selection.collapse(makeTypedChecklistItem(block, matched.id === "checkDone"), 0);
+      return { label: "Format task", groupKey: null, literalBefore: before };
+    }
+
+    const heading = /^#{1,3}$/.test(matched.marker);
+    if (heading || matched.marker === ">") {
+      if (matched.indentation) return null;
+      const blockTag = heading ? "h" + matched.marker.length : "blockquote";
+      const formatted = document.createElement(blockTag);
+      formatted.appendChild(document.createElement("br"));
+      if (block === body) body.replaceChildren(formatted); else block.replaceWith(formatted);
+      selection.collapse(formatted, 0);
+      return { label: heading ? "Format heading" : "Format quote", groupKey: null, literalBefore: before };
+    }
 
     const list = document.createElement(matched.digits ? "ol" : "ul");
     list.dataset.indent = matched.indentation;
@@ -5008,17 +5067,103 @@
       list.setAttribute("start", matched.digits.replace(/^0+(?=\d)/, ""));
       list.dataset.delimiter = matched.marker;
       item.dataset.number = matched.digits;
-    } else list.dataset.marker = matched.marker;
-    item.appendChild(document.createElement("br"));
+    } else list.dataset.marker = task ? matched.marker[0] : matched.marker;
     list.appendChild(item);
+    let caret = item;
+    if (task) caret = makeTypedChecklistItem(item, matched.id === "checkDone");
+    else item.appendChild(document.createElement("br"));
     if (block === body) body.replaceChildren(list); else block.replaceWith(list);
-    selection.collapse(item, 0);
-    return { label: "Format list", groupKey: null, literalBefore: before };
+    selection.collapse(caret, 0);
+    return { label: list.dataset.checklist ? "Format task" : "Format list", groupKey: null, literalBefore: before };
   }
 
-  // Only a contiguous run of real typing may start a list. Looking at the
-  // line on Space alone would reinterpret pasted, imported or preexisting text.
-  function trackListMarkerTyping(body) {
+  // Browsers otherwise inherit the preceding inline style when typing at
+  // its right edge. This caret placeholder never becomes Markdown.
+  function placeTypedPairCaret(formatted) {
+    const boundary = document.createElement("span");
+    boundary.dataset.typingCaret = "";
+    boundary.textContent = TYPING_CARET;
+    formatted.after(boundary);
+    window.getSelection().collapse(boundary.firstChild, 1);
+  }
+
+  function clearTypedPairCaret(body, beforeDelete) {
+    const boundary = body.querySelector("[data-typing-caret]");
+    if (!boundary) return;
+    const selection = window.getSelection();
+    const active = selection?.isCollapsed && boundary.contains(selection.anchorNode);
+    const prefix = active && selection.anchorNode.nodeType === Node.TEXT_NODE
+      ? selection.anchorNode.data.slice(0, selection.anchorOffset).replace(TYPING_CARET, "").length : 0;
+    const text = document.createTextNode(boundary.textContent.replace(TYPING_CARET, ""));
+    const previous = boundary.previousSibling;
+    boundary.replaceWith(text);
+    if (active && beforeDelete && previous?.lastChild?.nodeType === Node.TEXT_NODE) {
+      selection.collapse(previous.lastChild, previous.lastChild.length);
+    } else if (active) selection.collapse(text, Math.min(text.length, prefix));
+  }
+
+  const TYPED_INLINE_TAGS = {
+    bold: "strong", italic: "em", code: "code", strike: "s", underline: "u", highlight: "mark"
+  };
+
+  function tryFormatTypedPair(body, typed, selection) {
+    if (!window.ArborMarkdownTyping) return null;
+    const node = selection.anchorNode;
+    if (node.nodeType !== Node.TEXT_NODE) return null;
+    const block = editorBlockForNode(body, node);
+    const parent = node.parentElement;
+    if (parent !== block && !(block.tagName === "LI" && parent.tagName === "SPAN" &&
+        parent.parentElement === block && block.parentElement.dataset.checklist === "true")) return null;
+    if (block.closest("pre, code, [contenteditable=false]")) return null;
+
+    const source = node.data.replace(/\u00a0/g, " ");
+    const end = selection.anchorOffset;
+    const matched = window.ArborMarkdownTyping.matchPair(source, end, typed);
+    if (!matched) return null;
+    const tag = TYPED_INLINE_TAGS[matched.id];
+    const rich = tag === "u" || tag === "mark";
+    if (rich && state.nativeSchema) return null;
+    const top = block.closest("ul, ol, blockquote") || block;
+    const parts = bodyMarkdownParts(body);
+    const part = typedBlockPart(body, top, parts);
+    if (!part || insideTypedFence(parts.noteText.slice(0, part.start))) return null;
+    const offsets = inlineMarkdownWithOffsets(top, "").offsets.get(node);
+    // A checklist, heading or list number adds a source prefix ahead of the
+    // text. The containing line's text still needs an unambiguous source match.
+    const literal = source.slice(matched.start, end);
+    if (!offsets) return null;
+    const at = part.start + offsets[matched.start];
+    const headingLength = /^H[1-3]$/.test(top.tagName) ? Number(top.tagName[1]) + 1 : 0;
+    const direct = at + headingLength - (source.length - source.trimStart().length);
+    let candidate = direct;
+    if (top.tagName === "BLOCKQUOTE" || top.tagName === "UL" || top.tagName === "OL" ||
+        parts.noteText.slice(direct, direct + literal.length) !== literal) {
+      candidate = parts.noteText.indexOf(literal, part.start);
+      if (parts.noteText.lastIndexOf(literal, part.end - literal.length) !== candidate) return null;
+    }
+    if (candidate < part.start || candidate + literal.length > part.end) return null;
+    if (insideTypedFence(parts.noteText.slice(0, candidate))) return null;
+    // Opting into the format must never reinterpret existing literal tags.
+    if (rich && !body.dataset.richFooter &&
+        /<\/?(?:u|mark)(?:[\s>])|<!-- arbor-format:/.test(parts.noteText)) return null;
+    const before = typedLiteralSnapshot(parts, candidate, candidate + literal.length, literal, true);
+    if (!before) return null;
+
+    const formatted = document.createElement(tag);
+    if (tag === "mark") formatted.dataset.arborColor = "yellow";
+    formatted.textContent = matched.content;
+    node.splitText(end);
+    const delimiters = node.splitText(matched.start);
+    delimiters.replaceWith(formatted);
+    if (rich && !body.dataset.richFooter) body.dataset.richFooter = "\n" + RICH_FOOTER;
+    const pairCaret = { offset: editorTextOffset(body, formatted.firstChild, formatted.firstChild.length), tag };
+    placeTypedPairCaret(formatted);
+    return { label: "Format " + matched.id, groupKey: null, literalBefore: before, pairCaret };
+  }
+
+  // Only a contiguous run of real typing can trigger a conversion. Scanning
+  // existing text would reinterpret pasted, imported or composed characters.
+  function trackMarkdownTyping(body) {
     let typed = "", node = null, offset = 0, insertion = null;
     let composing = false, committedComposition = false;
     const graphemes = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
@@ -5063,8 +5208,8 @@
         insertion = null;
         node = selection.anchorNode;
         offset = selection.anchorOffset;
-        if (event.data !== " ") return null;
-        const history = tryFormatTypedListMarker(body, typed, selection);
+        const history = (event.data === " " && tryFormatTypedPrefix(body, typed, selection)) ||
+          (window.ArborMarkdownTyping?.canClosePair(event.data) && tryFormatTypedPair(body, typed, selection));
         if (history) reset();
         return history;
       }
@@ -5210,11 +5355,12 @@
     const body = document.createElement("div");
     body.id = "note-body"; body.className = "note-body"; body.contentEditable = "true";
     body.setAttribute("role", "textbox"); body.setAttribute("aria-label", "Note body"); body.setAttribute("aria-multiline", "true"); body.spellcheck = false;
-    body.innerHTML = markdownHTML(value || "");
+    renderEditableMarkdown(body, value);
     syncDuplicateTitleHeading(body, $("note-title") && $("note-title").value);
-    const listTyping = trackListMarkerTyping(body);
+    const markdownTyping = trackMarkdownTyping(body);
     const onInput = function (event) {
-      const listHistory = listTyping.observe(event);
+      clearTypedPairCaret(body, false);
+      const typingHistory = markdownTyping.observe(event);
       const autoCorrection = state.autoCorrectionApplying;
       state.autoCorrectionApplying = false;
       const acceptedSuggestion = state.proofreadingAccepting;
@@ -5232,7 +5378,7 @@
         : acceptedSuggestion
           ? { label: "Accept suggestion", groupKey: null }
           : null;
-      scheduleSave(true, listHistory || history);
+      scheduleSave(true, typingHistory || history);
       const returnBoundary = state.autoCorrectionReturnBoundary;
       state.autoCorrectionReturnBoundary = null;
       const trigger = autoCorrection ? null : (autoCorrectionTrigger(body, event) || autoCorrectionReturnTrigger(body, event, returnBoundary));
@@ -5244,6 +5390,10 @@
     };
     body.addEventListener("input", onInput);
     body.addEventListener("change", function (event) { if (event.target.matches('input[type="checkbox"]')) scheduleSave(); });
+    body.addEventListener("beforeinput", function (event) {
+      if (event.inputType === "deleteContentBackward") clearTypedPairCaret(body, true);
+    });
+    body.addEventListener("blur", function () { clearTypedPairCaret(body, false); });
     body.addEventListener("keydown", function (event) {
       const correction = event.target && event.target.closest ? event.target.closest("[data-correction-id]") : null;
       if (correction && body.contains(correction) && (event.key === "Enter" || event.key === " ")) {
@@ -5285,11 +5435,11 @@
     state.editor = {
       getMarkdown: function () { return bodyMarkdown(body); },
       replaceMarkdown: function (markdown) {
-        listTyping.reset();
+        markdownTyping.reset();
         const selection = captureEditorSelection(body);
         const wasFocused = document.activeElement === body || body.contains(document.activeElement);
         const scrollTop = body.scrollTop;
-        body.innerHTML = markdownHTML(markdown || "");
+        renderEditableMarkdown(body, markdown);
         syncDuplicateTitleHeading(body, $("note-title") && $("note-title").value);
         if (wasFocused) body.focus({ preventScroll: true });
         if (selection) restoreEditorTextSelection(body, selection);
@@ -5298,7 +5448,7 @@
         scheduleCascadeProofreading(body, 1000);
       },
       destroy: function () {
-        listTyping.destroy();
+        markdownTyping.destroy();
         body.removeEventListener("input", onInput);
         body.removeEventListener("pointerover", onCorrectionPointerOver);
         body.removeEventListener("pointerout", onCorrectionPointerOut);
@@ -7460,7 +7610,7 @@
   function applySelectionReviewMarkdown(nextNoteText, pending, replacement) {
     const body = $("note-body");
     if (!body || body !== pending.body || !state.editor || state.editor.getMarkdown() !== pending.noteText) return false;
-    body.innerHTML = markdownHTML(nextNoteText);
+    renderEditableMarkdown(body, nextNoteText);
     syncDuplicateTitleHeading(body, $("note-title") && $("note-title").value);
     state.selectionReviewApplying = true;
     body.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertReplacementText", data: replacement || null }));
@@ -10377,6 +10527,7 @@
     const pendingCreation = state.pendingNewNoteRecords.has(recordName);
     const nextEditorState = captureEditorHistorySnapshot({ editorBodyChanged: bodyChanged !== false });
     if (nextEditorState) {
+      if (history.pairCaret) nextEditorState.pairCaret = history.pairCaret;
       const literal = history.literalBefore;
       const pending = pendingCreation && state.pendingNewNoteNavigation.get(recordName);
       const alreadyFormatted = Boolean(pending && pending.firstListLiteral);
@@ -10394,7 +10545,8 @@
           recordNoteHistory(recordName);
           pendingNavigation.historyRecorded = true;
         }
-      } else if (!state.replayingHistory && previousEditorState && !sameEditorContent(previousEditorState, nextEditorState)) {
+      } else if (!state.replayingHistory && previousEditorState &&
+          (literal || !sameEditorContent(previousEditorState, nextEditorState))) {
         recordUndoAction({
           kind: "editor",
           target: nextEditorState.recordName,
@@ -12744,26 +12896,43 @@
     throw new Error(message || "This item changed in iCloud. Its undo history was cleared to protect the newer version.");
   }
 
-  // The ordinary Markdown loader interprets "-" as a list, even when Undo
-  // restores the literal just typed. Render that one recorded source interval
-  // as text, then let ordinary Markdown handle all surrounding blocks.
+  // Restore the typed delimiters as literal text while the surrounding source
+  // still goes through the ordinary Markdown loader.
   function renderEditorHistoryBody(body, snapshot) {
     const text = snapshot.body, literal = snapshot.listLiteral;
     if (!literal || typeof literal.text !== "string" || !Number.isSafeInteger(literal.start) ||
         text.slice(literal.start, literal.start + literal.text.length) !== literal.text) {
-      body.innerHTML = markdownHTML(text);
+      renderEditableMarkdown(body, text);
       syncDuplicateTitleHeading(body, $("note-title") && $("note-title").value);
       return null;
     }
-    let token = "ArborListMarkerHistory";
+    let token = "ArborTypingHistory";
     while (text.includes(token)) token += "X";
-    body.innerHTML = markdownHTML(text.slice(0, literal.start) + token + text.slice(literal.start + literal.text.length));
-    const paragraph = Array.from(body.querySelectorAll("p")).find(function (p) { return p.textContent === token; });
-    if (!paragraph) { body.innerHTML = markdownHTML(text); syncDuplicateTitleHeading(body, $("note-title") && $("note-title").value); return null; }
-    paragraph.textContent = literal.text;
-    paragraph.dataset.listLiteral = literal.text;
+    renderEditableMarkdown(body, text.slice(0, literal.start) + token + text.slice(literal.start + literal.text.length));
+    let restored = null;
+    if (literal.inline) {
+      const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        const index = node.data.indexOf(token);
+        if (index < 0) continue;
+        const typed = node.splitText(index);
+        typed.splitText(token.length);
+        typed.data = literal.text;
+        restored = typed;
+        break;
+      }
+    } else {
+      const paragraph = Array.from(body.querySelectorAll("p")).find(function (p) { return p.textContent === token; });
+      if (paragraph) {
+        paragraph.textContent = literal.text;
+        paragraph.dataset.listLiteral = literal.text;
+        restored = paragraph.firstChild;
+      }
+    }
+    if (!restored) renderEditableMarkdown(body, text);
     syncDuplicateTitleHeading(body, $("note-title") && $("note-title").value);
-    return paragraph;
+    return restored;
   }
 
   async function applyEditorHistory(action, direction, context) {
@@ -12783,7 +12952,9 @@
     }
 
     const wasAlreadyApplied = editorContentMatches(actual, desiredContent);
-    if (wasAlreadyApplied) return;
+    // Canonical Markdown can stay identical while typed delimiters change
+    // between literal text and formatting.
+    if (wasAlreadyApplied && !expected.listLiteral && !desired.listLiteral) return;
     if (!isSelected && state.dirty) flushSave().catch(function () {});
     state.replayingHistory = true;
     try {
@@ -12819,8 +12990,15 @@
         if (activeBody && desired.listLiteral) literalBlock = renderEditorHistoryBody(activeBody, desired);
         restoreEditorSnapshotSelection(desired);
       }
-      if (literalBlock && desired.focused === "body") window.getSelection().collapse(literalBlock.firstChild, literalBlock.textContent.length);
-      scheduleSave(false);
+      if (literalBlock && desired.focused === "body") window.getSelection().collapse(literalBlock, literalBlock.length);
+      else if (desired.pairCaret && desired.focused === "body") {
+        const body = $("note-body");
+        const point = editorPointAtTextOffset(body, desired.pairCaret.offset);
+        const format = point.node.parentElement?.closest(desired.pairCaret.tag);
+        if (format && body.contains(format)) placeTypedPairCaret(format);
+      }
+      if (wasAlreadyApplied) state.editorHistoryBaseline = captureEditorHistorySnapshot();
+      else scheduleSave(false);
     } finally { state.replayingHistory = false; }
   }
 
@@ -13057,7 +13235,7 @@
       const block = renderEditorHistoryBody(body, action.content);
       if (block) {
         body.focus({ preventScroll: true });
-        window.getSelection().collapse(block.firstChild, block.textContent.length);
+        window.getSelection().collapse(block, block.length);
       }
     }
   }

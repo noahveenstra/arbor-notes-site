@@ -34,13 +34,13 @@
   <link rel="preload" href="./vendor/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./fonts.css?v=arb-21-109-geist-fonts-20261120-a">
   <link rel="stylesheet" href="./styles.css?v=arb-215-apple-redirect-20261128-a">
-  <link rel="stylesheet" href="./ui.css?v=arb-243-new-note-title-20261128-a">
+  <link rel="stylesheet" href="./ui.css?v=arb-216-typing-rules-20261128-a">
   <link rel="stylesheet" href="./pwa.css?v=arb-94-update-action-20261119-a">
   <link rel="stylesheet" href="./shortcuts.css?v=arb-62-transparency-20261126-a">
   <script src="./cloudkit-config.js?v=arb-215-apple-redirect-20261128-a" data-required-global="ARBOR_CLOUDKIT_CONFIG"></script>
   <script type="module" src="./shortcuts.js?v=arb-179-custom-shortcuts-20261124-a" data-required-global="ArborShortcuts"></script>
-  <script src="./markdown.js?v=arb-20-manifest-main-fbb20b4-20261127-a" data-required-global="ArborMarkdown" defer></script>
-  <script type="module" src="./markdown-typing-ui.mjs?v=arb-markdown-typing-20261126-a"></script>
+  <script src="./markdown.js?v=arb-216-typing-rules-20261128-a" data-required-global="ArborMarkdown" defer></script>
+  <script type="module" src="./markdown-typing-ui.mjs?v=arb-216-typing-rules-20261128-a"></script>
   <script src="./personal-dictionary.js?v=arb-112-dictionary-contract-20261120-a" defer></script>
   <script src="./proofreading-dictionary-sync.js?v=arb-212-startup-20261126-a" defer></script>
   <script src="./keyboard-shortcut-preferences.js?v=arb-179-shortcut-preferences-20261124-a" data-required-global="ArborKeyboardShortcutPreferences" defer></script>
@@ -55,7 +55,7 @@
   <script src="./search-logic.js?v=arb-related-margin-20261125-a" data-required-global="ArborSearchLogic" defer></script>
   <script src="./note-sync.js?v=arb-214-remote-deletions-20261126-a" data-required-global="ArborNoteSync" defer></script>
   <script src="./launch-library.js?v=arb-214-save-conflict-20261126-a" data-required-global="ArborLaunchLibrary" defer></script>
-  <script src="./app-bootstrap.js?v=arb-215-apple-redirect-20261128-a" defer></script>
+  <script src="./app-bootstrap.js?v=arb-216-typing-rules-20261128-a" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -541,7 +541,7 @@ Try replacing this example with something you want to remember.</textarea>
           </div>
           <div class="settings-group" data-setting-label="Markdown typing shortcuts" data-setting-search="markdown typing triggers lists bullets numbers headings quotes bold italic inline code strikethrough underline highlights checklist reset">
             <h3>Markdown typing shortcuts</h3>
-            <p class="settings-description">Choose what you type to start a list. These preferences stay in this browser.</p>
+            <p class="settings-description">Choose what you type to format your notes. These preferences stay in this browser.</p>
             <form class="settings-card" id="markdown-typing-form" hidden>
               <div class="settings-setting-row">
                 <div class="settings-setting-copy"><label for="markdown-typing-rule">Shortcut</label><small id="markdown-typing-availability"></small></div>

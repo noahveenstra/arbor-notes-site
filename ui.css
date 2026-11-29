@@ -504,6 +504,10 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 .note-body li + li { margin-top: 4px; }
 .note-body li input[type="checkbox"] { margin: 0 7px 0 0; accent-color: var(--cyan); }
 .note-body blockquote { margin: 0 0 18px; padding-left: 14px; border-left: 2px solid var(--separator); color: var(--secondary-label); }
+.note-body mark[data-arbor-color] { border-radius: 2px; color: #201b0d; background: #ffe68a; }
+.note-body mark[data-arbor-color="green"] { background: #bde69a; }
+.note-body mark[data-arbor-color="blue"] { background: #b7dcfa; }
+.note-body mark[data-arbor-color="pink"] { background: #f6bddb; }
 .note-body code { padding: 1px 4px; border-radius: 3px; color: var(--label); background: var(--surface-control); font: .88em var(--font-mono); }
 .note-body strong { color: var(--label); }
 .note-body s, .note-body del, .note-body strike { color: var(--secondary-label); }

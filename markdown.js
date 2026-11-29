@@ -77,7 +77,67 @@
     };
   }
 
-  function inlineHTML(raw, allowLinks = true, context = null) {
+  const RICH_FOOTER = "<!-- arbor-format:1 -->";
+  const RICH_COLORS = ["yellow", "green", "blue", "pink"];
+
+  function richMarkDelimiters(tag, color) {
+    if (tag === "U") return ["<u>", "</u>"];
+    if (tag === "MARK" && RICH_COLORS.includes(color)) return ['<mark data-arbor-color="' + color + '">', "</mark>"];
+    return null;
+  }
+
+  function markdownFence(prefix, line) {
+    const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (!match) return prefix;
+    if (!prefix) return match[1];
+    return match[1][0] === prefix[0] && match[1].length >= prefix.length && !match[2].trim() ? "" : prefix;
+  }
+
+  function splitRichMarkdown(raw) {
+    const source = String(raw || "");
+    const lastLine = source.endsWith("\n") ? source.slice(0, source.endsWith("\r\n") ? -2 : -1) : source;
+    if (!lastLine.endsWith(RICH_FOOTER)) return { body: source, footer: "" };
+    const suffix = /(?:^|\r?\n)<!-- arbor-format:1 -->(?:\r?\n)?$/.exec(source);
+    if (!suffix) return { body: source, footer: "" };
+    const body = source.slice(0, suffix.index);
+    let fence = "";
+    for (const line of body.split(/\r?\n/)) {
+      if (!fence && /^<!-- arbor-format:/.test(line)) return { body: source, footer: "" };
+      fence = markdownFence(fence, line);
+    }
+    if (fence) return { body: source, footer: "" };
+    return { body, footer: suffix[0] };
+  }
+
+  // Interpret only balanced, exact delimiters. The intervening text still
+  // goes through the ordinary Markdown renderer and escaping.
+  function renderRichInline(source, hold) {
+    const tags = /<\/?u>|<mark data-arbor-color="(?:yellow|green|blue|pink)">|<\/mark>/g;
+    const stack = [];
+    const replacements = [];
+    for (const match of source.matchAll(tags)) {
+      if (escapedAt(source, match.index)) continue;
+      const tag = match[0];
+      if (tag[1] !== "/") {
+        stack.push(match);
+        continue;
+      }
+      const kind = tag === "</u>" ? "<u>" : "<mark ";
+      if (!stack.length || !stack[stack.length - 1][0].startsWith(kind)) return source;
+      const opener = stack.pop();
+      if (opener.index + opener[0].length === match.index) continue;
+      replacements.push(opener, match);
+    }
+    if (stack.length || !replacements.length) return source;
+    let result = "", offset = 0;
+    for (const match of replacements.sort((left, right) => left.index - right.index)) {
+      result += source.slice(offset, match.index) + hold(match[0]);
+      offset = match.index + match[0].length;
+    }
+    return result + source.slice(offset);
+  }
+
+  function inlineHTML(raw, allowLinks = true, context = null, rich = false) {
     const root = !context;
     if (!context) {
       const source = String(raw || "");
@@ -109,7 +169,7 @@
             if (href) {
               const titleValue = link.titleSource ? link.titleSource.replace(/^(?:"([\s\S]*)"|'([\s\S]*)'|\(([\s\S]*)\))$/, "$1$2$3") : "";
               const titleAttribute = link.titleSource ? ' title="' + escapeHTML(titleValue) + '" data-markdown-title-source="' + escapeHTML(link.titleSource) + '"' : "";
-              const anchor = '<a href="' + escapeHTML(href) + '" target="_blank" rel="noopener noreferrer" contenteditable="false" data-markdown-destination="' + escapeHTML(link.destinationSource) + '"' + titleAttribute + '>' + inlineHTML(link.label, false, context) + "</a>";
+              const anchor = '<a href="' + escapeHTML(href) + '" target="_blank" rel="noopener noreferrer" contenteditable="false" data-markdown-destination="' + escapeHTML(link.destinationSource) + '"' + titleAttribute + '>' + inlineHTML(link.label, false, context, rich) + "</a>";
               rendered += hold(anchor);
             } else rendered += hold(escapeHTML(link.raw));
             index = link.end;
@@ -120,6 +180,7 @@
       }
       source = rendered;
     }
+    if (rich) source = renderRichInline(source, hold);
     let html = escapeHTML(source).replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
       .replace(/~~([^~]+)~~/g, "<s>$1</s>")
       .replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>");
@@ -159,13 +220,26 @@
     };
   }
 
-  function markdownHTML(raw) {
-    const source = String(raw || "").replace(/\r/g, "");
+  function markdownHTML(raw, allowRich = true) {
+    const document = allowRich ? splitRichMarkdown(raw) : { body: String(raw || ""), footer: "" };
+    const source = document.body.replace(/\r/g, "");
+    const lineHTML = line => inlineHTML(line, true, null, Boolean(document.footer));
     if (!source) return "";
     const lines = source.split("\n");
     const blocks = [];
+    let fence = "";
     let index = 0;
     while (index < lines.length) {
+      if (document.footer && (fence || markdownFence("", lines[index]))) {
+        const code = [];
+        do {
+          const line = lines[index++];
+          code.push(escapeHTML(line));
+          fence = markdownFence(fence, line);
+        } while (fence && index < lines.length);
+        blocks.push("<p>" + code.join("<br>") + "</p>");
+        continue;
+      }
       if (!lines[index].trim()) {
         const start = index;
         while (index < lines.length && !lines[index].trim()) index += 1;
@@ -179,10 +253,10 @@
         for (let emptyIndex = 0; emptyIndex < emptyParagraphCount; emptyIndex += 1) blocks.push("<p><br></p>");
         continue;
       }
-      const heading = lines[index].match(/^(#{1,3})\s+(.+)$/);
+      const heading = lines[index].match(/^(#{1,3})\s+(.*)$/);
       if (heading) {
         const tag = heading[1].length === 1 ? "h1" : heading[1].length === 2 ? "h2" : "h3";
-        blocks.push("<" + tag + ">" + inlineHTML(heading[2]) + "</" + tag + ">"); index += 1; continue;
+        blocks.push("<" + tag + ">" + (lineHTML(heading[2]) || "<br>") + "</" + tag + ">"); index += 1; continue;
       }
       const first = parseMarkdownListItem(lines[index]);
       if (first) {
@@ -194,8 +268,8 @@
           const itemIndentation = item.indentation || "";
           const itemIndentLevel = Math.ceil(itemIndentation.length / 2);
           const itemAttributes = ' data-indent="' + escapeHTML(itemIndentation) + '" data-indent-level="' + itemIndentLevel + '"' + (itemIndentLevel ? ' style="margin-left: ' + (itemIndentLevel * 1.35) + 'em"' : "");
-          if (item.checklist) items.push("<li" + itemAttributes + '><input type="checkbox" ' + (item.checked ? "checked " : "") + 'contenteditable="false" aria-label="Checklist item"><span>' + (inlineHTML(item.content) || "<br>") + "</span></li>");
-          else items.push("<li" + (item.ordered ? ' data-number="' + (item.numberSpelling || item.number) + '"' : "") + itemAttributes + ">" + (inlineHTML(item.content) || "<br>") + "</li>");
+          if (item.checklist) items.push("<li" + itemAttributes + '><input type="checkbox" ' + (item.checked ? "checked " : "") + 'contenteditable="false" aria-label="Checklist item"><span>' + (lineHTML(item.content) || "<br>") + "</span></li>");
+          else items.push("<li" + (item.ordered ? ' data-number="' + (item.numberSpelling || item.number) + '"' : "") + itemAttributes + ">" + (lineHTML(item.content) || "<br>") + "</li>");
           index += 1;
         }
         const level = Math.ceil(first.indentation.length / 2);
@@ -205,11 +279,11 @@
       if (/^>\s?/.test(lines[index])) {
         const quoted = [];
         while (index < lines.length && /^>\s?/.test(lines[index])) quoted.push(lines[index++].replace(/^>\s?/, ""));
-        blocks.push("<blockquote><p>" + quoted.map(line => inlineHTML(line)).join("<br>") + "</p></blockquote>"); continue;
+        blocks.push("<blockquote><p>" + (quoted.map(lineHTML).join("<br>") || "<br>") + "</p></blockquote>"); continue;
       }
       const paragraph = [];
-      while (index < lines.length && lines[index].trim() && !/^(?:#{1,3}\s+|>\s?)/.test(lines[index]) && !parseMarkdownListItem(lines[index])) paragraph.push(lines[index++]);
-      blocks.push("<p>" + paragraph.map(line => inlineHTML(line)).join("<br>") + "</p>");
+      while (index < lines.length && lines[index].trim() && !/^(?:#{1,3}\s+|>\s?)/.test(lines[index]) && !parseMarkdownListItem(lines[index]) && (!document.footer || !markdownFence("", lines[index]))) paragraph.push(lines[index++]);
+      blocks.push("<p>" + paragraph.map(lineHTML).join("<br>") + "</p>");
     }
     return blocks.join("");
   }
@@ -236,5 +310,5 @@
     }).join("\n");
   }
 
-  return Object.freeze({ parseMarkdownListItem, splitMarkdownDocument, markdownHTML, serializeMarkdownList, safeMarkdownHref });
+  return Object.freeze({ parseMarkdownListItem, splitMarkdownDocument, markdownHTML, serializeMarkdownList, safeMarkdownHref, richMarkDelimiters, splitRichMarkdown, markdownFence, RICH_FOOTER });
 });

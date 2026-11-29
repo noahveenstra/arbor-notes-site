@@ -415,7 +415,8 @@ function guardSpans(text, spans, options) {
     const original = source.slice(span.start, span.end);
     const replacement = String(span.replacement ?? "");
     const trustedPhrasing = span.trusted === true && span.kind === "style" && !span.detectOnly && span.replacement != null;
-    if (changesProtectedText(source, span, ranges, original, replacement, trustedPhrasing)) return false;
+    const addsCommas = span.trusted === true && span.preservesPunctuationLiterals === true && replacement.replace(/,/gu, "") === original;
+    if (changesProtectedText(source, span, ranges, original, replacement, trustedPhrasing || addsCommas)) return false;
     if (span.detectOnly || span.replacement == null) return true;
     if (original === replacement) return false;
     if (negationKey(original) !== negationKey(replacement) && span.ruleId !== "usage-double-negative") return false;

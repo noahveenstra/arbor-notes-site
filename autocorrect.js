@@ -35,6 +35,7 @@
     thsi: "this",
     waht: "what",
     adress: "address",
+    rechargable: "rechargeable",
     teh: "the"
   });
   function normalized(value) {
@@ -44,6 +45,15 @@
   function knownContraction(word) {
     const key = normalized(word);
     return Object.hasOwn(CONTRACTIONS, key) ? CONTRACTIONS[key] : null;
+  }
+
+  function knownTypo(word) {
+    const key = normalized(word);
+    return Object.hasOwn(COMMON_TYPO_CORRECTIONS, key) ? COMMON_TYPO_CORRECTIONS[key] : null;
+  }
+
+  function isAcceptedSpelling(word) {
+    return /^(?:programmes?|rechargeables)$/u.test(normalized(word));
   }
 
   function isAdjacentTransposition(leftValue, rightValue) {
@@ -125,19 +135,20 @@
     const before = String(contextBefore || "");
     if (!spell || typeof spell.correct !== "function" || typeof spell.suggest !== "function") return null;
     if (!/^[\p{L}]+(?:['’][\p{L}]+)*$/u.test(word) || word.length < 2) return null;
-    if (/\p{Lu}/u.test(word) || isPersonalWord(word, personalWords)) return null;
+    if (/\p{Lu}/u.test(word) || isPersonalWord(word, personalWords) || isAcceptedSpelling(word)) return null;
 
     let replacement = null;
     let rule = "";
     const contraction = knownContraction(lower);
+    const typo = knownTypo(lower);
     if (contraction) {
       replacement = contraction;
       rule = "common-contraction";
     } else if (Object.prototype.hasOwnProperty.call(CONTEXTUAL_CORRECTIONS, lower) && SUBJECTS.test(before)) {
       replacement = CONTEXTUAL_CORRECTIONS[lower];
       rule = lower === "maen" ? "subject-context" : "contextual-contraction";
-    } else if (Object.prototype.hasOwnProperty.call(COMMON_TYPO_CORRECTIONS, lower)) {
-      replacement = COMMON_TYPO_CORRECTIONS[lower];
+    } else if (typo) {
+      replacement = typo;
       rule = "common-typo";
     } else if (Array.from(lower).length >= 5 && !spell.correct(word) && !spell.correct(lower)) {
       const closeCandidates = spell.suggest(word).filter(function (candidate) {
@@ -163,6 +174,8 @@
   return Object.freeze({
     highConfidenceCorrection: highConfidenceCorrection,
     contextCandidateCorrection: contextCandidateCorrection,
-    knownContraction: knownContraction
+    knownContraction: knownContraction,
+    knownTypo: knownTypo,
+    isAcceptedSpelling: isAcceptedSpelling
   });
 });

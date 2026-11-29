@@ -482,8 +482,81 @@ function properNounSpans(text, ranges, lexicon) {
   return spans;
 }
 
-function punctuationSpans(text) {
-  const spans = [];
+function quotedRanges(text) {
+  return [...text.matchAll(/"[^"\r\n]+"|“[^”\r\n]+”|‘[^’\r\n]+’|(?<!\p{L})'[^'\r\n]+'(?!\p{L})/gu)]
+    .map(match => ({ start: match.index, end: match.index + match[0].length }));
+}
+
+// Rules capture the editable span separately from the text that licenses it.
+function patternSpans(text, rules, ranges, extra) {
+  const result = [];
+  for (const [id, message, pattern, replace] of rules) {
+    for (const match of text.matchAll(pattern)) {
+      const start = match.index + (match.groups.before?.length ?? 0);
+      const end = start + match.groups.edit.length;
+      if (overlaps(start, end, ranges)) continue;
+      result.push(span(start, end, replace(match), id, id, message, extra));
+    }
+  }
+  return result;
+}
+
+const GERUNDS = new Map([
+  ["edit", "editing"], ["work", "working"], ["read", "reading"], ["write", "writing"],
+  ["meet", "meeting"], ["review", "reviewing"], ["revise", "revising"], ["test", "testing"]
+]);
+
+const GRAMMAR_PATTERNS = [
+  ["usage-discuss-object", "Use a direct object after discuss",
+    /(?<before>^[ \t]*(?:I|we|you|they|he|she|it)[ \t]+(?:(?:can|could|will|would|should|must|may|might)[ \t]+)?discuss(?:ed|es)?)(?<edit>[ \t]+about)(?=[ \t]+(?:the|this|that|our|your|their|a|an)\b)/giu,
+    () => ""],
+  ["usage-possessive", "Add a possessive apostrophe",
+    /(?<before>^[ \t]*(?:[Tt]he|[Oo]ur|[Yy]our|[Tt]heir)[ \t]+)(?<edit>teams|groups|clubs|committees|schools)(?=[ \t]+(?:schedule|calendar|policy|budget|plan|meeting|office|library)[ \t]+(?:is|was|has)\b)/gu,
+    match => match.groups.edit.slice(0, -1) + "'s"]
+];
+
+const WORD_CHOICE_PATTERNS = [
+  ["usage-stationery", "Use the word for writing materials",
+    /(?<before>\b(?:buy|bought|order(?:ed)?|purchase(?:d)?|pick(?:ed)? up)[ \t]+(?:(?:some|more|matching|new|plain|printed|custom)[ \t]+){0,3})(?<edit>stationary)(?=[ \t]+for[ \t]+(?:(?:the|our|your|their)[ \t]+)?(?:letters|invitations|notes|envelopes|cards)\b)/giu,
+    () => "stationery"],
+  ["usage-dessert", "Use the word for the sweet course",
+    /(?<before>\b(?:order(?:ed)?|serve(?:d)?|eat|ate|share(?:d)?|ha(?:ve|d))[ \t]+)(?<edit>desert)(?=[ \t]+(?:after[ \t]+(?:the[ \t]+main[ \t]+course|lunch|dinner|supper)|with[ \t]+(?:coffee|tea))\b)/giu,
+    () => "dessert"],
+  ["usage-complement", "Use complement for things that go well together",
+    /(?<before>\b(?:jacket|coat|scarf|shirt|belt|tie|shoes|color|colour)[ \t]+(?:will|would|can|could|should)[ \t]+)(?<edit>compliment)(?=[ \t]+(?:the|this|that|your|my)[ \t]+(?:outfit|dress|look|shirt|suit|jacket|palette)\b)/giu,
+    () => "complement"],
+  ["usage-principal", "Use the word for the head of a school",
+    /(?<before>\b(?:school|high school|elementary school)[ \t]+)(?<edit>principle)(?=[ \t]+(?:greeted|welcomed|called|spoke|met|retired|resigned|announced)\b)/giu,
+    () => "principal"]
+];
+
+const SIGHT_PATTERNS = [
+  ["usage-sight", "Use sight when referring to vision",
+    /(?<before>\b(?:improve|restore|correct|test|check|affect)[ \t]+(?:my|your|his|her|our|their)[ \t]+)(?<edit>cite)\b/giu,
+    () => "sight"]
+];
+
+const PUNCTUATION_PATTERNS = [
+  ["usage-opening-clause-comma", "Add a comma after the opening clause",
+    /(?<before>^[ \t]*(?:after|before|when|once|while)[ \t]+(?:the|our|your|their|this|that)[ \t]+[\p{L}]+(?:[ \t]+[\p{L}]+){0,2}[ \t]+)(?<edit>opened|closed|arrived|left|ended|finished|started|stopped|landed|returned|departed)(?=[ \t]+(?:I|we|you|he|she|they)[ \t]+[\p{L}]+)/giu,
+    match => match.groups.edit + ","],
+  ["usage-specification-comma", "Add a comma before the extra detail",
+    /(?<before>^[ \t]*the[ \t]+(?:default|current|previous)[ \t]+[\p{L}]+(?:[ \t]+[\p{L}]+){0,2}[ \t]+(?:is|was)[ \t]+(?:\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)[ \t]+(?:points?|pixels?|seconds?|minutes?|inches|centimeters?|hours?))(?<edit>[ \t]+which)(?=[ \t]+(?:is|was|should|will|could|might|means)\b)/giu,
+    match => "," + match.groups.edit],
+  ["usage-comma-splice", "Separate two complete clauses with a semicolon",
+    /(?<before>^[ \t]*the[ \t]+[\p{L}]+(?:[ \t]+[\p{L}]+){0,2}[ \t]+(?:was|were|is|are)[ \t]+(?:booked|closed|occupied|full|empty|locked|ready|unavailable|delayed|cancelled|canceled|finished))(?<edit>,)(?=[ \t]+(?:I|we|you|he|she|they|it)[ \t]+(?:met|went|stayed|left|waited|called|chose|used|found|took|moved|worked|sat|stood)\b[^,;\r\n]*[.!?]$)/giu,
+    () => ";"]
+];
+
+const DIRECT_ADDRESS_PATTERNS = [
+  ["usage-vocative", "Set off the name with commas",
+    /(?<before>^[ \t]*(?:[Tt]hanks|[Tt]hank[ \t]+you))(?<edit>[ \t]+\p{Lu}[\p{L}'’.-]+(?:[ \t]+\p{Lu}[\p{L}'’.-]+)?)(?=[ \t]+for\b)/gu,
+    match => "," + match.groups.edit + ","]
+];
+
+function punctuationSpans(text, quotes) {
+  const spans = patternSpans(text, PUNCTUATION_PATTERNS, quotes)
+    .concat(patternSpans(text, DIRECT_ADDRESS_PATTERNS, quotes, { preservesPunctuationLiterals: true }));
   const supplementalEstimate = /(\b(?:back|returns?|resets?|reverts?)\s+to\s+(?:the\s+)?(?:default(?:\s+(?:value|setting))?|(?:original|previous)\s+(?:value|setting|level)))([ \t]+which)\s+(?:looks?\s+like|seems?\s+to\s+be|is)\s+(?:somewhere\s+)?(?:around|about|roughly|approximately)\s+\d/giu;
   for (const match of text.matchAll(supplementalEstimate)) {
     const offset = match.index + match[1].length;
@@ -500,11 +573,51 @@ const CONCISE_PHRASES = new Map([
 ]);
 const CONCISE_PATTERN = new RegExp("\\b(?:" + [...CONCISE_PHRASES.keys()].join("|") + ")\\b", "giu");
 
-function concisePhrasingSpans(text) {
-  const spans = [];
+const DECIDE = new Map([["make", "decide"], ["makes", "decides"], ["made", "decided"], ["making", "deciding"]]);
+const INSPECT = new Map([["carry", "inspect"], ["carries", "inspects"], ["carried", "inspected"], ["carrying", "inspecting"]]);
+
+const PHRASING_PATTERNS = [
+  ["usage-parallel-preference", "Make the comparison parallel",
+    /(?<before>\bprefer(?:s|red)?[ \t]+[\p{L}]+ing[ \t]+(?:now|today|first)[ \t]+to[ \t]+)(?<edit>edit|work|read|write|meet|review|revise|test)(?=[ \t]+(?:later|tomorrow|second)\b)/giu,
+    match => GERUNDS.get(match.groups.edit.toLowerCase())],
+  ["style-planning", "Remove redundant timing",
+    /(?<before>\b(?:plan|plans|planning)[ \t]+for[ \t]+the[ \t]+future)(?<edit>[ \t]+in advance)\b/giu,
+    () => ""],
+  ["style-decision", "Use a more direct verb",
+    /(?<edit>\b(?<verb>make|makes|made|making)[ \t]+a decision about)\b/giu,
+    match => matchCase(match.groups.verb, DECIDE.get(match.groups.verb.toLowerCase()) + " on")],
+  ["style-repeat", "Remove redundant wording",
+    /(?<before>\brepeat[ \t]+(?:that|this|it))(?<edit>[ \t]+again)(?=[ \t]+for\b|[.!?]$)/giu,
+    () => ""],
+  ["style-inspect", "Use a more direct verb",
+    /(?<edit>\b(?<verb>carry|carries|carried|carrying)[ \t]+out an inspection of)\b/giu,
+    match => matchCase(match.groups.verb, INSPECT.get(match.groups.verb.toLowerCase()))],
+  ["style-time-period", "Remove the redundant time of day",
+    /(?<before>\b\d{1,2}(?::\d{2})?[ \t]*a\.?m\.?)(?<edit>[ \t]+in the morning)\b/giu,
+    () => ""],
+  ["style-time-period", "Remove the redundant time of day",
+    /(?<before>\b\d{1,2}(?::\d{2})?[ \t]*p\.?m\.?)(?<edit>[ \t]+in the (?:afternoon|evening))\b/giu,
+    () => ""],
+  ["style-capacity", "Simplify the wording",
+    /(?<before>^[ \t]*(?:even though|although)\b[^,\r\n]+,[ \t]+(?:it|they|the[ \t]+[\p{L}]+)[ \t]+can)(?<edit>[ \t]+still)(?=[ \t]+(?:seat|hold|fit|accommodate)[ \t]+\d+\b)/giu,
+    () => ""],
+  ["style-action", "State the action directly",
+    /(?<edit>^the[ \t]+(?<qualifier>shorter|longer|newer|older|final|initial)[ \t]+(?<item>[\p{L}]+)[ \t]+is the[ \t]+\k<item>[ \t]+to[ \t]+(?<action>send|use|print|keep|submit|archive))(?=[.!?]?$)/giu,
+    match => matchCase(match[0], match.groups.action) + " the " + match.groups.qualifier + " " + match.groups.item],
+  ["style-discussion", "Make this more concise",
+    /(?<edit>\b(?<verb>requires?|required)[ \t]+further discussion[ \t]+before[ \t]+(?<subject>I|we|you|he|she|it|they)[ \t]+can make a final decision)\b/giu,
+    match => {
+      const verb = match.groups.verb.toLowerCase();
+      const need = verb === "required" ? "needed" : verb === "requires" ? "needs" : "need";
+      const subject = match.groups.subject;
+      const decide = /^(?:he|she|it)$/iu.test(subject) ? "decides" : "decide";
+      return matchCase(match.groups.verb, need) + " more discussion before " + subject + " " + decide;
+    }]
+];
+
+function concisePhrasingSpans(text, quotes) {
   const kinds = { kind: "style", priority: 5 };
-  const quotes = [...text.matchAll(/"[^"\r\n]+"|“[^”\r\n]+”|‘[^’\r\n]+’|(?<!\p{L})'[^'\r\n]+'(?!\p{L})/gu)]
-    .map(match => ({ start: match.index, end: match.index + match[0].length }));
+  const spans = patternSpans(text, PHRASING_PATTERNS, quotes, kinds);
   for (const match of text.matchAll(CONCISE_PATTERN)) {
     const start = match.index;
     const end = start + match[0].length;
@@ -520,7 +633,7 @@ function concisePhrasingSpans(text) {
     spans.push(span(start, start + match[1].length, "set to " + match[2] + " opacity",
       "style-opacity-setting", "opacity setting", "Simplify the wording", kinds));
   }
-  const verboseRemove = /\b(take)\s+(the\s+(?:"[^"\r\n]{1,40}"|“[^”\r\n]{1,40}”)(?:\s+(?:label|title|placeholder|text|button))?)\s+away\s+fully\b/giu;
+  const verboseRemove = /\b(take)\s+(the\s+(?:"[^"\r\n]{1,40}"|“[^”\r\n]{1,40}”)(?:\s+(?:label|title|placeholder|text|button|badge|icon))?)\s+away\s+fully\b/giu;
   for (const match of text.matchAll(verboseRemove)) {
     const replacement = matchCase(match[1], "remove") + " " + match[2] + " entirely";
     spans.push(span(match.index, match.index + match[0].length, replacement,
@@ -529,7 +642,9 @@ function concisePhrasingSpans(text) {
   return spans;
 }
 
-function usageFixSpans(text, ranges, lexicon) {
+function usageFixSpans(text, ranges, lexicon, contextBefore) {
+  const quotes = quotedRanges(text);
+  const sightContext = /\b(?:optician|optometrist|ophthalmologist|lenses|eyesight|vision test|eye exam|prescription glasses)\b/iu.test(String(contextBefore || "") + " " + text);
   return articleSpans(text, ranges)
     .concat(modalOfSpans(text, ranges))
     .concat(doubleNegativeSpans(text, ranges))
@@ -541,8 +656,11 @@ function usageFixSpans(text, ranges, lexicon) {
     .concat(pluralVerbSpans(text, ranges, lexicon))
     .concat(homophoneMore(text, ranges, lexicon))
     .concat(properNounSpans(text, ranges, lexicon))
-    .concat(punctuationSpans(text))
-    .concat(concisePhrasingSpans(text));
+    .concat(patternSpans(text, GRAMMAR_PATTERNS, quotes))
+    .concat(patternSpans(text, WORD_CHOICE_PATTERNS, quotes))
+    .concat(sightContext ? patternSpans(text, SIGHT_PATTERNS, quotes) : [])
+    .concat(punctuationSpans(text, quotes))
+    .concat(concisePhrasingSpans(text, quotes));
 }
 
 export { usageFixSpans };

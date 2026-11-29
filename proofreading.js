@@ -150,16 +150,21 @@
       sentenceContinues = spellingSentenceContinues(word, sentenceContinues);
       if (word.length < 2 || /\p{Lu}/u.test(word.slice(1)) || word === word.toUpperCase()) continue;
       if (match.index > 0 && (text[match.index - 1] === "@" || text[match.index - 1] === "#")) continue;
+      if (autocorrect?.isAcceptedSpelling?.(word)) continue;
       const capital = word[0] !== word[0].toLocaleLowerCase() && word[0] === word[0].toLocaleUpperCase();
+      if (capital && /\p{M}/u.test(word.normalize("NFD"))) continue;
       const contraction = autocorrect?.knownContraction?.(word);
       const missingContraction = word.toLocaleLowerCase() === "im" || (!capital && contraction && spell.correct(contraction));
       if (!missingContraction && (spell.correct(word) || spell.correct(word.toLowerCase()))) continue;
+      const typo = autocorrect?.knownTypo?.(word);
       let allCandidates;
       if (missingContraction) {
         const replacement = contraction || "I'm";
         allCandidates = [{ label: replacement, replacement: replacement }];
-      }
-      else if (capital) allCandidates = capitalizedSpellingCandidates(word, spell, insideSentence);
+      } else if (typo && spell.correct(typo) && (!capital || !insideSentence)) {
+        const replacement = caseLike(word, typo);
+        allCandidates = [{ label: replacement, replacement: replacement }];
+      } else if (capital) allCandidates = capitalizedSpellingCandidates(word, spell, insideSentence);
       else {
         const suggestions = spell.suggest(word);
         allCandidates = (suggestions.length ? suggestions : spell.suggest(word.toLowerCase())).map(function (candidate) {

@@ -94,7 +94,7 @@ function assembleCascade(text, options) {
   const agreement = (rules.agreement || []).map(function (span) {
     return Object.assign({}, span, { trusted: true, priority: span.priority || 50 });
   });
-  const precise = precisionSpans(source, ranges, lexicon);
+  const precise = precisionSpans(source, ranges, lexicon, config.contextBefore);
   const guardedRules = guardSpans(source, contractions.concat(agreement, precise), config);
   const gec = tagLayer(guardSpans(source, config.gec || [], config), "gec");
   const harper = tagLayer(guardSpans(source, refineHarperSpans(source, config.harper || [], config), config), "harper");

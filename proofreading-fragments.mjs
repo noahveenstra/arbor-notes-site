@@ -387,7 +387,8 @@ function independentClause(text) {
   if (/^(?:and|or|but|so|yet|nor)\b/iu.test(trimmed)) return false;
   const tokens = tokenize(trimmed);
   const nuclei = clauseNuclei(tokens);
-  return nuclei.some(function (nucleus, index) { return !isEmbedded(tokens, nuclei, index); });
+  const minimumSubject = PREPOSITIONS.has(tokens[0]?.lower) ? 2 : 0;
+  return nuclei.some(function (nucleus, index) { return nucleus.subjectStart >= minimumSubject && !isEmbedded(tokens, nuclei, index); });
 }
 
 function runOnSpan(text) {
@@ -406,7 +407,7 @@ function runOnSpan(text) {
     return fragmentNote(source, comma, comma + 1);
   }
   const tokens = tokenize(source);
-  const linker = /^(?:and|or|but|nor|yet|so|then|than|until|till|unless|since|while|because|although|though|if|before|after|as|that|which|who|what|when|where|how|why|to|for|with|about|of|in|on|at)$/u;
+  const linker = /^(?:and|or|but|nor|yet|so|then|than|until|till|unless|since|while|because|although|though|if|before|after|as|that|which|who|what|when|where|whether|weather|how|why|to|for|with|about|of|in|on|at)$/u;
   const second = /^(?:it|he|she|nobody)$/u;
   for (let index = 1; index < tokens.length; index += 1) {
     const previous = tokens[index - 1];

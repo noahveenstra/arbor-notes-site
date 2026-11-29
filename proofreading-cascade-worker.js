@@ -185,6 +185,7 @@ self.onmessage = function (event) {
   const options = {
     protectedTerms: Array.isArray(message.protectedTerms) ? message.protectedTerms : [],
     displayName: String(message.displayName || ""),
+    contextBefore: typeof message.contextBefore === "string" ? message.contextBefore.slice(-240) : "",
     allowCapitalization: message.allowCapitalization === true
   };
   const boosts = message.acceptBoosts && typeof message.acceptBoosts === "object" ? message.acceptBoosts : {};

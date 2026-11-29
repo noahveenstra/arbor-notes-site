@@ -315,7 +315,7 @@ function verbFollows(token) {
   return /^(?:past|across|around|along|toward|towards|until|during|without|within|off|near|every|always|usually|often|never|sometimes|here|there|today|tonight|home|away|again|too|very|really|just|still|also|not|one|two|three|four|five|six|seven|eight|nine|ten)$/u.test(token.lower);
 }
 
-function nounVerbSpans(tokens, ranges, lexicon) {
+function nounVerbSpans(text, tokens, ranges, lexicon) {
   const spans = [];
   function push(token, replacement, patternText) {
     if (!token || overlaps(token.start, token.end, ranges)) return;
@@ -371,6 +371,7 @@ function nounVerbSpans(tokens, ranges, lexicon) {
     const noun = tokens[cursor];
     const verb = tokens[cursor + 1];
     if (!noun || !verb || /^[.!?]$/u.test(noun.text) || /^[.!?]$/u.test(verb.text)) return;
+    if (!/^[ \t]+$/u.test(text.slice(noun.end, verb.start))) return;
     if (PRONOUNS.has(noun.lower) || COLLECTIVE.has(noun.lower) || MASS.has(noun.lower)) return;
     const earlierCount = tokens.slice(0, index).some(function (item) {
       return /^(?:several|many|few|two|three|four|five|six|seven|eight|nine|ten)$/u.test(item.lower);
@@ -559,16 +560,16 @@ function keepModelSpan(text, spanItem, lexicon, others, options) {
   return agreed;
 }
 
-function precisionSpans(text, ranges, lexicon) {
+function precisionSpans(text, ranges, lexicon, contextBefore) {
   const tokens = tokenize(text);
   return typoSpans(text, ranges)
     .concat(massSpans(text, ranges))
     .concat(homophoneSpans(text, ranges, lexicon))
-    .concat(nounVerbSpans(tokens, ranges, lexicon))
+    .concat(nounVerbSpans(text, tokens, ranges, lexicon))
     .concat(frequencyInvariantSpans(tokens, ranges))
     .concat(pastBaseSpans(tokens, ranges))
     .concat(fixedPhraseSpans(text, ranges))
-    .concat(usageFixSpans(text, ranges, lexicon));
+    .concat(usageFixSpans(text, ranges, lexicon, contextBefore));
 }
 
 export {

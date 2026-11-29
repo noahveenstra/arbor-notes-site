@@ -65,7 +65,11 @@ function contractionSpans(text, protectedRanges) {
     const start = match.index;
     const end = start + match[0].length;
     if (overlaps(start, end, protectedRanges)) continue;
-    const replacement = matchCase(match[0], FORMS.get(match[0].toLocaleLowerCase()));
+    const word = match[0].toLocaleLowerCase();
+    if ((word === "cant" || word === "wont") &&
+        !/\b(?:i|you|we|they|he|she|it)\s+$/iu.test(source.slice(0, start)) &&
+        !/^[ \t]+(?:be|have|do|go|come|leave|stay|make|take|reach|respond|answer)\b/iu.test(source.slice(end))) continue;
+    const replacement = matchCase(match[0], FORMS.get(word));
     if (!replacement || replacement === match[0]) continue;
     spans.push({
       start: start,

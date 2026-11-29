@@ -83,4 +83,9 @@ function filterActiveWord(spans, active) {
   });
 }
 
-export { dueSentences, filterActiveWord, sentenceRanges, typingWordRange };
+function contextBeforeSentence(text, start, sentence) {
+  // Only the vision sense of cite currently uses neighboring text.
+  return /\bcite\b/iu.test(sentence) ? text.slice(Math.max(0, start - 240), start) : "";
+}
+
+export { contextBeforeSentence, dueSentences, filterActiveWord, sentenceRanges, typingWordRange };

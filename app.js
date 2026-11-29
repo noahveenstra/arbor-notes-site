@@ -5867,7 +5867,7 @@
     if (state.proofreadingWorker) return state.proofreadingWorker;
     if (typeof Worker !== "function") return null;
     try {
-      const worker = new Worker("./proofreading-worker.js?v=arb-258-proofreading", { name: "arbor-local-proofreading" });
+      const worker = new Worker("./proofreading-worker.js?v=arb-260-coverage", { name: "arbor-local-proofreading" });
       worker.addEventListener("message", onProofreadingMessage);
       worker.addEventListener("error", function (event) {
         console.warn("Local writing suggestions could not start.", event.message || "Worker error");
@@ -6413,7 +6413,7 @@
     if (state.cascadeWorker) return state.cascadeWorker;
     if (typeof Worker !== "function") return null;
     try {
-      const worker = new Worker("./proofreading-cascade-worker.js?v=arb-258-proofreading", {
+      const worker = new Worker("./proofreading-cascade-worker.js?v=arb-260-coverage", {
         type: "module",
         name: "arbor-always-on-proofreading"
       });
@@ -6531,6 +6531,7 @@
       if (!block) return;
       const blockText = proofreadingBlockText(block, nodes, body);
       if (blockText.slice(item.sentenceStart, item.sentenceStart + item.text.length) !== item.text) return;
+      if (item.contextBefore && blockText.slice(item.sentenceStart - item.contextBefore.length, item.sentenceStart) !== item.contextBefore) return;
       const caret = blockCaretOffset(block, nodes, body);
       const active = schedule && caret != null ? schedule.typingWordRange(blockText, caret) : null;
       const localActive = active ? { start: active.start - item.sentenceStart, end: active.end - item.sentenceStart } : null;
@@ -6600,7 +6601,8 @@
       const due = schedule.dueSentences(text, caret, caret == null ? "idle" : mode);
       due.forEach(function (sentence) {
         if (!sentence.text || sentence.text.length > 2000) return;
-        const key = path.join(".") + "\u001f" + sentence.start + "\u001f" + sentence.text;
+        const contextBefore = schedule.contextBeforeSentence(text, sentence.start, sentence.text);
+        const key = JSON.stringify([path, sentence.start, sentence.text, contextBefore]);
         live.add(key);
         const existing = state.cascadeSentences.get(key);
         if (existing && existing.text === sentence.text && existing.phase === "final") return;
@@ -6612,6 +6614,7 @@
           blockPath: path,
           sentenceStart: sentence.start,
           text: sentence.text,
+          contextBefore: contextBefore,
           spans: existing && existing.text === sentence.text ? existing.spans : [],
           phase: "pending"
         });
@@ -6620,6 +6623,7 @@
           requestId: generation,
           key: key,
           text: sentence.text,
+          contextBefore: contextBefore,
           protectedTerms: dictionaryTerms(),
           displayName: accountDisplayName(),
           allowCapitalization: state.preferences.checkSentenceCapitalization === true,

@@ -365,6 +365,12 @@ function unrelatedSwap(source, replacement) {
   });
 }
 
+function functionWordPrefix(original, replacement) {
+  if (!/^\p{Ll}[\p{Ll}\p{M}]*$/u.test(original)) return null;
+  const insertion = /^(a|an|to) /u.exec(replacement);
+  return insertion && replacement.slice(insertion[0].length) === original ? insertion[1] : null;
+}
+
 function gluedWord(replacement, lexicon) {
   if (!lexicon || !lexicon.has) return false;
   return wordTokens(replacement).some(function (word) {
@@ -427,7 +433,7 @@ function guardSpans(text, spans, options) {
     if (fromCount > 3 || toCount > 3) return false;
     if (span.trusted) return true;
     if (original.toLocaleLowerCase() === replacement.toLocaleLowerCase() && !(options && options.allowCapitalization)) return false;
-    if (unrelatedSwap(original, replacement)) return false;
+    if (unrelatedSwap(original, replacement) && !functionWordPrefix(original, replacement)) return false;
     if (gluedWord(replacement, options && options.lexicon)) return false;
     if (swapsTheA(original, replacement)) return false;
     if (capitalizesOrdinaryMidSentence(source, span, options)) return false;
@@ -457,6 +463,7 @@ function mergeCascade(layers) {
 }
 
 export {
+  functionWordPrefix,
   CONFIDENCE_THRESHOLD,
   capitalizesOrdinaryMidSentence,
   confidentEdits,

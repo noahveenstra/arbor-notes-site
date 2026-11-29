@@ -4,6 +4,8 @@
 import { baseOfThird, pastCueBefore, thirdOfBase } from "./proofreading-agreement.mjs";
 import { NO_PLURAL } from "./proofreading-lexicon.mjs";
 import { usageFixSpans } from "./proofreading-usage.mjs";
+import { corroborateFunctionWord } from "./proofreading-context.mjs";
+import { functionWordPrefix } from "./proofreading-spans.mjs";
 
 const TYPOS = new Map([
   ["recieve", "receive"], ["recieved", "received"], ["recieving", "receiving"],
@@ -555,6 +557,10 @@ function keepModelSpan(text, spanItem, lexicon, others, options) {
   if (wordTokens(original).some(function (word) { return dropsDoubledConsonant(word, replacement); }) && !TYPOS.has(original.toLocaleLowerCase())) return false;
   if (wordTokens(original).some(function (word) { return VARIANT_OK.has(word.toLocaleLowerCase()); })) return false;
   if (isReliableSpelling(original, replacement, lexicon)) return true;
+  if (functionWordPrefix(original, replacement)) {
+    return engineOf(spanItem) === "gec" && spanItem.confidence >= 0.98 &&
+      corroborateFunctionWord(text, spanItem, options?.grammarContext, lexicon);
+  }
   const known = wordTokens(original).length > 0 && wordTokens(original).every(function (word) { return dictionaryWord(word, lexicon); });
   if (known) return hasAgreement(spanItem, others, true) || modelAgrees(text, spanItem, others);
   const agreed = hasAgreement(spanItem, others, false);

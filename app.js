@@ -6413,7 +6413,7 @@
     if (state.cascadeWorker) return state.cascadeWorker;
     if (typeof Worker !== "function") return null;
     try {
-      const worker = new Worker("./proofreading-cascade-worker.js?v=arb-261-context", {
+      const worker = new Worker("./proofreading-cascade-worker.js?v=arb-262-function-words", {
         type: "module",
         name: "arbor-always-on-proofreading"
       });

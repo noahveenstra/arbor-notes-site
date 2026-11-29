@@ -2,6 +2,7 @@ import { tagForGrammar, tokenizeForGrammar } from "./proofreading-tagger.mjs";
 import { NO_PLURAL } from "./proofreading-lexicon.mjs";
 import { pluralOf } from "./proofreading-agreement.mjs";
 import { FORMS as MISSING_APOSTROPHES } from "./proofreading-contractions.mjs";
+import { functionWordPrefix } from "./proofreading-spans.mjs";
 
 const MODALS = new Set("can could may might must shall should will would ca wo sha".split(" "));
 const DO = new Set(["do", "does", "did"]);
@@ -27,6 +28,8 @@ const CLAUSE_OPENERS = new Set("although because if once unless until when whene
 const VERB = /^VB[DPZNG]?$/u;
 const NOMINAL_PREFIX = new Set("the my your his her its our their thy these those a an this that each every both many few several some".split(" "));
 const QUOTED = /"[^"\r\n]+"|“[^”\r\n]+”|‘[^’\r\n]+’|(?<!\p{L})'[^'\r\n]+'(?!\p{L})/gu;
+const INFINITIVE_VERBS = new Set("agree aim arrange attempt choose decide deserve expect fail hesitate hope learn manage need plan prepare pretend promise refuse seek seem struggle tend threaten try volunteer wait want wish".split(" "));
+const OBJECT_PRONOUNS = new Set("me you him her us them".split(" "));
 
 function createGrammarContext(model) {
   const inflections = new Map();
@@ -209,6 +212,38 @@ function quantityEdit(text, tokens, index, lexicon) {
   return plural ? suggestion(head, plural, "context-quantity", "Use a plural noun for this quantity") : null;
 }
 
+function corroborateFunctionWord(text, edit, context, lexicon) {
+  const insertion = functionWordPrefix(text.slice(edit.start, edit.end), edit.replacement);
+  if (!insertion || !context || text.length > 700 || !/[.!?]\s*$/u.test(text) || text.match(QUOTED)) return false;
+  const tokens = tagForGrammar(tokenizeForGrammar(text), context.model);
+  const index = tokens.findIndex(token => token.start === edit.start && token.end === edit.end);
+  if (index < 1 || !/^[ \t]+$/u.test(text.slice(tokens[index - 1].end, edit.start))) return false;
+  const before = tokens[index - 1];
+  if (insertion === "to") {
+    const base = context.inflections.get(before.lower);
+    if (!base || ![...base].some(word => INFINITIVE_VERBS.has(word))) return false;
+    const target = tokens[index];
+    const object = tokens[index + 1];
+    const hasObject = /^(?:CD|DT|PRP\$?|WDT|WP|WRB)$/u.test(object?.tag ?? "");
+    const ambiguous = NO_PLURAL.has(target.lower) || (lexicon?.allowsPlural(target.lower) && target.margin < 36);
+    if (ambiguous && !hasObject) return false;
+    return VERB.test(before.tag) && VERB.test(target.tag) && target.margin >= 5 &&
+      Object.hasOwn(context.model.verbs, target.lower);
+  }
+
+  if (!lexicon) return false;
+  const verbIndex = OBJECT_PRONOUNS.has(before.lower) && before.tag === "PRP" ? index - 2 : index - 1;
+  const verb = tokens[verbIndex];
+  // Require a subject before the verb, so an imperative or note fragment
+  // can keep its shorthand. Then find the singular head of the noun phrase.
+  if (!verb || !VERB.test(verb.tag) || !tokens.slice(0, verbIndex).some(token => token.tag === "PRP" || NOUN.test(token.tag))) return false;
+  let headIndex = index;
+  while (headIndex < index + 3 && /^JJ[RS]?$/u.test(tokens[headIndex]?.tag ?? "")) headIndex++;
+  const head = tokens[headIndex];
+  return head?.tag === "NN" && head.margin >= 8 && !NOUN.test(tokens[headIndex + 1]?.tag ?? "") &&
+    !NO_PLURAL.has(head.lower) && !COLLECTIVE.has(head.lower) && lexicon.allowsPlural(head.lower);
+}
+
 function contextualSpans(text, context, protectedText, lexicon) {
   if (!context || !text || text.length > 700 || /[\r\n]/u.test(text)) return [];
   const tokens = tagForGrammar(tokenizeForGrammar(text), context.model);
@@ -227,4 +262,4 @@ function contextualSpans(text, context, protectedText, lexicon) {
   return spans.filter(Boolean);
 }
 
-export { contextualSpans, createGrammarContext };
+export { contextualSpans, corroborateFunctionWord, createGrammarContext };

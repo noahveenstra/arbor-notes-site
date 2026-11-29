@@ -4504,7 +4504,23 @@
 
   function renderEditableMarkdown(body, markdown) {
     body.dataset.richFooter = state.nativeSchema ? "" : splitRichMarkdown(markdown).footer;
-    body.innerHTML = markdownHTML(markdown, !state.nativeSchema);
+    body.innerHTML = markdownHTML(markdown, !state.nativeSchema) || "<p><br></p>";
+  }
+
+  function placeEditorCaretAtEnd(body) {
+    const selection = window.getSelection();
+    if (!selection) return;
+    const paragraph = body.firstChild;
+    if (body.childNodes.length === 1 && paragraph.nodeName === "P" &&
+        paragraph.childNodes.length === 1 && paragraph.firstChild.nodeName === "BR") {
+      selection.collapse(paragraph, 0);
+      return;
+    }
+    const range = document.createRange();
+    range.selectNodeContents(body);
+    range.collapse(false);
+    selection.removeAllRanges();
+    selection.addRange(range);
   }
 
   function inlineMarkdown(node) {
@@ -5074,14 +5090,7 @@
         const saved = snapshot && snapshot.focused === "body" && snapshot.bodySelection
           ? snapshot.bodySelection
           : fallback.bodySelection;
-        if (!restoreEditorSelection(body, saved)) {
-          const range = document.createRange();
-          range.selectNodeContents(body);
-          range.collapse(false);
-          const selection = window.getSelection();
-          selection.removeAllRanges();
-          selection.addRange(range);
-        }
+        if (!restoreEditorSelection(body, saved)) placeEditorCaretAtEnd(body);
       }
     }
   }
@@ -5759,6 +5768,14 @@
     const markdownTyping = trackMarkdownTyping(body);
     const onInput = function (event) {
       clearTypedPairCaret(body, false);
+      // Some engines leave a bare break after Select All and Delete. Give
+      // the empty editor the same paragraph structure as a new note.
+      if (!event.isComposing && /^delete/.test(event.inputType) &&
+          (!body.firstChild || (body.childNodes.length === 1 && body.firstChild.nodeName === "BR"))) {
+        body.innerHTML = "<p><br></p>";
+        const selection = window.getSelection();
+        if (selection && document.activeElement === body) selection.collapse(body.firstChild, 0);
+      }
       const typingHistory = markdownTyping.observe(event);
       const autoCorrection = state.autoCorrectionApplying;
       state.autoCorrectionApplying = false;
@@ -11510,8 +11527,7 @@
       const body = $("note-body");
       if (!body) return;
       body.focus({ preventScroll: true });
-      const range = document.createRange(); range.selectNodeContents(body); range.collapse(false);
-      const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
+      placeEditorCaretAtEnd(body);
     } catch (error) {
       showToast(readableError(error), true);
     }
@@ -11684,8 +11700,7 @@
       if (!accountSessionCurrent(session)) return false;
       if (focusBody) {
         const body = $("note-body"); body.focus();
-        const range = document.createRange(); range.selectNodeContents(body); range.collapse(false);
-        const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
+        placeEditorCaretAtEnd(body);
       } else {
         $("note-title").focus(); $("note-title").select();
       }

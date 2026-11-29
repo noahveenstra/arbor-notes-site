@@ -181,7 +181,9 @@
       source = rendered;
     }
     if (rich) source = renderRichInline(source, hold);
-    let html = escapeHTML(source).replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    let html = escapeHTML(source)
+      .replace(/\*\*\*([^*]+)\*\*\*/g, "<strong><em>$1</em></strong>")
+      .replace(/\*\*((?:[^*]|\*(?!\*)[^*]+\*)+)\*\*/g, "<strong>$1</strong>")
       .replace(/~~([^~]+)~~/g, "<s>$1</s>")
       .replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>");
     if (!root) return html;

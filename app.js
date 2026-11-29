@@ -3114,6 +3114,7 @@
     $("about-style-actions").hidden = !differsFromDefault;
     $("about-make-default").hidden = !differsFromDefault;
     $("about-style-undo").hidden = !differsFromDefault;
+    syncAboutFormatting();
   }
 
   function saveNoteFontValue(kind, value) {
@@ -3193,17 +3194,20 @@
     renderAboutPanel();
   }
 
+  const ABOUT_TABS = ["information", "style", "formatting"];
+
   function setAboutTab(name, moveFocus) {
-    const active = name === "style" ? "style" : "information";
-    state.aboutActiveTab = active;
-    [["information", "about-tab-information", "about-information"], ["style", "about-tab-style", "about-style"]].forEach(function (entry) {
-      const selected = entry[0] === active;
-      const tab = $(entry[1]);
+    if (!ABOUT_TABS.includes(name)) return;
+    state.aboutActiveTab = name;
+    ABOUT_TABS.forEach(function (entry) {
+      const selected = entry === name;
+      const tab = $("about-tab-" + entry);
       tab.setAttribute("aria-selected", String(selected));
       tab.tabIndex = selected ? 0 : -1;
-      $(entry[2]).hidden = !selected;
+      $("about-" + entry).hidden = !selected;
       if (selected && moveFocus) tab.focus();
     });
+    if (name === "formatting") syncAboutFormatting();
   }
 
   function toggleAboutPanel(forceOpen) {
@@ -5401,6 +5405,200 @@
     }));
   }
 
+  const INSPECTOR_MARKS = {
+    bold: "b,strong",
+    italic: "i,em",
+    underline: "u",
+    strike: "s,del,strike",
+    code: "code",
+    highlight: "mark[data-arbor-color]"
+  };
+  const INSPECTOR_INLINE_MARKS = Object.values(INSPECTOR_MARKS).join(",");
+  let inspectorSelection = null;
+
+  function liveInspectorRange(body) {
+    const selection = window.getSelection();
+    if (!body || !selection?.rangeCount || selection.isCollapsed) return null;
+    const range = selection.getRangeAt(0);
+    return body.contains(range.commonAncestorContainer) ? range : null;
+  }
+
+  function rememberInspectorSelection() {
+    const body = $("note-body");
+    const range = liveInspectorRange(body);
+    if (range) inspectorSelection = {
+      body, recordName: state.selectedRecordName, range: range.cloneRange(), text: range.toString()
+    };
+    else if (!body || document.activeElement === body) inspectorSelection = null;
+  }
+
+  function currentInspectorRange(body) {
+    const live = liveInspectorRange(body);
+    if (live) return live;
+    const saved = inspectorSelection;
+    if (saved?.body !== body || saved.recordName !== state.selectedRecordName ||
+        saved.range.collapsed || !body.contains(saved.range.commonAncestorContainer) ||
+        saved.range.toString() !== saved.text) return null;
+    return saved.range;
+  }
+
+  function inspectorTextRuns(range) {
+    if (!range) return [];
+    const root = range.commonAncestorContainer;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const runs = [];
+    for (let node = root.nodeType === Node.TEXT_NODE ? root : walker.nextNode(); node; node = walker.nextNode()) {
+      if (!range.intersectsNode(node) ||
+          node.parentElement.closest("a, pre, [contenteditable=false], [data-typing-caret], [data-arbor-duplicate-title-heading]")) continue;
+      const start = node === range.startContainer ? range.startOffset : 0;
+      const end = node === range.endContainer ? range.endOffset : node.length;
+      if (start < end) runs.push({ node, start, end });
+    }
+    return runs;
+  }
+
+  function inspectorStyleRuns(runs, style) {
+    if (style === "clear") return runs;
+    return runs.filter(run => run.node.data.slice(run.start, run.end).trim() &&
+      (style === "code" || !run.node.parentElement.closest("code")));
+  }
+
+  function syncAboutFormatting() {
+    const panel = $("about-formatting");
+    if (panel.hidden || $("about-note-panel").hidden) return;
+    const runs = inspectorTextRuns(currentInspectorRange($("note-body")));
+    $("about-formatting-hint").hidden = Boolean(runs.length);
+    for (const button of panel.querySelectorAll("[data-inspector-format]")) {
+      const style = button.dataset.inspectorFormat;
+      const eligible = inspectorStyleRuns(runs, style);
+      const selector = INSPECTOR_MARKS[style] || INSPECTOR_INLINE_MARKS;
+      const count = eligible.filter(run => run.node.parentElement.closest(selector)).length;
+      button.disabled = style === "clear" ? !count : !eligible.length ||
+        (state.nativeSchema && (style === "underline" || style === "highlight"));
+      if (style !== "clear") button.setAttribute("aria-pressed", count
+        ? (count === eligible.length ? "true" : "mixed") : "false");
+    }
+  }
+
+  // Keep the branches outside the selected text in their original style.
+  function isolateInspectorBranch(branch) {
+    const parent = branch.parentNode;
+    if (branch.previousSibling) {
+      const before = parent.cloneNode(false);
+      while (parent.firstChild !== branch) before.appendChild(parent.firstChild);
+      parent.before(before);
+    }
+    if (branch.nextSibling) {
+      const after = parent.cloneNode(false);
+      while (branch.nextSibling) after.appendChild(branch.nextSibling);
+      parent.after(after);
+    }
+    return parent;
+  }
+
+  function stripInspectorMarks(text, selector) {
+    for (let mark = text.parentElement.closest(selector); mark; mark = text.parentElement.closest(selector)) {
+      let branch = text;
+      while (branch.parentNode !== mark) branch = isolateInspectorBranch(branch);
+      isolateInspectorBranch(branch).replaceWith(branch);
+    }
+  }
+
+  function addInspectorMark(text, style) {
+    const tag = TYPED_INLINE_TAGS[style];
+    const previous = text.previousSibling;
+    const next = text.nextSibling;
+    const matches = node => node?.nodeName.toLowerCase() === tag &&
+      (style !== "highlight" || node.dataset.arborColor === "yellow");
+    if (matches(previous)) {
+      previous.appendChild(text);
+      if (matches(next)) {
+        while (next.firstChild) previous.appendChild(next.firstChild);
+        next.remove();
+      }
+    } else if (matches(next)) next.prepend(text);
+    else {
+      const mark = document.createElement(tag);
+      if (style === "highlight") mark.dataset.arborColor = "yellow";
+      text.replaceWith(mark);
+      mark.appendChild(text);
+    }
+  }
+
+  function inspectorMarkdownText(markdown) {
+    const template = document.createElement("template");
+    template.innerHTML = markdownHTML(markdown, !state.nativeSchema);
+    return template.content.textContent;
+  }
+
+  function applyInspectorFormatting(style, label) {
+    const body = $("note-body");
+    const range = currentInspectorRange(body)?.cloneRange();
+    const runs = inspectorStyleRuns(inspectorTextRuns(range), style);
+    if (!runs.length) return;
+    const selector = INSPECTOR_MARKS[style] || INSPECTOR_INLINE_MARKS;
+    const remove = style === "clear" || runs.every(run => run.node.parentElement.closest(selector));
+    const rich = style === "underline" || style === "highlight";
+    const parts = bodyMarkdownParts(body);
+    const previousMarkdown = parts.noteText;
+    if (rich && state.nativeSchema) return;
+    if (!remove && style === "code" && runs.some(run => run.node.data.slice(run.start, run.end).includes("`"))) {
+      showToast("Select text without backticks to format it as inline code.", true);
+      return;
+    }
+    const startBlock = editorBlockForNode(body, range.startContainer);
+    const endBlock = editorBlockForNode(body, range.endContainer);
+    const selectedParts = parts.parts.filter(part => range.intersectsNode(part.node));
+    if (selectedParts.some(part => insideTypedFence(previousMarkdown.slice(0, part.start)) ||
+        /^ {0,3}(?:`{3,}|~{3,})/m.test(part.markdown)) ||
+        (startBlock === body && endBlock === body && /^ {0,3}(?:`{3,}|~{3,})/m.test(previousMarkdown))) {
+      showToast("Formatting applies to text outside fenced code blocks.", true);
+      return;
+    }
+    if (rich && !remove && !body.dataset.richFooter &&
+        /<\/?(?:u|mark)(?:[\s>])|<!-- arbor-format:/.test(previousMarkdown)) {
+      showToast("This note contains literal markup. Arbor kept its formatting.", true);
+      return;
+    }
+    const live = window.getSelection();
+    const backwards = live?.anchorNode === range.endContainer && live.anchorOffset === range.endOffset;
+    const start = editorTextOffset(body, range.startContainer, range.startOffset);
+    const end = editorTextOffset(body, range.endContainer, range.endOffset);
+    const offsets = { anchorTextOffset: backwards ? end : start, focusTextOffset: backwards ? start : end };
+    body.focus({ preventScroll: true });
+    live.removeAllRanges();
+    live.addRange(range);
+    const before = captureEditorHistorySnapshot({ editorBodyChanged: true });
+    const original = body.cloneNode(true);
+
+    for (const run of runs) {
+      if (!remove && run.node.parentElement.closest(selector)) continue;
+      if (!remove && !run.node.data.slice(run.start, run.end).trim()) continue;
+      if (run.end < run.node.length) run.node.splitText(run.end);
+      const text = run.start ? run.node.splitText(run.start) : run.node;
+      if (remove || style === "code") stripInspectorMarks(text, remove ? selector : INSPECTOR_INLINE_MARKS);
+      if (!remove) addInspectorMark(text, style);
+    }
+    if (rich && !remove && !body.dataset.richFooter) body.dataset.richFooter = "\n" + RICH_FOOTER;
+    const nextMarkdown = bodyMarkdown(body);
+    const changed = nextMarkdown !== previousMarkdown;
+    const supported = !changed || inspectorMarkdownText(nextMarkdown) === inspectorMarkdownText(previousMarkdown);
+    if (!supported) {
+      body.dataset.richFooter = original.dataset.richFooter || "";
+      body.replaceChildren(...original.childNodes);
+      showToast("This selection’s formatting can’t be saved as Markdown.", true);
+    }
+    restoreEditorTextSelection(body, offsets);
+    rememberInspectorSelection();
+    syncAboutFormatting();
+    if (before && changed && supported) {
+      scheduleSave(true, { label, groupKey: null, before });
+      scheduleProofreading(body);
+      scheduleCascadeProofreading(body, 1000);
+      renderAboutPanel();
+    }
+  }
+
   function applyRichFormat(command) {
     const body = $("note-body");
     const selection = window.getSelection();
@@ -5439,6 +5637,7 @@
   }
 
   function createEditor(value) {
+    inspectorSelection = null;
     cancelAutomaticSpellingContextRequests();
     state.autoCorrectionReturnBoundary = null;
     if (state.editor) { state.editor.destroy(); state.editor = null; }
@@ -10551,7 +10750,7 @@
       const alreadyFormatted = Boolean(pending && pending.firstListLiteral);
       if (literal && pending && !alreadyFormatted) pending.firstListLiteral = literal;
       const initialListEdits = Boolean(pending && pending.firstListLiteral);
-      const previousEditorState = literal || state.editorHistoryBaseline;
+      const previousEditorState = literal || history.before || state.editorHistoryBaseline;
       if (literal && (!pendingCreation || alreadyFormatted) && state.editorHistoryBaseline && !sameEditorContent(state.editorHistoryBaseline, literal)) {
         recordUndoAction({ kind: "editor", target: recordName, label: "Edit note", groupKey: "editor:" + recordName,
           before: state.editorHistoryBaseline, after: literal, initialListEdit: initialListEdits, updatedAt: Date.now() });
@@ -13471,7 +13670,7 @@
 
   function listNavigationAllowed(target) {
     if (!target || target === document.body || target === document.documentElement) return true;
-    if (target.closest && target.closest("#sidebar, .settings-window, .settings-backdrop, .pane-resizer, dialog, .shortcut-sheet")) return false;
+    if (target.closest && target.closest("#sidebar, #about-note-panel, .settings-window, .settings-backdrop, .pane-resizer, dialog, .shortcut-sheet")) return false;
     return true;
   }
 
@@ -14210,16 +14409,30 @@
     $("note-actions-button").addEventListener("click", function () { toggleAboutPanel(); });
     $("about-note-tabs").addEventListener("click", function (event) {
       const tab = event.target.closest('[role="tab"]');
-      if (tab) setAboutTab(tab.id === "about-tab-style" ? "style" : "information", false);
+      if (tab) setAboutTab(tab.id.slice("about-tab-".length), false);
     });
     $("about-note-tabs").addEventListener("keydown", function (event) {
       if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
       event.preventDefault();
-      const next = event.key === "Home" ? "information" : event.key === "End" ? "style"
-        : (event.key === "ArrowLeft"
-          ? (state.aboutActiveTab === "style" ? "information" : "style")
-          : (state.aboutActiveTab === "information" ? "style" : "information"));
-      setAboutTab(next, true);
+      const index = ABOUT_TABS.indexOf(state.aboutActiveTab);
+      const next = event.key === "Home" ? 0 : event.key === "End" ? ABOUT_TABS.length - 1
+        : (index + (event.key === "ArrowRight" ? 1 : -1) + ABOUT_TABS.length) % ABOUT_TABS.length;
+      setAboutTab(ABOUT_TABS[next], true);
+    });
+    document.addEventListener("selectionchange", function () {
+      rememberInspectorSelection();
+      syncAboutFormatting();
+    });
+    $("note-actions-button").addEventListener("pointerdown", rememberInspectorSelection);
+    $("about-formatting").addEventListener("mousedown", function (event) {
+      if (event.target.closest("[data-inspector-format]") && liveInspectorRange($("note-body"))) event.preventDefault();
+    });
+    $("about-formatting").addEventListener("click", function (event) {
+      const button = event.target.closest("[data-inspector-format]");
+      if (button && !button.disabled) {
+        const label = button.lastElementChild?.textContent || button.textContent;
+        applyInspectorFormatting(button.dataset.inspectorFormat, label.trim());
+      }
     });
     $("about-note-panel").addEventListener("click", function (event) {
       const fontButton = event.target.closest("[data-about-font-kind]");

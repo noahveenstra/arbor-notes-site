@@ -1170,6 +1170,27 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 .about-note-tabs button { min-height: 34px; padding: 6px 12px; border: 0; border-radius: 7px; color: var(--label); background: transparent; font: 500 14px/1.2 var(--font-sans); cursor: default; }
 .about-note-tabs button[aria-selected="true"] { background: var(--surface-control); box-shadow: 0 1px 3px rgb(0 0 0 / 20%); }
 .about-note-tabs button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.about-note-tabs { max-width: 100%; }
+.app-frame.has-about-note:has(#about-formatting:not([hidden])) .editor-formatting-tools
+  :is([data-rich-format="bold"], [data-rich-format="italic"], [data-rich-format="code"], [data-rich-format="strikeThrough"], .format-divider) {
+  display: none;
+}
+.about-formatting-hint { margin: 0 0 12px; color: var(--secondary-label); font: 14px/1.4 var(--font-sans); }
+.about-formatting-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.about-formatting button { min-width: 0; min-height: 40px; padding: 6px 8px; border: 1px solid transparent; border-radius: 8px; color: var(--label); background: var(--surface-editor); font: 500 14px/1.2 var(--font-sans); cursor: pointer; }
+.about-formatting-options button { display: flex; align-items: center; gap: 6px; text-align: left; }
+.about-formatting-options button > :first-child { display: grid; width: 24px; flex: 0 0 24px; place-items: center; }
+.about-formatting-options button > :last-child { overflow-wrap: anywhere; }
+.about-formatting button:enabled:hover { background: var(--surface-control); }
+.about-formatting button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.about-formatting button[aria-pressed="true"], .about-formatting button[aria-pressed="mixed"] { border-color: var(--system-blue); background: var(--fill-selection); }
+.about-formatting button:disabled { color: var(--tertiary-label); cursor: default; }
+.about-formatting-options .about-formatting-swatch::after { width: 13px; height: 13px; border-radius: 50%; background: #ffe68a; content: ""; }
+.about-formatting-options button:disabled .about-formatting-swatch { opacity: .4; }
+.about-formatting .about-formatting-clear { width: 100%; margin-top: 10px; }
+@media (pointer: coarse) {
+  .about-note-tabs button, .about-formatting button { min-height: calc(var(--hit-touch) / .75); }
+}
 .about-note-metrics { display: grid; gap: 15px; margin: 0; }
 .about-note-metrics > div { display: grid; gap: 3px; }
 .about-note-metrics dt, .about-note-data-section h3, .about-style-field legend { margin: 0; color: var(--secondary-label); font: 500 14px/1.35 var(--font-sans); }

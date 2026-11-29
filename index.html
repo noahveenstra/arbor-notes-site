@@ -34,12 +34,12 @@
   <link rel="preload" href="./vendor/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./fonts.css?v=arb-21-109-geist-fonts-20261120-a">
   <link rel="stylesheet" href="./styles.css?v=arb-215-popup-20261128-b">
-  <link rel="stylesheet" href="./ui.css?v=arb-245-246-folders-format-reset-20261128-a">
+  <link rel="stylesheet" href="./ui.css?v=arb-247-formatting-20261128-a">
   <link rel="stylesheet" href="./pwa.css?v=arb-94-update-action-20261119-a">
   <link rel="stylesheet" href="./shortcuts.css?v=arb-62-transparency-20261126-a">
   <script src="./cloudkit-config.js?v=arb-215-popup-20261128-b" data-required-global="ARBOR_CLOUDKIT_CONFIG"></script>
   <script type="module" src="./shortcuts.js?v=arb-179-custom-shortcuts-20261124-a" data-required-global="ArborShortcuts"></script>
-  <script src="./markdown.js?v=arb-216-typing-rules-20261128-a" data-required-global="ArborMarkdown" defer></script>
+  <script src="./markdown.js?v=arb-247-formatting-20261128-a" data-required-global="ArborMarkdown" defer></script>
   <script type="module" src="./markdown-typing-ui.mjs?v=arb-216-typing-rules-20261128-a"></script>
   <script src="./personal-dictionary.js?v=arb-112-dictionary-contract-20261120-a" defer></script>
   <script src="./proofreading-dictionary-sync.js?v=arb-212-startup-20261126-a" defer></script>
@@ -55,7 +55,7 @@
   <script src="./search-logic.js?v=arb-related-margin-20261125-a" data-required-global="ArborSearchLogic" defer></script>
   <script src="./note-sync.js?v=arb-214-remote-deletions-20261126-a" data-required-global="ArborNoteSync" defer></script>
   <script src="./launch-library.js?v=arb-214-save-conflict-20261126-a" data-required-global="ArborLaunchLibrary" defer></script>
-  <script src="./app-bootstrap.js?v=arb-245-246-folders-format-reset-20261128-a" defer></script>
+  <script src="./app-bootstrap.js?v=arb-247-formatting-20261128-a" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -227,6 +227,7 @@ Try replacing this example with something you want to remember.</textarea>
           <div class="about-note-tabs" id="about-note-tabs" role="tablist" aria-label="Note details">
             <button id="about-tab-information" type="button" role="tab" aria-selected="true" aria-controls="about-information">Information</button>
             <button id="about-tab-style" type="button" role="tab" aria-selected="false" aria-controls="about-style" tabindex="-1">Style</button>
+            <button id="about-tab-formatting" type="button" role="tab" aria-selected="false" aria-controls="about-formatting" tabindex="-1">Formatting</button>
           </div>
           <section id="about-information" class="about-note-section" role="tabpanel" aria-labelledby="about-tab-information">
             <dl class="about-note-metrics">
@@ -261,6 +262,18 @@ Try replacing this example with something you want to remember.</textarea>
               <button class="about-make-default" id="about-make-default" type="button">Make default</button>
               <button class="about-style-undo" id="about-style-undo" type="button">Undo</button>
             </div>
+          </section>
+          <section id="about-formatting" class="about-note-section about-formatting" role="tabpanel" aria-labelledby="about-tab-formatting" hidden>
+            <p class="about-formatting-hint" id="about-formatting-hint">Select text in the note to format it.</p>
+            <div class="about-formatting-options" role="group" aria-label="Text styles">
+              <button type="button" data-inspector-format="bold" aria-pressed="false" disabled><strong aria-hidden="true">B</strong><span>Bold</span></button>
+              <button type="button" data-inspector-format="italic" aria-pressed="false" disabled><em aria-hidden="true">I</em><span>Italic</span></button>
+              <button type="button" data-inspector-format="underline" aria-pressed="false" disabled><u aria-hidden="true">U</u><span>Underline</span></button>
+              <button type="button" data-inspector-format="strike" aria-pressed="false" disabled><s aria-hidden="true">S</s><span>Strikethrough</span></button>
+              <button type="button" data-inspector-format="code" aria-pressed="false" disabled><code aria-hidden="true">&lt;/&gt;</code><span>Inline code</span></button>
+              <button type="button" data-inspector-format="highlight" aria-pressed="false" disabled><span class="about-formatting-swatch" aria-hidden="true"></span><span>Highlight</span></button>
+            </div>
+            <button class="about-formatting-clear" type="button" data-inspector-format="clear" disabled>Clear Formatting</button>
           </section>
         </div>
       </aside>

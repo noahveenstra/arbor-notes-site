@@ -34,7 +34,7 @@
   <link rel="preload" href="./vendor/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./fonts.css?v=arb-21-109-geist-fonts-20261120-a">
   <link rel="stylesheet" href="./styles.css?v=arb-215-popup-20261128-b">
-  <link rel="stylesheet" href="./ui.css?v=arb-254-live-english">
+  <link rel="stylesheet" href="./ui.css?v=arb-263-correction-layout">
   <link rel="stylesheet" href="./pwa.css?v=arb-94-update-action-20261119-a">
   <link rel="stylesheet" href="./shortcuts.css?v=arb-62-transparency-20261126-a">
   <script src="./cloudkit-config.js?v=arb-215-popup-20261128-b" data-required-global="ARBOR_CLOUDKIT_CONFIG"></script>
@@ -55,7 +55,7 @@
   <script src="./search-logic.js?v=arb-related-margin-20261125-a" data-required-global="ArborSearchLogic" defer></script>
   <script src="./note-sync.js?v=arb-214-remote-deletions-20261126-a" data-required-global="ArborNoteSync" defer></script>
   <script src="./launch-library.js?v=arb-214-save-conflict-20261126-a" data-required-global="ArborLaunchLibrary" defer></script>
-  <script src="./app-bootstrap.js?v=arb-260-coverage" defer></script>
+  <script src="./app-bootstrap.js?v=arb-263-correction-layout" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -322,17 +322,14 @@ Try replacing this example with something you want to remember.</textarea>
     </div>
     <div class="note-folder-submenu folder-move-submenu" id="folder-move-submenu" role="menu" aria-label="Move folder to" aria-hidden="true" hidden inert></div>
   </div>
-  <div class="correction-popover" id="correction-popover" role="group" aria-label="Writing suggestions" hidden>
-    <div class="correction-copy">
-      <strong class="correction-term" id="correction-term"></strong>
-      <span class="correction-message" id="correction-message"></span>
-    </div>
-    <div class="correction-options" id="correction-options"></div>
+  <div class="correction-popover" id="correction-popover" data-placement="top" role="group" aria-label="Writing suggestions" hidden>
     <div class="correction-actions" id="correction-actions">
+      <button class="correction-add-dictionary" id="correction-add-dictionary" type="button" hidden>Add to dictionary</button>
       <button class="correction-ignore" id="correction-ignore" type="button">Ignore</button>
       <button class="correction-ignore-everywhere" id="correction-ignore-everywhere" type="button" hidden>Ignore everywhere</button>
-      <button class="correction-add-dictionary" id="correction-add-dictionary" type="button" hidden>Add to Dictionary</button>
     </div>
+    <span class="correction-message" id="correction-message"></span>
+    <div class="correction-options" id="correction-options"></div>
     <span class="shortcut-visually-hidden" id="correction-announcement" aria-live="polite" aria-atomic="true"></span>
   </div>
   <div class="selection-review-surface" id="selection-review-surface">

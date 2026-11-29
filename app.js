@@ -7198,7 +7198,10 @@
     const focusedKey = selection && selection.focusedKey;
     const selectedIndex = selectedKey ? entry.options.findIndex(function (option) { return correctionOptionKey(option) === selectedKey; }) : -1;
     options.replaceChildren();
-    entry.options.forEach(function (option, index) {
+    const indices = Array.from(entry.options.keys());
+    if ($("correction-popover").dataset.placement === "top") indices.reverse();
+    indices.forEach(function (index) {
+      const option = entry.options[index];
       const button = document.createElement("button");
       button.type = "button";
       button.className = "correction-option";
@@ -7249,14 +7252,37 @@
       }
     }
     const padding = 10;
+    const gap = 6;
     const zoom = Number.parseFloat(getComputedStyle(document.body).zoom) || 1;
     popover.style.maxWidth = Math.max(0, (window.innerWidth - padding * 2) / zoom) + "px";
+    const above = Math.max(0, bounds.top - padding - gap);
+    const below = Math.max(0, window.innerHeight - bounds.bottom - padding - gap);
+    const naturalHeight = Math.max(popover.offsetHeight, popover.scrollHeight + 2) * zoom;
+    const openBelow = above < naturalHeight && (below >= naturalHeight || below > above);
+    const placement = openBelow ? "bottom" : "top";
+    const flipped = popover.dataset.placement !== placement;
+    if (flipped) {
+      const options = $("correction-options");
+      const message = $("correction-message");
+      const actions = $("correction-actions");
+      const focused = document.activeElement;
+      options.append(...Array.from(options.children).reverse());
+      if (openBelow) actions.before(options, message);
+      else actions.after(message, options);
+      popover.dataset.placement = placement;
+      if (popover.contains(focused) && document.activeElement !== focused) {
+        focused.focus({ preventScroll: true });
+        window.clearTimeout(state.proofreadingCloseTimer);
+      }
+    }
+    popover.style.maxHeight = (openBelow ? below : above) / zoom + "px";
+    const rects = mark.getClientRects();
+    const anchor = entry.kind === "capitalization" || !rects.length ? bounds : rects[openBelow ? rects.length - 1 : 0];
     const width = popover.offsetWidth;
-    const center = Math.max(padding / zoom + width / 2, Math.min(window.innerWidth / zoom - padding / zoom - width / 2, (bounds.left + bounds.width / 2) / zoom));
-    const openBelow = bounds.top / zoom < popover.offsetHeight + 18;
-    popover.dataset.placement = openBelow ? "bottom" : "top";
+    const center = Math.max(padding / zoom + width / 2, Math.min(window.innerWidth / zoom - padding / zoom - width / 2, (anchor.left + anchor.width / 2) / zoom));
     popover.style.left = center + "px";
-    popover.style.top = (openBelow ? bounds.bottom + 8 : bounds.top - 8) / zoom + "px";
+    popover.style.top = (openBelow ? bounds.bottom + gap : bounds.top - gap) / zoom + "px";
+    if (flipped || !popover.classList.contains("is-open")) popover.scrollTop = openBelow ? 0 : popover.scrollHeight;
   }
 
   function correctionContext(entry) {
@@ -7460,7 +7486,9 @@
     const entry = mark && state.proofreadingCorrections && state.proofreadingCorrections.get(mark.dataset.correctionId);
     if (!popover || !entry || !mark.isConnected) return;
     window.clearTimeout(state.proofreadingCloseTimer);
-    if (state.proofreadingActive !== entry || popover.hidden || popover.getAttribute("aria-hidden") === "true") {
+    const opening = state.proofreadingActive !== entry || popover.hidden || popover.getAttribute("aria-hidden") === "true";
+    if (!opening && !focusFirst && !rankWithContext) return;
+    if (opening) {
       state.proofreadingPopoverSessionId += 1;
       entry.contextRankInteracted = false;
     }
@@ -7469,14 +7497,12 @@
     state.proofreadingFocusSelection = captureEditorSelection($("note-body"));
     entry.marker.setAttribute("aria-expanded", "true");
     const options = $("correction-options");
-    const actions = $("correction-actions");
     options.setAttribute("role", "listbox");
     options.setAttribute("aria-label", (entry.kind === "spelling" ? "Spelling" : entry.message) + " suggestions");
     renderCorrectionOptions(entry, null);
-    $("correction-term").textContent = entry.insertionKey ? "Suggested insertion" : entry.word;
     const message = $("correction-message");
-    message.textContent = entry.kind === "spelling" ? "" : entry.message;
-    message.hidden = entry.kind === "spelling";
+    message.textContent = entry.kind === "spelling" ? "Spelling suggestion" : entry.message;
+    delete message.dataset.state;
     const ignore = $("correction-ignore");
     ignore.setAttribute("aria-label", "Ignore this occurrence");
     ignore.hidden = false;
@@ -7492,8 +7518,6 @@
       addToDictionary.setAttribute("aria-label", "Add " + entry.word + " to your proofreading dictionary");
     }
     popover.dataset.kind = entry.kind;
-    if (entry.kind === "spelling") popover.insertBefore(actions, options);
-    else popover.appendChild(actions);
     $("correction-announcement").textContent = (entry.kind === "spelling" ? "Spelling suggestion" : entry.message)
       + (entry.insertionKey ? ". " : ". Current text: " + entry.word + ". ") + entry.options.map(function (option) { return option.label; }).join(", ")
       + ". Ignore this occurrence."
@@ -7505,7 +7529,7 @@
     positionCorrectionPopover(entry, popover);
     window.requestAnimationFrame(function () { popover.classList.add("is-open"); });
     if (focusFirst) {
-      const first = popover.querySelector(".correction-option") || ignore;
+      const first = popover.querySelector('[data-correction-option="0"]') || ignore;
       if (first && !first.hidden) first.focus({ preventScroll: true });
     }
     if (rankWithContext) requestSpellingContextRank(entry);
@@ -7763,7 +7787,9 @@
       if (!event.target.closest("#correction-popover") && !mark) closeCorrectionPopover(false);
     });
     document.addEventListener("keydown", handleCorrectionPopoverKeydown, true);
-    document.addEventListener("scroll", function () { closeCorrectionPopover(false); }, true);
+    document.addEventListener("scroll", function (event) {
+      if (!popover.contains(event.target)) closeCorrectionPopover(false);
+    }, true);
   }
 
   function scheduleSelectionReviewPosition() {

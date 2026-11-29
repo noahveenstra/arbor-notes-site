@@ -207,30 +207,23 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
   border-bottom: 2px solid var(--secondary-label);
 }
 .correction-mark:hover, .correction-mark:focus { background: transparent; outline: none; }
-.correction-popover { position: fixed; z-index: 110; display: flex; width: 320px; max-width: calc(100% - 20px); flex-direction: column; align-items: stretch; gap: 10px; padding: 12px; border: 1px solid color-mix(in srgb, var(--secondary-label) 48%, transparent); border-radius: 12px; color: var(--label); background: var(--surface-elevated); box-shadow: 0 10px 28px rgb(0 0 0 / 34%); opacity: 0; pointer-events: none; transform: translate(-50%, -100%) translateY(-3px) scale(.985); transition: opacity 140ms ease-in, transform 140ms cubic-bezier(.4, 0, 1, 1), visibility 0s linear 140ms; }
+.correction-popover { position: fixed; z-index: 110; display: flex; width: 280px; max-width: calc(100% - 20px); flex-direction: column; align-items: stretch; overflow: auto; overscroll-behavior: contain; border: 1px solid color-mix(in srgb, var(--secondary-label) 25%, transparent); border-radius: 10px; color: var(--label); background: var(--surface-elevated); background: light-dark(var(--surface-elevated), #171717); box-shadow: 0 10px 28px rgb(0 0 0 / 34%); opacity: 0; pointer-events: none; transform: translate(-50%, -100%) translateY(-3px) scale(.985); transition: opacity 140ms ease-in, transform 140ms cubic-bezier(.4, 0, 1, 1), visibility 0s linear 140ms; }
 .correction-popover[data-placement="bottom"] { transform: translateX(-50%) translateY(3px) scale(.985); }
 .correction-popover.is-open { visibility: visible; opacity: 1; pointer-events: auto; transform: translate(-50%, -100%) translateY(0) scale(1); transition: opacity 180ms ease, transform 220ms cubic-bezier(.22, 1, .36, 1), visibility 0s; }
 .correction-popover[data-placement="bottom"].is-open { transform: translateX(-50%) translateY(0) scale(1); }
 .correction-popover[hidden] { display: none; }
-.correction-copy { display: grid; gap: 4px; }
-.correction-term { color: var(--label); font: 600 15px/1.3 var(--font-sans); }
-.correction-message { color: var(--secondary-label); font: 14px/1.4 var(--font-sans); }
-.correction-options { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 2px; }
-.correction-option, .correction-ignore, .correction-add-dictionary { min-height: 34px; padding: 6px 9px; border: 0; border-radius: 7px; color: var(--label); background: transparent; font: 500 14px/1.25 var(--font-sans); white-space: nowrap; cursor: default; }
-.correction-option:hover, .correction-option:focus-visible, .correction-option[aria-selected="true"], .correction-ignore:hover, .correction-ignore:focus-visible { background: var(--surface-control); outline: none; }
-.correction-option:focus-visible, .correction-ignore:focus-visible { box-shadow: inset 0 0 0 1px var(--focus-ring); }
-.correction-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 0 -12px -12px; padding: 7px 9px; border-top: 1px solid var(--separator); }
-.correction-popover[data-kind="spelling"] { width: 370px; }
-.correction-popover[data-kind="spelling"] .correction-copy { display: none; }
-.correction-popover[data-kind="spelling"] .correction-actions { margin: -12px -12px 0; border-top: 0; border-bottom: 1px solid var(--separator); }
-.correction-ignore, .correction-add-dictionary { color: var(--secondary-label); }
-.correction-add-dictionary { margin-left: auto; }
-.correction-add-dictionary:hover, .correction-add-dictionary:focus-visible { color: var(--label); background: var(--surface-control); outline: none; }
-.correction-add-dictionary:focus-visible { box-shadow: inset 0 0 0 1px var(--focus-ring); }
+.correction-options, .correction-actions, .correction-message { flex: none; min-width: 0; }
+.correction-message { padding: 5px 10pt; color: var(--secondary-label); font: 13px/1.35 var(--font-sans); overflow-wrap: anywhere; }
+.correction-options, .correction-actions { display: flex; flex-direction: column; }
+.correction-actions { padding-block: 5px; }
+.correction-options:empty { display: none; }
+.correction-option, .correction-actions button { width: 100%; text-align: start; border: 0; color: var(--label); background: transparent; cursor: pointer; }
+.correction-option { min-height: max(44px, calc(44px / var(--app-scale))); padding: 10pt; font: 600 17px/1.2 var(--font-sans); overflow-wrap: anywhere; white-space: normal; }
+.correction-option[data-correction-option="0"] { font-size: 21px; }
+.correction-actions button { min-height: 34px; padding: 6px 10pt; font: 400 15px/1.3 var(--font-sans); }
+.correction-option:hover, .correction-option:focus-visible, .correction-actions button:hover, .correction-actions button:focus-visible { background: var(--surface-control); outline: none; }
+.correction-option:focus-visible, .correction-actions button:focus-visible { box-shadow: inset 0 0 0 1px var(--focus-ring); }
 .correction-actions button[hidden] { display: none; }
-.correction-ignore-everywhere { min-height: 34px; padding: 6px 9px; border: 0; border-radius: 7px; color: var(--secondary-label); background: transparent; font: 500 14px/1.25 var(--font-sans); white-space: nowrap; cursor: default; }
-.correction-ignore-everywhere:hover, .correction-ignore-everywhere:focus-visible { color: var(--label); background: var(--surface-control); outline: none; }
-.correction-ignore-everywhere:focus-visible { box-shadow: inset 0 0 0 1px var(--focus-ring); }
 .proofreading-learning-copy, #proofreading-learning-entries .personal-dictionary-entry span { display: grid; gap: 2px; min-width: 0; }
 #proofreading-learning-entries small { color: var(--secondary-label); font-size: 12px; line-height: 1.35; }
 #proofreading-learning-reset { margin-top: 8px; border: 0; color: var(--secondary-label); background: transparent; font-size: 13px; cursor: pointer; }
@@ -281,7 +274,7 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 }
 @media (max-width: 560px) {
   .correction-popover { max-width: calc(100vw - 20px); }
-  .correction-option, .correction-ignore, .correction-ignore-everywhere, .correction-add-dictionary { min-height: 40px; padding-inline: 10px; font-size: 15px; }
+  .correction-actions button { min-height: 40px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .correction-popover { transition: none; }

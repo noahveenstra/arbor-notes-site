@@ -10,18 +10,22 @@ const NO_PLURAL = new Set(("sheep deer fish moose swine series species aircraft 
 
 function lexiconFromDic(text) {
   const pluralizable = new Set();
+  const proper = new Set();
   const words = new Set();
   String(text || "").split(/\n/u).forEach(function (line, index) {
     if (index === 0 || !line) return;
     const slash = line.indexOf("/");
-    const word = (slash < 0 ? line : line.slice(0, slash)).toLocaleLowerCase();
+    const original = slash < 0 ? line : line.slice(0, slash);
+    const word = original.toLocaleLowerCase();
     const flags = slash < 0 ? "" : line.slice(slash + 1);
     if (!word || /[^a-z''-]/u.test(word)) return;
     words.add(word);
+    if (/^[A-Z][a-z]+$/u.test(original) && flags.includes("M")) proper.add(original);
     if (flags.indexOf("S") >= 0) pluralizable.add(word);
   });
   return {
     has: function (word) { return words.has(String(word || "").toLocaleLowerCase()); },
+    isProper: function (word) { return proper.has(word); },
     allowsPlural: function (word) {
       const lower = String(word || "").toLocaleLowerCase();
       if (!lower || NO_PLURAL.has(lower)) return false;

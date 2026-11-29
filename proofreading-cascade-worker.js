@@ -1,4 +1,5 @@
 import { assembleCascade } from "./proofreading-cascade.mjs";
+import { createGrammarContext } from "./proofreading-context.mjs";
 import { CONFIDENCE_THRESHOLD, confidentEdits } from "./proofreading-spans.mjs";
 import { builtinLexicon, lexiconFromDic } from "./proofreading-lexicon.mjs";
 
@@ -10,6 +11,24 @@ let harperPromise;
 let gecPromise;
 let gectorPromise;
 let lexiconPromise;
+let grammarContextPromise;
+
+function loadGrammarContext() {
+  if (!grammarContextPromise) {
+    grammarContextPromise = (async function () {
+      const response = await fetch(new URL("./proofreading-tagger-weights.json", import.meta.url));
+      if (!response.ok) throw new Error("grammar-model-unavailable");
+      const bytes = await response.arrayBuffer();
+      const digest = await crypto.subtle.digest("SHA-256", bytes);
+      const actual = Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, "0")).join("");
+      if (actual !== "6da3edfaa25249d94aa1538ebec974ca51fe8127dd174ab38e662fe01d9aeaf6") {
+        throw new Error("grammar-model-integrity-mismatch");
+      }
+      return createGrammarContext(JSON.parse(new TextDecoder().decode(bytes)));
+    })().catch(function () { return null; });
+  }
+  return grammarContextPromise;
+}
 
 function loadLexicon() {
   if (!lexiconPromise) {
@@ -163,10 +182,11 @@ function postPartial(message, text, spans) {
 }
 
 async function finishSentence(message, options) {
-  let harper = [];
-  try { harper = await harperSpans(message.text); }
-  catch (_) { harper = []; }
+  const [harper, grammarContext] = await Promise.all([
+    harperSpans(message.text).catch(function () { return []; }), loadGrammarContext()
+  ]);
   if (!isLatest(message)) return;
+  options.grammarContext = grammarContext;
   postPartial(message, message.text, assembleCascade(message.text, Object.assign({}, options, { harper: harper })));
   modelChain = modelChain.then(function () { return runModels(message, options); }).catch(function () {});
 }
@@ -177,6 +197,7 @@ self.onmessage = function (event) {
   if (message.type === "warm") {
     loadHarper().catch(function () {});
     loadLexicon().catch(function () {});
+    loadGrammarContext();
     return;
   }
   if (message.type !== "check-sentence" || !Number.isInteger(message.requestId) || typeof message.key !== "string") return;

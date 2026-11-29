@@ -2,6 +2,7 @@
 // tests can run the same merge without the ONNX models.
 
 import { agreementSpans } from "./proofreading-agreement.mjs";
+import { contextualSpans } from "./proofreading-context.mjs";
 import { contractionSpans } from "./proofreading-contractions.mjs";
 import { fragmentSpan } from "./proofreading-fragments.mjs";
 import { refineHarperSpans } from "./proofreading-harper.mjs";
@@ -95,7 +96,8 @@ function assembleCascade(text, options) {
     return Object.assign({}, span, { trusted: true, priority: span.priority || 50 });
   });
   const precise = precisionSpans(source, ranges, lexicon, config.contextBefore);
-  const guardedRules = guardSpans(source, contractions.concat(agreement, precise), config);
+  const context = contextualSpans(source, config.grammarContext, ranges, lexicon);
+  const guardedRules = guardSpans(source, contractions.concat(agreement, precise, context), config);
   const gec = tagLayer(guardSpans(source, config.gec || [], config), "gec");
   const harper = tagLayer(guardSpans(source, refineHarperSpans(source, config.harper || [], config), config), "harper");
   const gector = guardSpans(source, annotateGector(source, config.gector || []), config);

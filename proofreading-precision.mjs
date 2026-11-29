@@ -530,16 +530,19 @@ function hasAgreement(spanItem, others, rulesOnly) {
   });
 }
 
-function modelAgrees(spanItem, others) {
-  const replacement = String(spanItem.replacement || "").replace(/\s+/gu, " ").trim().toLocaleLowerCase();
+function modelAgrees(text, spanItem, others) {
   const mine = engineOf(spanItem);
   return (others || []).some(function (other) {
     if (!other || other === spanItem || other.detectOnly || other.replacement == null || other.trusted) return false;
     if (spanItem.start >= other.end || other.start >= spanItem.end) return false;
-    if (String(other.replacement).replace(/\s+/gu, " ").trim().toLocaleLowerCase() !== replacement) return false;
     const theirs = engineOf(other);
     if (!mine || !theirs || mine === theirs) return false;
-    return mine === "gector" || theirs === "gector";
+    const start = Math.min(spanItem.start, other.start);
+    const end = Math.max(spanItem.end, other.end);
+    const apply = edit => text.slice(start, edit.start) + edit.replacement + text.slice(edit.end, end);
+    // Model token boundaries differ. Require the same actual change, even
+    // when one model includes an adjacent word in its highlighted range.
+    return apply(spanItem) === apply(other);
   });
 }
 
@@ -553,7 +556,7 @@ function keepModelSpan(text, spanItem, lexicon, others, options) {
   if (wordTokens(original).some(function (word) { return VARIANT_OK.has(word.toLocaleLowerCase()); })) return false;
   if (isReliableSpelling(original, replacement, lexicon)) return true;
   const known = wordTokens(original).length > 0 && wordTokens(original).every(function (word) { return dictionaryWord(word, lexicon); });
-  if (known) return hasAgreement(spanItem, others, true) || modelAgrees(spanItem, others);
+  if (known) return hasAgreement(spanItem, others, true) || modelAgrees(text, spanItem, others);
   const agreed = hasAgreement(spanItem, others, false);
   if (deletesFunctionWord(original, replacement) && !agreed) return false;
   if (swapsPreposition(original, replacement) && !agreed) return false;

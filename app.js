@@ -6413,7 +6413,7 @@
     if (state.cascadeWorker) return state.cascadeWorker;
     if (typeof Worker !== "function") return null;
     try {
-      const worker = new Worker("./proofreading-cascade-worker.js?v=arb-260-coverage", {
+      const worker = new Worker("./proofreading-cascade-worker.js?v=arb-261-context", {
         type: "module",
         name: "arbor-always-on-proofreading"
       });
@@ -6549,7 +6549,8 @@
         if (!position || position.offset + length > position.node.length) return;
         const word = position.node.nodeValue.slice(position.offset, position.offset + length);
         if (word !== item.text.slice(span.start, span.end)) return;
-        if (!insertion && proofreadingDictionary.hasDictionaryEntry(dictionaryTerms(), word)) return;
+        const addsCommas = span.preservesPunctuationLiterals && String(span.replacement).replace(/,/gu, "") === word;
+        if (!insertion && !addsCommas && proofreadingDictionary.hasDictionaryEntry(dictionaryTerms(), word)) return;
         const overlaps = entries.some(function (entry) {
           return entry.nodeIndex === position.nodeIndex && ((entry.item.start < position.offset + length && entry.item.end > position.offset)
             || (insertion && entry.item.insertionKey && entry.item.start === position.offset));

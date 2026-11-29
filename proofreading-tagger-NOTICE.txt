@@ -1,0 +1,13 @@
+Arbor English contextual proofreading tagger
+
+The distributed proofreading-tagger-weights.json parameters and inflection
+table are derived from Universal Dependencies English Web Treebank annotations,
+© 2013–2021 The Board of Trustees of The Leland Stanford Junior University.
+
+Source and contributor credits:
+https://github.com/UniversalDependencies/UD_English-EWT/tree/491be069d36e378f67c29f183699eea88308ea42
+
+Arbor trained and quantized an averaged perceptron on the training split and
+extracted an inflection table from the annotations. The data file is distributed
+under Creative Commons Attribution-ShareAlike 4.0 International:
+https://creativecommons.org/licenses/by-sa/4.0/

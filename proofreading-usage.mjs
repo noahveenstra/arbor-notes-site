@@ -378,6 +378,12 @@ function homophoneMore(text, ranges, lexicon) {
     const prev = tokens[index - 1];
     const next = tokens[index + 1];
     const after = tokens[index + 2];
+    if (token.lower === "carat" && (
+      /\b(?:text|insertion|typing|keyboard)\s+$/iu.test(source.slice(0, token.start)) ||
+      /^\s+(?:at|to)\s+the\s+(?:start|beginning|end)\s+of\s+(?:the|a)\s+(?:word|line|sentence|paragraph)\b/iu.test(source.slice(token.end))
+    )) {
+      add(token, "caret", "usage-caret", "text cursor");
+    }
     if ((token.lower === "to" || token.lower === "two") && next && DEGREE.has(next.lower)) add(token, "too", "usage-too", token.lower + " " + next.lower);
     if (token.lower === "two" && next && /^(?:cold|hot|hard|soft|fast|slow|long|short|high|low|big|small|old|young|good|bad|tired|sick|warm|cool|bright|dark|loud|quiet|late|early)$/u.test(next.lower) && (!after || /^(?:for|to|of|and|[.!?])$/u.test(after.lower))) {
       add(token, "too", "usage-too", "two " + next.lower);
@@ -438,6 +444,11 @@ function properNounSpans(text, ranges, lexicon) {
     if (AMBIGUOUS_NAME.has(lower)) return;
     const prev = tokens[index - 1];
     const next = tokens[index + 1];
+    if (lower === "arbor" && (!prev || /^(?:the|our|my|your|open|use|[.!?])$/u.test(prev.lower)) &&
+        /^\s+(?:app|editor|logo|icon|sidebar)\b/iu.test(source.slice(token.end))) {
+      add(token.start, token.end, token.text, "Arbor", "arbor product");
+      return;
+    }
     if (lower === "march") {
       const monthish = prev && /^(?:in|on|during|this|next|last|by|until|before|after|mid|since)$/u.test(prev.lower);
       const dated = next && /^\d+$/u.test(next.lower);
@@ -467,6 +478,35 @@ function properNounSpans(text, ranges, lexicon) {
   return spans;
 }
 
+function punctuationSpans(text) {
+  const spans = [];
+  const supplementalEstimate = /(\b(?:back|returns?|resets?|reverts?)\s+to\s+(?:the\s+)?(?:default(?:\s+(?:value|setting))?|(?:original|previous)\s+(?:value|setting|level)))([ \t]+which)\s+(?:looks?\s+like|seems?\s+to\s+be|is)\s+(?:somewhere\s+)?(?:around|about|roughly|approximately)\s+\d/giu;
+  for (const match of text.matchAll(supplementalEstimate)) {
+    const offset = match.index + match[1].length;
+    spans.push(span(offset, offset + match[2].length, "," + match[2],
+      "usage-supplemental-comma", "approximate value", "Add a comma before the extra detail"));
+  }
+  return spans;
+}
+
+function concisePhrasingSpans(text) {
+  const spans = [];
+  const kinds = { kind: "style", priority: 5 };
+  const verboseOpacity = /\b(?:is|are|was|were|be)\s+(using\s+like\s+the\s+(\d+(?:\.\d+)?%)\s+opacity\s+setting)\b/giu;
+  for (const match of text.matchAll(verboseOpacity)) {
+    const start = match.index + match[0].length - match[1].length;
+    spans.push(span(start, start + match[1].length, "set to " + match[2] + " opacity",
+      "style-opacity-setting", "opacity setting", "Simplify the wording", kinds));
+  }
+  const verboseRemove = /\b(take)\s+(the\s+(?:"[^"\r\n]{1,40}"|“[^”\r\n]{1,40}”)(?:\s+(?:label|title|placeholder|text|button))?)\s+away\s+fully\b/giu;
+  for (const match of text.matchAll(verboseRemove)) {
+    const replacement = matchCase(match[1], "remove") + " " + match[2] + " entirely";
+    spans.push(span(match.index, match.index + match[0].length, replacement,
+      "style-remove-entirely", "take away fully", "Use a more direct verb", kinds));
+  }
+  return spans;
+}
+
 function usageFixSpans(text, ranges, lexicon) {
   return articleSpans(text, ranges)
     .concat(modalOfSpans(text, ranges))
@@ -478,7 +518,9 @@ function usageFixSpans(text, ranges, lexicon) {
     .concat(eitherOrSpans(text, ranges))
     .concat(pluralVerbSpans(text, ranges, lexicon))
     .concat(homophoneMore(text, ranges, lexicon))
-    .concat(properNounSpans(text, ranges, lexicon));
+    .concat(properNounSpans(text, ranges, lexicon))
+    .concat(punctuationSpans(text))
+    .concat(concisePhrasingSpans(text));
 }
 
 export { usageFixSpans };

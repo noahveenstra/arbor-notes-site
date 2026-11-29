@@ -154,7 +154,7 @@
     accountCacheSuspended: false,
     layout: loadPreference("arbor.web.layout.v1", defaultLayout),
     appearance: loadPreference("arbor.web.appearance.v1", { bodyWidth: 70, bodySize: 18, theme: "system", font: "sans", headerFont: "sans", bodyFont: "sans", textSize: "small", margins: "compact" }),
-    preferences: loadPreference("arbor.web.preferences.v1", { tabsEnabled: false, confirmFolderArchive: true, checkGrammarSuggestions: true, checkSentenceCapitalization: false, autoCorrectHighConfidence: true, noteSortOrder: "created-newest" }),
+    preferences: loadPreference("arbor.web.preferences.v1", { tabsEnabled: false, confirmFolderArchive: true, checkGrammarSuggestions: true, checkSentenceCapitalization: true, autoCorrectHighConfidence: true, noteSortOrder: "created-newest" }),
     accountSettings: loadPreference("arbor.web.account.v1", { name: "" }),
     searchItems: [],
     searchVisits: new Map(),
@@ -6413,7 +6413,7 @@
     if (state.cascadeWorker) return state.cascadeWorker;
     if (typeof Worker !== "function") return null;
     try {
-      const worker = new Worker("./proofreading-cascade-worker.js?v=arb-proofreading-real-models-20261126-a", {
+      const worker = new Worker("./proofreading-cascade-worker.js?v=arb-254-live-english", {
         type: "module",
         name: "arbor-always-on-proofreading"
       });

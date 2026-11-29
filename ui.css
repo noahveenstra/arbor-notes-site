@@ -193,6 +193,7 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 .note-action-menu button:hover { background: var(--surface-control); }
 .note-action-menu button:focus-visible, .note-action-menu select:focus-visible { outline: 2px solid var(--system-blue); outline-offset: 1px; }
 .correction-mark { border-radius: 3px; color: inherit; text-decoration-line: underline; text-decoration-style: solid; text-decoration-color: color-mix(in srgb, var(--secondary-label) 84%, transparent); text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: default; }
+.correction-mark[data-correction-kind="style"] { text-decoration-style: dashed; text-decoration-color: var(--system-blue); }
 /* An empty inline anchor keeps the note and its line breaks intact. Its
    positioned underline gives pointer users a target at the insertion point. */
 .correction-mark[data-correction-insertion] { position: relative; }

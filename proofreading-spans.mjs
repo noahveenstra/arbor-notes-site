@@ -251,8 +251,15 @@ function protectedRanges(text, options) {
   return ranges;
 }
 
-function touchesProtected(span, ranges) {
-  return ranges.some(function (range) { return rangesOverlap(span.start, span.end, range.start, range.end); });
+function changesProtectedText(source, span, ranges, original, replacement, trustedPhrasing) {
+  return ranges.some(function (range) {
+    if (!rangesOverlap(span.start, span.end, range.start, range.end)) return false;
+    if (!trustedPhrasing || (range.kind !== "digit" && range.kind !== "number" && range.kind !== "name")) return true;
+    if (range.start < span.start || range.end > span.end) return true;
+    const literal = escapeRegExp(source.slice(range.start, range.end));
+    const pattern = new RegExp("(?<![\\p{L}\\p{N}])" + literal + "(?![\\p{L}\\p{N}])", "gu");
+    return (original.match(pattern) || []).length !== (replacement.match(pattern) || []).length;
+  });
 }
 
 function levenshtein(left, right) {
@@ -405,13 +412,15 @@ function guardSpans(text, spans, options) {
   const ranges = protectedRanges(source, options);
   return (Array.isArray(spans) ? spans : []).filter(function (span) {
     if (!span || !Number.isInteger(span.start) || !Number.isInteger(span.end) || span.start < 0 || span.end < span.start || span.end > source.length) return false;
-    if (touchesProtected(span, ranges)) return false;
-    if (span.detectOnly || span.replacement == null) return true;
     const original = source.slice(span.start, span.end);
-    const replacement = String(span.replacement);
+    const replacement = String(span.replacement ?? "");
+    const trustedPhrasing = span.trusted === true && span.kind === "style" && !span.detectOnly && span.replacement != null;
+    if (changesProtectedText(source, span, ranges, original, replacement, trustedPhrasing)) return false;
+    if (span.detectOnly || span.replacement == null) return true;
     if (original === replacement) return false;
     if (negationKey(original) !== negationKey(replacement) && span.ruleId !== "usage-double-negative") return false;
     if (numberKey(original) !== numberKey(replacement)) return false;
+    if (trustedPhrasing) return !/[\r\n]/u.test(original + replacement);
     const fromCount = wordTokens(original).length;
     const toCount = wordTokens(replacement).length;
     if (fromCount > 3 || toCount > 3) return false;

@@ -327,6 +327,31 @@
       "path": "vendor/spellcheck/esdb-2026.02.25/en_US-large.dic",
       "bytes": 842588,
       "sha384": "Q7rXxAD2my8N1AWw9xiDMpp+sm1EqenZ8kpcqgi6Z7DgRYIJSolB6asJ9F7/gBg/"
+    },
+    {
+      "path": "models/gte-small@5927d1727bb12db490052a1b33265ad78058de08/config.json",
+      "bytes": 601,
+      "sha384": "9vO7PMqhXRoRuzLgUQle9gCg/li46q4Y+6+0xj6urWjxN76k5X8phyjBT5A4zjQe"
+    },
+    {
+      "path": "models/gte-small@5927d1727bb12db490052a1b33265ad78058de08/onnx/model_quantized.onnx",
+      "bytes": 34014426,
+      "sha384": "ctEQuXR4LeMeKQ0qKpf5Nyqh/4tnaKe3D/d+M7/XAz+BmYro4ReSxaeTB+LcpAh5"
+    },
+    {
+      "path": "models/gte-small@5927d1727bb12db490052a1b33265ad78058de08/tokenizer.json",
+      "bytes": 711661,
+      "sha384": "HeIPz/OAMjwtnfFErZ6kWdiJRpcbONSVdxzAE+biELjHwSEz+zKlWycqhKVwoUIm"
+    },
+    {
+      "path": "models/gte-small@5927d1727bb12db490052a1b33265ad78058de08/tokenizer_config.json",
+      "bytes": 557,
+      "sha384": "xHBxbVoN4jt7GbzXUufPhmzBYyWYg/1Uab3aCgRowjyfLEeEq4Jey241ElbweNZg"
+    },
+    {
+      "path": "models/gte-small@5927d1727bb12db490052a1b33265ad78058de08/vocab.txt",
+      "bytes": 231508,
+      "sha384": "7yYjTFUssjIHpL7SN2oG7s8dCe0AAYUZdV3w5XVRwuVbyX4Yd7ACngiwzr3GWwyC"
     }
   ],
   "fonts": {

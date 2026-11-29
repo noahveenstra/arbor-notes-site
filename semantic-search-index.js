@@ -1,15 +1,16 @@
 import { SEMANTIC_VECTOR_DATABASE } from "./account-cache.js?v=arb-190-instant-launch-20261125-a";
 import { createPassageAnchor } from "./passage-anchor.js?v=arb-161-verify-1";
+import { rankRecallPassages, recallQueryCues } from "./recall-ranking.mjs?v=arb-158-hybrid-ranking";
 
-export const MODEL_ID = "Snowflake/snowflake-arctic-embed-s";
-export const MODEL_REVISION = "e596f507467533e48a2e17c007f0e1dacc837b33";
-export const LOCAL_MODEL_ID = "snowflake-arctic-embed-s@" + MODEL_REVISION;
+export const MODEL_ID = "Xenova/gte-small";
+export const MODEL_REVISION = "5927d1727bb12db490052a1b33265ad78058de08";
+export const LOCAL_MODEL_ID = "gte-small@" + MODEL_REVISION;
 export const CHUNKER_VERSION = "sentence-list-32w-stride26-max32-even-editor-body-v3";
-export const QUERY_PREFIX = "Represent this sentence for searching relevant passages: ";
+export const QUERY_PREFIX = "";
 export const EMBEDDING_DIMENSION = 384;
 export const TOKENIZER_REVISION = MODEL_REVISION;
-export const PREPROCESSING_VERSION = "arctic-passage-no-prefix-cls-l2-v1";
-// Arctic Embed S truncates a sequence at 512 tokens, including [CLS] and [SEP].
+export const PREPROCESSING_VERSION = "gte-passage-no-prefix-mean-l2-v1";
+// GTE Small truncates a sequence at 512 tokens, including [CLS] and [SEP].
 export const WHOLE_NOTE_TOKEN_LIMIT = 512;
 export const WHOLE_NOTE_CONTENT_TOKENS = WHOLE_NOTE_TOKEN_LIMIT - 2;
 export const MODEL_CACHE_KEY = MODEL_ID + "@" + MODEL_REVISION + "#tokenizer-" + TOKENIZER_REVISION + "#" + CHUNKER_VERSION + "#" + PREPROCESSING_VERSION + "#dim" + EMBEDDING_DIMENSION + "#whole-note-" + WHOLE_NOTE_TOKEN_LIMIT + "#index-v3";
@@ -115,13 +116,24 @@ function validVector(vector) {
   return Array.isArray(vector) && vector.length === EMBEDDING_DIMENSION;
 }
 
+function usableVectorRecord(record) {
+  return Boolean(record && record.status === "indexed" && record.modelCacheKey === MODEL_CACHE_KEY &&
+    Array.isArray(record.vectors) && Array.isArray(record.passages) && validVector(record.wholeNoteVector) &&
+    record.vectors.length === record.passages.length && record.vectors.length &&
+    record.vectors.every(validVector));
+}
+
 function validVectorRecord(record, document) {
-  if (!record || record.status !== "indexed" || record.modelCacheKey !== MODEL_CACHE_KEY || !Array.isArray(record.vectors) || !Array.isArray(record.passages)) return false;
-  if (!validVector(record.wholeNoteVector)) return false;
-  if (record.vectors.length !== record.passages.length || !record.vectors.length) return false;
-  if (record.vectors.some(function (vector) { return !validVector(vector); })) return false;
+  if (!usableVectorRecord(record)) return false;
   if (document.sourceRevision) return record.sourceRevision === document.sourceRevision;
   return Boolean(document.signature && record.signature === document.signature);
+}
+
+function rememberReusableInputs(document, record) {
+  if (usableVectorRecord(record) && record.key === document.key &&
+      Array.isArray(record.inputHashes) && record.inputHashes.length === record.vectors.length + 1) {
+    document.previousVectors = record;
+  }
 }
 
 function validSkipRecord(record, document) {
@@ -145,7 +157,10 @@ async function readVectors(documents, database, startedIn) {
       ranges.set(document.note.id, memory.passages);
       wholeNoteVectors.set(document.note.id, memory.wholeNoteVector);
     } else if (validSkipRecord(memory, document)) skipped.push(memory);
-    else unread.push(document);
+    else {
+      rememberReusableInputs(document, memory);
+      unread.push(document);
+    }
   });
 
   if (database && unread.length) {
@@ -168,7 +183,10 @@ async function readVectors(documents, database, startedIn) {
         } else if (validSkipRecord(cached, entry)) {
           memoryVectors.set(entry.key, cached);
           skipped.push(cached);
-        } else missing.push(entry);
+        } else {
+          if (!entry.previousVectors) rememberReusableInputs(entry, cached);
+          missing.push(entry);
+        }
       });
     } catch (_) {
       missing.push.apply(missing, unread);
@@ -369,6 +387,22 @@ async function fillDocument(document) {
   document.signature = await fingerprint(JSON.stringify(payload));
 }
 
+async function prepareEmbeddingInputs(document) {
+  const texts = embedTextsFor(document);
+  const canFingerprint = Boolean(globalThis.crypto?.subtle);
+  const hashes = canFingerprint ? await Promise.all(texts.map(fingerprint)) : null;
+  const previous = document.previousVectors;
+  const saved = new Map();
+  if (hashes && previous) {
+    const vectors = [previous.wholeNoteVector].concat(previous.vectors);
+    previous.inputHashes.forEach(function (hash, index) { saved.set(hash, vectors[index]); });
+  }
+  document.inputHashes = hashes;
+  document.reusedVectors = texts.map(function (_, index) { return hashes && saved.get(hashes[index]); });
+  document.pendingInputs = texts.filter(function (_, index) { return !document.reusedVectors[index]; });
+  document.previousVectors = null;
+}
+
 function vectorSimilarity(left, right) {
   let similarity = 0;
   const length = Math.min(left.length, right.length);
@@ -406,7 +440,7 @@ function sourceWords(segment) {
   return words;
 }
 
-function passagesFor(note) {
+export function passagesFor(note) {
   const title = String(note.title || "").trim();
   const sourceBody = String(note.indexedBody == null ? note.body || "" : note.indexedBody).slice(0, BODY_CHARACTER_LIMIT);
   const body = sourceBody.trim();
@@ -458,7 +492,7 @@ function passagesFor(note) {
 
 function verifyDimension(rows) {
   rows.forEach(function (row) {
-    if (!Array.isArray(row) || row.length !== EMBEDDING_DIMENSION) throw new Error("Arctic Embed S returned an embedding dimension other than 384");
+    if (!Array.isArray(row) || row.length !== EMBEDDING_DIMENSION) throw new Error("GTE Small returned an embedding dimension other than 384");
   });
   return rows;
 }
@@ -502,7 +536,10 @@ export async function prepareSemanticQuery(query, notes) {
   }
   const liveKeys = new Set(documents.map(function (document) { return document.key; }));
   await pruneVectors(database, liveKeys, accountPrefix);
-  const cached = await readVectors(documents, database, startedIn);
+  const eligibleDocuments = options.indexOnly ? documents.filter(function (document) {
+    return document.note.body.trim().length > 0;
+  }) : documents;
+  const cached = await readVectors(eligibleDocuments, database, startedIn);
   documents.forEach(function (document) {
     if (cached.vectors.has(document.note.id)) document.passages = cached.ranges.get(document.note.id);
   });
@@ -524,8 +561,8 @@ export async function prepareSemanticQuery(query, notes) {
   const background = pending.filter(function (document) { return !priorityIds.has(String(document.note.id)); });
   const preferredLimit = Math.min(preferred.length, Math.floor(initialNoteLimit / 2));
   const candidates = preferred.slice(0, preferredLimit);
-  const spreadSlots = initialNoteLimit - candidates.length;
-  for (let index = 0; index < Math.min(spreadSlots, background.length); index += 1) {
+  const spreadSlots = Math.min(initialNoteLimit - candidates.length, background.length);
+  for (let index = 0; index < spreadSlots; index += 1) {
     const spreadIndex = spreadSlots <= 1 ? 0 : Math.round(index * (background.length - 1) / (spreadSlots - 1));
     const candidate = background[spreadIndex];
     if (candidate && !candidates.includes(candidate)) candidates.push(candidate);
@@ -545,9 +582,10 @@ export async function prepareSemanticQuery(query, notes) {
       });
       continue;
     }
-    if (passageCount + embedLength > initialPassageLimit && batch.length) break;
+    await prepareEmbeddingInputs(document);
+    if (passageCount + document.pendingInputs.length > initialPassageLimit && batch.length) break;
     batch.push(document);
-    passageCount += embedLength;
+    passageCount += document.pendingInputs.length;
   }
 
   if (startedIn !== generation) return { stale: true, generation: startedIn, queryText: "", documents: [], missing: [], vectors: new Map(), passages: [], indexedCount: 0, totalCount: 0, remainingCount: 0, skippedCount: 0 };
@@ -559,40 +597,47 @@ export async function prepareSemanticQuery(query, notes) {
 
   const skippedCount = cached.skipped.length + newSkipped.length;
   lastCacheStats = {
-    vector_cache_hits: documents.length - pending.length - cached.skipped.length,
-    note_vectors_embedded: batch.length,
+    vector_cache_hits: eligibleDocuments.length - pending.length - cached.skipped.length,
+    note_vectors_embedded: batch.filter(function (entry) { return entry.pendingInputs.length > 0; }).length,
     vector_cache_writes: 0
   };
+  const cues = options.rankPassages ? recallQueryCues(query) : null;
   return {
     generation: startedIn,
     queryText: QUERY_PREFIX + String(query || ""),
+    cues: cues,
+    queryTexts: cues?.map(function (cue) { return QUERY_PREFIX + cue; }),
+    exactIDs: priorityIds,
     documents: documents,
     missing: batch,
     vectors: cached.vectors,
     wholeNoteVectors: cached.wholeNoteVectors,
-    passages: batch.flatMap(function (entry) { return embedTextsFor(entry); }),
-    indexedCount: documents.length - pending.length - cached.skipped.length,
-    totalCount: documents.length,
+    passages: batch.flatMap(function (entry) { return entry.pendingInputs; }),
+    indexedCount: eligibleDocuments.length - pending.length - cached.skipped.length,
+    totalCount: eligibleDocuments.length,
     remainingCount: Math.max(0, pending.length - batch.length - newSkipped.length),
     skippedCount: skippedCount
   };
 }
 
-export async function completeSemanticQuery(prepared, rows, { deferPassageAnchors = false } = {}) {
-  if (!prepared) throw new Error("Missing semantic search preparation");
-  if (prepared.stale || prepared.generation !== generation) return { stale: true, results: [], queryVector: null, coverage: { indexed: 0, total: 0, remaining: 0 } };
-  const expected = 1 + prepared.passages.length;
-  if (!Array.isArray(rows) || rows.length !== expected) throw new Error("Semantic embedding count did not match the chunks sent to the worker");
+export function prepareSemanticIndex(notes, options = {}) {
+  return prepareSemanticQuery("", notes, { ...options, indexOnly: true });
+}
+
+const emptyCoverage = () => ({ indexed: 0, total: 0, remaining: 0, skipped: 0 });
+
+async function persistSemanticVectors(prepared, rows) {
+  if (prepared.stale || prepared.generation !== generation) return null;
+  if (!Array.isArray(rows) || rows.length !== prepared.passages.length) {
+    throw new Error("Semantic embedding count did not match the chunks sent to the worker");
+  }
   verifyDimension(rows);
-  const queryVector = rows[0];
   const writes = [];
   const writeEntries = [];
-  let vectorOffset = 1;
+  let vectorOffset = 0;
   if (!prepared.wholeNoteVectors) prepared.wholeNoteVectors = new Map();
   prepared.missing.forEach(function (entry) {
-    const embedCount = 1 + entry.chunks.length;
-    const embedded = rows.slice(vectorOffset, vectorOffset + embedCount);
-    vectorOffset += embedCount;
+    const embedded = entry.reusedVectors.map(function (vector) { return vector || rows[vectorOffset++]; });
     const wholeNoteVector = embedded[0];
     const passageVectors = embedded.slice(1);
     const record = {
@@ -603,27 +648,84 @@ export async function completeSemanticQuery(prepared, rows, { deferPassageAnchor
       status: "indexed",
       vectors: passageVectors,
       wholeNoteVector: wholeNoteVector,
+      inputHashes: entry.inputHashes,
       passages: entry.passages.map(function (passage) { return { start: passage.start, end: passage.end }; })
     };
     writeEntries.push({ entry: entry, record: record, vectors: passageVectors, wholeNoteVector: wholeNoteVector });
     writes.push(record);
   });
-  if (prepared.generation !== generation) return { stale: true, results: [], queryVector: null, coverage: { indexed: 0, total: 0, remaining: 0, skipped: 0 } };
+  if (prepared.generation !== generation) return null;
   try {
     const database = await openDatabase();
-    if (prepared.generation !== generation) return { stale: true, results: [], queryVector: null, coverage: { indexed: 0, total: 0, remaining: 0, skipped: 0 } };
+    if (prepared.generation !== generation) return null;
     await saveVectors(database, writes);
     lastCacheStats.vector_cache_writes = writes.length;
   } catch (error) { console.warn("Local semantic-vector cache could not be saved.", error); }
   // A sign-out/account reset may happen while IndexedDB commits. Never restore
   // old-account vectors into memory or expose scores after that generation ends.
-  if (prepared.generation !== generation) return { stale: true, results: [], queryVector: null, coverage: { indexed: 0, total: 0, remaining: 0, skipped: 0 } };
+  if (prepared.generation !== generation) return null;
   writeEntries.forEach(function (written) {
     prepared.vectors.set(written.entry.note.id, written.vectors);
     prepared.wholeNoteVectors.set(written.entry.note.id, written.wholeNoteVector);
     memoryVectors.set(written.entry.key, written.record);
     written.entry.passages = written.record.passages;
   });
+
+  return {
+    indexed: Math.min(prepared.totalCount, prepared.indexedCount + prepared.missing.length),
+    total: prepared.totalCount,
+    remaining: prepared.remainingCount,
+    skipped: prepared.skippedCount
+  };
+}
+
+export async function completeSemanticIndex(prepared, rows) {
+  if (!prepared) throw new Error("Missing semantic index preparation");
+  const coverage = await persistSemanticVectors(prepared, rows);
+  return coverage ? { coverage } : { stale: true, coverage: emptyCoverage() };
+}
+
+function bestBodyCandidates(prepared, queryVector) {
+  return prepared.documents.flatMap(function (document) {
+    const vectors = prepared.vectors.get(document.note.id);
+    if (!vectors || !document.passages) return [];
+    let score = -Infinity;
+    let range = null;
+    vectors.forEach(function (vector, index) {
+      const passage = document.passages[index];
+      if (!Number.isInteger(passage?.start) || !Number.isInteger(passage?.end) ||
+          passage.start < 0 || passage.end <= passage.start || passage.end > document.note.body.length) return;
+      const similarity = vectorSimilarity(queryVector, vector);
+      if (similarity > score) { score = similarity; range = passage; }
+    });
+    if (!range) return [];
+    return [{id: document.note.id, title: document.note.title,
+      sourceRevision: document.sourceRevision, score: score, range: range,
+      text: document.note.body.slice(range.start, range.end)}];
+  });
+}
+
+export async function completeSemanticQuery(prepared, rows, { deferPassageAnchors = false } = {}) {
+  if (!prepared) throw new Error("Missing semantic search preparation");
+  const stale = () => ({ stale: true, results: [], queryVector: null, coverage: emptyCoverage() });
+  if (prepared.stale || prepared.generation !== generation) return stale();
+  const queryCount = prepared.queryTexts?.length || 1;
+  if (!Array.isArray(rows) || rows.length !== queryCount + prepared.passages.length) {
+    throw new Error("Semantic embedding count did not match the chunks sent to the worker");
+  }
+  const queryVectors = verifyDimension(rows.slice(0, queryCount));
+  const queryVector = queryVectors[0];
+  const coverage = await persistSemanticVectors(prepared, rows.slice(queryCount));
+  if (!coverage || prepared.generation !== generation) return stale();
+
+  if (prepared.cues) {
+    const candidates = queryVectors.map(function (vector) { return bestBodyCandidates(prepared, vector); });
+    const ranked = rankRecallPassages(prepared.cues, candidates, prepared.exactIDs);
+    const results = ranked.map(function (row) {
+      return {id: row.id, score: row.score, sourceRevision: row.sourceRevision, winningChunkRange: row.range};
+    });
+    return {results: results, queryVectors: queryVectors, coverage: coverage};
+  }
 
   const results = await Promise.all(prepared.documents.map(async function (document) {
     const noteVectors = prepared.vectors.get(document.note.id);
@@ -687,11 +789,6 @@ export async function completeSemanticQuery(prepared, rows, { deferPassageAnchor
     queryVector: queryVector,
     topNoteScore: rankedScores.length ? rankedScores[0] : null,
     sixthBestNoteScore: rankedScores.length >= 6 ? rankedScores[5] : null,
-    coverage: {
-      indexed: Math.min(prepared.totalCount, prepared.indexedCount + prepared.missing.length),
-      total: prepared.totalCount,
-      remaining: prepared.remainingCount,
-      skipped: prepared.skippedCount
-    }
+    coverage
   };
 }

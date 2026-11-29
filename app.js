@@ -18,7 +18,7 @@
   let noteSelectionOperation = null;
   const keyboardShortcutPreferences = window.ArborKeyboardShortcutPreferences;
   const keyboardShortcutSync = window.ArborKeyboardShortcutSync;
-  const { lexicalSearchNotes: searchLexically, semanticOnlySuggestions, createLexicalIndex } = window.ArborSearchLogic;
+  const { lexicalSearchNotes: searchLexically, createLexicalIndex } = window.ArborSearchLogic;
   const lexicalIndex = createLexicalIndex();
   const launchLibrary = window.ArborLaunchLibrary;
   const config = window.ARBOR_CLOUDKIT_CONFIG || { demoMode: false };
@@ -166,11 +166,9 @@
     semanticLoadingQuery: "",
     semanticErrorQuery: "",
     semanticProgress: null,
-    semanticQueryVector: null,
+    semanticQueryVectors: null,
     semanticScores: new Map(),
     semanticPassages: new Map(),
-    semanticTopScore: null,
-    semanticSixthScore: null,
     semanticResultRevisions: new Map(),
     semanticPendingNoteIds: new Set(),
     semanticCurrentRequest: null,
@@ -182,6 +180,9 @@
     semanticPendingRequest: null,
     semanticWorkerTimer: 0,
     semanticIndexTimer: 0,
+    semanticPreparationTimer: 0,
+    semanticPreparationNeeded: false,
+    semanticPreparationRequestId: 0,
     semanticLastActivity: 0,
     semanticRevisionSequence: Date.now(),
     semanticWorkerIdleTimer: 0,
@@ -467,6 +468,8 @@
 
   function stopSemanticWorker() {
     cancelSemanticWorkerIdleUnload();
+    cancelSemanticPreparationTimer();
+    state.semanticPreparationNeeded = false;
     state.semanticPendingRequest = null;
     state.semanticActiveRequest = null;
     state.semanticWorkerBusy = false;
@@ -590,13 +593,11 @@
     state.semanticRequestedQuery = "";
     state.semanticScores = new Map();
     state.semanticPassages = new Map();
-    state.semanticTopScore = null;
-    state.semanticSixthScore = null;
     state.semanticResultRevisions = new Map();
     state.semanticPendingNoteIds = new Set();
     state.semanticCurrentRequest = null;
     state.semanticProgress = null;
-    state.semanticQueryVector = null;
+    state.semanticQueryVectors = null;
     state.showCreatedDate = false;
     stopSemanticWorker();
     const searchInput = $("global-search-input");
@@ -2833,6 +2834,7 @@
 
   function renderAll() {
     if (!$("settings-modal").hidden) renderRecoveredEdits();
+    scheduleSemanticPreparation();
     updateArborName();
     renderFolderTree();
     renderNotes();
@@ -3533,20 +3535,21 @@
   }
 
   function refreshLexicalIndex(changedNoteID) {
-    if (!lexicalIndex) return;
     if (changedNoteID) {
       const note = state.notes.find(function (entry) { return entry.recordName === changedNoteID; });
-      if (note) refreshLexicalNote(note);
-      else lexicalIndex.remove(changedNoteID);
-      return;
-    }
-    lexicalIndex.sync(searchCorpus());
+      if (note) { refreshLexicalNote(note); return; }
+      if (lexicalIndex) lexicalIndex.remove(changedNoteID);
+    } else if (lexicalIndex) lexicalIndex.sync(searchCorpus());
+    requestSemanticPreparation();
   }
 
   function refreshLexicalNote(note) {
-    if (!lexicalIndex || !note) return;
-    if (isArchived(note.record)) lexicalIndex.remove(note.recordName);
-    else lexicalIndex.upsert(searchableDocument(note));
+    if (!note) return;
+    if (lexicalIndex) {
+      if (isArchived(note.record)) lexicalIndex.remove(note.recordName);
+      else lexicalIndex.upsert(searchableDocument(note));
+    }
+    requestSemanticPreparation();
   }
 
   let lexicalSearchGeneration = 0;
@@ -3616,9 +3619,6 @@
     if (!noteID || !state.semanticRequestedQuery || previousRevision == null || previousRevision === semanticSourceRevision(note)) return;
     state.semanticScores.delete(noteID);
     state.semanticPassages.delete(noteID);
-    const remainingScores = Array.from(state.semanticScores.values()).filter(Number.isFinite).sort(function (left, right) { return right - left; });
-    state.semanticTopScore = remainingScores.length ? remainingScores[0] : null;
-    state.semanticSixthScore = remainingScores.length >= 6 ? remainingScores[5] : null;
     if (!state.semanticPendingNoteIds.has(noteID)) {
       state.semanticPendingNoteIds.add(noteID);
       if (state.semanticProgress) {
@@ -3695,11 +3695,12 @@
     });
     if (lexical.length === limit || state.semanticSearchQuery !== normalized) return lexical;
     const corpus = searchCorpus();
-    const eligibleCorpus = corpus.filter(function (note) { return state.semanticResultRevisions.get(String(note.id)) === note.sourceRevision; });
-    const semantic = semanticOnlySuggestions(eligibleCorpus, state.semanticScores, lexical, {
-      librarySize: corpus.length,
-      topScore: state.semanticTopScore,
-      sixthScore: state.semanticSixthScore
+    const byId = new Map(corpus.map(function (note) { return [note.id, note]; }));
+    const exactIds = new Set(lexical.map(function (note) { return note.id; }));
+    const semantic = Array.from(state.semanticPassages.keys()).map(function (id) {
+      return byId.get(id);
+    }).filter(function (note) {
+      return note && !exactIds.has(note.id) && state.semanticResultRevisions.get(String(note.id)) === note.sourceRevision;
     }).map(function (note) {
       const range = state.semanticPassages.get(note.id);
       const validRange = range && range.start >= 0 && range.end > range.start && range.end <= note.body.length;
@@ -3757,18 +3758,18 @@
       if (state.semanticRequestedQuery) {
         state.semanticRequestedQuery = ""; state.semanticSearchQuery = ""; state.semanticLoadingQuery = ""; state.semanticErrorQuery = ""; state.semanticScores = new Map();
         state.semanticPassages = new Map();
-        state.semanticTopScore = null; state.semanticSixthScore = null;
-        state.semanticProgress = null; state.semanticQueryVector = null;
+        state.semanticProgress = null; state.semanticQueryVectors = null;
         state.semanticResultRevisions = new Map(); state.semanticPendingNoteIds = new Set(); state.semanticCurrentRequest = null;
         state.semanticPendingRequest = null; state.semanticRequestId += 1; window.clearTimeout(state.semanticTimer); window.clearTimeout(state.semanticIndexTimer);
       }
+      scheduleSemanticPreparation();
       return;
     }
     if (normalized === state.semanticRequestedQuery) return;
+    cancelSemanticPreparationTimer();
     state.semanticRequestedQuery = normalized; state.semanticSearchQuery = ""; state.semanticErrorQuery = ""; state.semanticScores = new Map();
     state.semanticPassages = new Map();
-    state.semanticTopScore = null; state.semanticSixthScore = null;
-    state.semanticProgress = null; state.semanticQueryVector = null;
+    state.semanticProgress = null; state.semanticQueryVectors = null;
     state.semanticResultRevisions = new Map(); state.semanticPendingNoteIds = new Set();
     state.semanticLoadingQuery = normalized;
     const request = {
@@ -3782,7 +3783,7 @@
     state.semanticCurrentRequest = request;
     window.clearTimeout(state.semanticTimer);
     window.clearTimeout(state.semanticIndexTimer);
-    state.semanticTimer = window.setTimeout(function () { runSemanticSearch(request); }, 180);
+    state.semanticTimer = window.setTimeout(function () { runSemanticSearch(request); }, 110);
   }
 
   function semanticSearchIsCurrent(request) {
@@ -3845,7 +3846,7 @@
 
   let semanticIndexPromise;
   function loadSemanticIndex() {
-    if (!semanticIndexPromise) semanticIndexPromise = import("./semantic-search-index.js?v=arb-160-defer-anchor-20261126-a");
+    if (!semanticIndexPromise) semanticIndexPromise = import("./semantic-search-index.js?v=arb-158-hybrid-ranking");
     return semanticIndexPromise;
   }
 
@@ -3874,6 +3875,7 @@
   }
 
   function pauseSemanticWorkerForHiddenTab() {
+    cancelSemanticPreparationTimer();
     window.clearTimeout(state.semanticIndexTimer);
     if (!state.semanticWorker && !state.semanticWorkerBusy && !state.semanticLoadingQuery && !(state.semanticProgress && state.semanticProgress.remaining)) return;
     state.semanticPendingRequest = null;
@@ -3884,8 +3886,7 @@
     state.semanticErrorQuery = "";
     state.semanticScores = new Map();
     state.semanticPassages = new Map();
-    state.semanticTopScore = null; state.semanticSixthScore = null;
-    state.semanticProgress = null; state.semanticQueryVector = null;
+    state.semanticProgress = null; state.semanticQueryVectors = null;
     state.semanticResultRevisions = new Map(); state.semanticPendingNoteIds = new Set(); state.semanticCurrentRequest = null;
     const input = $(state.searchPage ? "expanded-search-input" : "global-search-input");
     const query = input && input.value || state.searchQuery || "";
@@ -3908,7 +3909,7 @@
   function startSemanticWorker() {
     if (state.semanticWorker) return state.semanticWorker;
     try {
-      const worker = new Worker("./semantic-search-worker.js?v=arb-related-margin-20261125-a", { type: "module" });
+      const worker = new Worker("./semantic-search-worker.js?v=arb-158-hybrid-ranking", { type: "module" });
       worker.addEventListener("message", function (event) {
         const message = event.data || {};
         if (!state.semanticWorkerBusy || message.id !== state.semanticWorkerRequestId) return;
@@ -3916,11 +3917,106 @@
         const prepared = state.semanticPrepared;
         window.clearTimeout(state.semanticWorkerTimer);
         if (message.error) { disableSemanticSearch(new Error(message.error)); return; }
-        finishSemanticResult(request, prepared, message.vectors);
+        if (request?.indexOnly) finishSemanticPreparation(request, prepared, message.vectors);
+        else finishSemanticResult(request, prepared, message.vectors);
       });
       worker.addEventListener("error", function (event) { event.preventDefault(); disableSemanticSearch(event.message || new Error("Search worker failed")); });
       state.semanticWorker = worker; return worker;
     } catch (error) { disableSemanticSearch(error); return null; }
+  }
+
+  function cancelSemanticPreparationTimer() {
+    window.clearTimeout(state.semanticPreparationTimer);
+    state.semanticPreparationTimer = 0;
+  }
+
+  function requestSemanticPreparation() {
+    state.semanticPreparationNeeded = true;
+    scheduleSemanticPreparation();
+  }
+
+  function canPrepareSemanticIndex() {
+    return state.semanticPreparationNeeded && !state.semanticWorkerUnavailable &&
+      !state.semanticWorkerBusy && !state.semanticPendingRequest && !state.semanticLoadingQuery &&
+      !state.accountCacheSuspended && !state.loadingRecords && !frame.inert &&
+      (state.demo || Boolean(state.connectionUserID)) && document.visibilityState !== "hidden";
+  }
+
+  function scheduleSemanticPreparation() {
+    if (state.semanticPreparationTimer || !canPrepareSemanticIndex()) return;
+    const wait = Math.max(150, SEMANTIC_INDEX_IDLE_GRACE_MS - (Date.now() - state.semanticLastActivity));
+    state.semanticPreparationTimer = window.setTimeout(function () {
+      state.semanticPreparationTimer = 0;
+      if (!canPrepareSemanticIndex()) return;
+      if (Date.now() - state.semanticLastActivity < SEMANTIC_INDEX_IDLE_GRACE_MS) {
+        scheduleSemanticPreparation();
+        return;
+      }
+      prepareSemanticBatch();
+    }, wait);
+  }
+
+  function semanticPreparationIsCurrent(request) {
+    return state.semanticActiveRequest === request && request.accountSession === state.accountSession &&
+      !state.accountCacheSuspended && document.visibilityState !== "hidden";
+  }
+
+  async function prepareSemanticBatch() {
+    const request = {
+      id: --state.semanticPreparationRequestId,
+      indexOnly: true,
+      accountSession: state.accountSession,
+      accountScope: state.connectionUserID || "sample-preview"
+    };
+    state.semanticPreparationNeeded = false;
+    cancelSemanticWorkerIdleUnload();
+    state.semanticWorkerBusy = true;
+    state.semanticWorkerRequestId = request.id;
+    state.semanticActiveRequest = request;
+    try {
+      const index = await loadSemanticIndex();
+      if (!semanticPreparationIsCurrent(request)) return;
+      const prepared = await index.prepareSemanticIndex(searchCorpus(), {
+        accountScope: request.accountScope,
+        batchNotes: SEMANTIC_FIRST_ANSWER_NOTES,
+        batchPassages: SEMANTIC_FIRST_ANSWER_PASSAGES
+      });
+      if (!semanticPreparationIsCurrent(request)) return;
+      if (prepared.stale || !prepared.missing.length || state.semanticLoadingQuery) {
+        state.semanticPreparationNeeded ||= !prepared.stale &&
+          Boolean(prepared.remainingCount || prepared.missing.length);
+        releaseSemanticWorker();
+        sendPendingSemanticSearch();
+        return;
+      }
+      if (!prepared.passages.length) {
+        await finishSemanticPreparation(request, prepared, []);
+        return;
+      }
+      state.semanticPrepared = prepared;
+      const worker = startSemanticWorker();
+      if (!worker) return;
+      worker.postMessage({ id: request.id, texts: prepared.passages });
+      state.semanticWorkerTimer = window.setTimeout(function () {
+        if (semanticPreparationIsCurrent(request)) disableSemanticSearch(new Error("Search preparation took too long"));
+      }, SEMANTIC_WORKER_TIMEOUT_MS);
+    } catch (error) {
+      if (semanticPreparationIsCurrent(request)) disableSemanticSearch(error);
+    }
+  }
+
+  async function finishSemanticPreparation(request, prepared, rows) {
+    try {
+      const index = await loadSemanticIndex();
+      if (!semanticPreparationIsCurrent(request)) return;
+      const result = await index.completeSemanticIndex(prepared, rows);
+      if (!semanticPreparationIsCurrent(request)) return;
+      state.semanticPreparationNeeded ||= !result.stale && result.coverage.remaining > 0;
+      releaseSemanticWorker();
+      sendPendingSemanticSearch();
+    } catch (error) {
+      if (semanticPreparationIsCurrent(request)) disableSemanticSearch(error);
+    }
   }
 
   async function finishSemanticResult(request, prepared, rows) {
@@ -3929,11 +4025,11 @@
       const completion = await index.completeSemanticQuery(prepared, rows, { deferPassageAnchors: true });
       releaseSemanticWorker();
       if (semanticSearchIsCurrent(request) && !completion.stale && !semanticCorpusMatches(prepared)) {
-        state.semanticQueryVector = null;
+        state.semanticQueryVectors = null;
         state.semanticPendingRequest = request;
       } else if (semanticSearchIsCurrent(request) && !completion.stale) {
         const results = completion.results || [];
-        state.semanticQueryVector = completion.queryVector;
+        state.semanticQueryVectors = completion.queryVectors;
         state.semanticScores = new Map(results.map(function (result) { return [result.id, result.score]; }));
         state.semanticPassages = new Map();
         for (const result of results) {
@@ -3943,8 +4039,6 @@
             chunkerVersion: index.CHUNKER_VERSION
           });
         }
-        state.semanticTopScore = Number.isFinite(completion.topNoteScore) ? completion.topNoteScore : null;
-        state.semanticSixthScore = Number.isFinite(completion.sixthBestNoteScore) ? completion.sixthBestNoteScore : null;
         state.semanticResultRevisions = new Map(results.map(function (result) { return [String(result.id), result.sourceRevision]; }));
         results.forEach(function (result) {
           if (state.semanticPendingNoteIds.has(String(result.id))) state.semanticPendingNoteIds.delete(String(result.id));
@@ -3973,8 +4067,6 @@
         if (semanticSearchIsCurrent(request)) {
           state.semanticScores = new Map();
           state.semanticPassages = new Map();
-          state.semanticTopScore = null;
-          state.semanticSixthScore = null;
           state.semanticResultRevisions = new Map();
           state.semanticPendingNoteIds = new Set();
           state.semanticSearchQuery = request.normalized; state.semanticLoadingQuery = ""; state.semanticErrorQuery = "";
@@ -3988,13 +4080,17 @@
       const prepared = await index.prepareSemanticQuery(request.query, notes, {
         accountScope: request.accountScope,
         priorityNoteIds: request.priorityNoteIds,
+        rankPassages: true,
         batchNotes: continuing ? SEMANTIC_BACKGROUND_BATCH_NOTES : SEMANTIC_FIRST_ANSWER_NOTES,
         batchPassages: continuing ? SEMANTIC_BACKGROUND_BATCH_PASSAGES : SEMANTIC_FIRST_ANSWER_PASSAGES
       });
       if (!semanticSearchIsCurrent(request)) { releaseSemanticWorker(); sendPendingSemanticSearch(); return; }
       state.semanticPrepared = prepared;
-      const queryVector = state.semanticQueryVector;
-      worker.postMessage({ id: request.id, queryVector: queryVector, texts: (queryVector ? [] : [prepared.queryText]).concat(prepared.passages) });
+      const queryVectors = state.semanticQueryVectors;
+      worker.postMessage({
+        id: request.id, queryVectors: queryVectors,
+        texts: (queryVectors ? [] : prepared.queryTexts).concat(prepared.passages)
+      });
       state.semanticWorkerTimer = window.setTimeout(function () {
         if (state.semanticWorkerBusy && state.semanticWorkerRequestId === request.id) disableSemanticSearch(new Error("Search took too long"));
       }, SEMANTIC_WORKER_TIMEOUT_MS);
@@ -4003,7 +4099,8 @@
 
   function sendPendingSemanticSearch() {
     const pending = state.semanticPendingRequest; state.semanticPendingRequest = null;
-    if (pending) sendSemanticSearch(pending);
+    if (pending) runSemanticSearch(pending);
+    else scheduleSemanticPreparation();
   }
 
   function relatedGroupLabel(query) {
@@ -4271,7 +4368,12 @@
     if ($("search-dialog").open) $("search-dialog").close();
     frame.classList.add("is-search-expanded"); renderAll();
     closeMobileNavigation();
-    window.requestAnimationFrame(function () { const input = $("expanded-search-input"); input.focus(); input.setSelectionRange(input.value.length, input.value.length); });
+    window.requestAnimationFrame(function () {
+      const input = $("expanded-search-input");
+      if (!state.searchPage || document.activeElement === input) return;
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    });
   }
 
   function closeExpandedSearch() {
@@ -14799,7 +14901,8 @@
       const searchIsOpen = state.searchPage || $("search-dialog").open;
       const input = $(state.searchPage ? "expanded-search-input" : "global-search-input");
       const query = input && input.value || state.searchQuery || "";
-      if (searchIsOpen && query.trim().length >= 2 && !state.semanticWorkerUnavailable) requestSemanticSearch(query);
+      if (searchIsOpen && query.trim().length >= 2 && !state.semanticWorkerUnavailable) scheduleSemanticSearch(query);
+      requestSemanticPreparation();
     });
     window.addEventListener("pagehide", function () {
       persistCurrentDraft();
@@ -14808,6 +14911,7 @@
     $("search-nav-button").addEventListener("click", function () { openExpandedSearch(""); });
     document.addEventListener("input", noteSemanticActivity, true);
     document.addEventListener("scroll", noteSemanticActivity, true);
+    document.addEventListener("pointerdown", noteSemanticActivity, true);
     window.addEventListener("arbor:semantic-index-reset", function () {
       stopSemanticWorker();
       const input = $(state.searchPage ? "expanded-search-input" : "global-search-input");
@@ -14817,11 +14921,9 @@
       state.semanticLoadingQuery = "";
       state.semanticErrorQuery = "";
       state.semanticProgress = null;
-      state.semanticQueryVector = null;
+      state.semanticQueryVectors = null;
       state.semanticScores = new Map();
       state.semanticPassages = new Map();
-      state.semanticTopScore = null;
-      state.semanticSixthScore = null;
       state.semanticResultRevisions = new Map();
       state.semanticPendingNoteIds = new Set();
       state.semanticCurrentRequest = null;
@@ -15323,6 +15425,7 @@
     frame.inert = true;
     capture.inert = true;
     $("search-dialog").inert = true;
+    stopSemanticWorker();
     try {
       if (state.dirty) persistCurrentDraft();
       await flushSave();
@@ -15341,6 +15444,12 @@
     frame.inert = false;
     $("capture-dialog").inert = false;
     $("search-dialog").inert = false;
+    if (state.semanticLoadingQuery && (state.searchPage || $("search-dialog").open)) {
+      const input = $(state.searchPage ? "expanded-search-input" : "global-search-input");
+      state.semanticRequestedQuery = "";
+      scheduleSemanticSearch(input.value);
+    }
+    requestSemanticPreparation();
   }
 
   function getArborContext() {

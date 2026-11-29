@@ -267,6 +267,7 @@
   let noteOpenRequest = 0;
   let folderActionPath = "";
   let folderActionInvoker = null;
+  let folderActionFromKeyboard = false;
   let folderArchivePendingPath = "";
   let cancelFolderNameRequest = null;
   const disclosureAnimations = new WeakMap();
@@ -2091,6 +2092,20 @@
     return icon;
   }
 
+  function focusFolderRow(row, fromKeyboard) {
+    if (!row?.isConnected) return;
+    if (row.classList.contains("folder-row")) row.classList.toggle("is-pointer-focus", !fromKeyboard);
+    row.focus({ preventScroll: true });
+  }
+
+  function folderRowAt(path) {
+    return $("folder-tree").querySelector('.folder-row[data-folder-path="' + CSS.escape(path) + '"]');
+  }
+
+  function clearFolderDropTarget() {
+    $("folder-tree").querySelector(".is-drop-target")?.classList.remove("is-drop-target");
+  }
+
   function renderFolderTree() {
     const nav = $("folder-tree");
     nav.replaceChildren();
@@ -2107,6 +2122,8 @@
       row.dataset.folderPath = folder.path;
       row.setAttribute("aria-label", "Open folder " + folder.path);
       row.title = label;
+      row.setAttribute("aria-haspopup", "menu");
+      row.setAttribute("aria-controls", "folder-context-menu");
       if (state.selectedFolder === folder.path) row.setAttribute("aria-current", "page");
       row.appendChild(folderIcon(true));
       const name = document.createElement("span");
@@ -2140,8 +2157,18 @@
         event.stopPropagation();
         openFolderContextMenu(folder.path, event.clientX, event.clientY, row);
       });
-      row.addEventListener("dragover", function (event) {
+      row.addEventListener("blur", function () { row.classList.remove("is-pointer-focus"); });
+      row.addEventListener("keydown", function (event) {
+        row.classList.remove("is-pointer-focus");
+        if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
         event.preventDefault();
+        const rect = row.getBoundingClientRect();
+        openFolderContextMenu(folder.path, rect.left + 16, rect.bottom - 8, row, true);
+      });
+      row.addEventListener("dragover", function (event) {
+        if (!Array.from(event.dataTransfer?.types || []).includes("text/arbor-note")) return;
+        event.preventDefault();
+        if (!row.classList.contains("is-drop-target")) clearFolderDropTarget();
         row.classList.add("is-drop-target");
       });
       row.addEventListener("dragleave", function () { row.classList.remove("is-drop-target"); });
@@ -2230,7 +2257,10 @@
       event.dataTransfer.setData("text/arbor-note", note.recordName);
       event.dataTransfer.effectAllowed = "move";
     });
-    card.addEventListener("dragend", function () { card.classList.remove("is-dragging"); });
+    card.addEventListener("dragend", function () {
+      card.classList.remove("is-dragging");
+      clearFolderDropTarget();
+    });
     card.addEventListener("click", function (event) {
       if (noteSelection.snapshot().active) {
         if (state.noteSelectionBusy) return;
@@ -5101,7 +5131,9 @@
     boundary.replaceWith(text);
     if (active && beforeDelete && previous?.lastChild?.nodeType === Node.TEXT_NODE) {
       selection.collapse(previous.lastChild, previous.lastChild.length);
-    } else if (active) selection.collapse(text, Math.min(text.length, prefix));
+      return previous.lastChild;
+    }
+    if (active) selection.collapse(text, Math.min(text.length, prefix));
   }
 
   const TYPED_INLINE_TAGS = {
@@ -5312,6 +5344,63 @@
     return true;
   }
 
+  function resetConsumedInlineFormats(body, event, typedPairText) {
+    const deleting = /^delete(?:Content|Word|SoftLine|HardLine)/.test(event.inputType);
+    if (!event.cancelable || event.isComposing ||
+        (!deleting && !(event.inputType === "insertText" && event.data))) return;
+    const selection = window.getSelection();
+    if (!selection?.rangeCount || (!deleting && selection.isCollapsed)) return;
+    const target = event.getTargetRanges?.()[0];
+    const range = selection.getRangeAt(0).cloneRange();
+    if (typedPairText?.length) {
+      // The preceding typed format's caret placeholder was just removed.
+      // The browser's original target pointed into that placeholder.
+      const end = typedPairText.length;
+      const start = typeof Intl.Segmenter === "function"
+        ? new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(typedPairText.data).containing(end - 1).index
+        : end - Array.from(typedPairText.data).pop().length;
+      range.setStart(typedPairText, start);
+    } else if (target && body.contains(target.startContainer) && body.contains(target.endContainer)) {
+      range.setStart(target.startContainer, target.startOffset);
+      range.setEnd(target.endContainer, target.endOffset);
+    }
+    if (range.collapsed || !body.contains(range.commonAncestorContainer)) return;
+    const block = editorBlockForNode(body, range.startContainer);
+    if (block !== editorBlockForNode(body, range.endContainer)) return;
+    const marks = block.querySelectorAll("b, strong, i, em, s, del, strike, u, code, mark, font, span[style]");
+    if (!marks.length) return;
+    const start = editorTextOffset(block, range.startContainer, range.startOffset);
+    const end = editorTextOffset(block, range.endContainer, range.endOffset);
+    if (start === null || end === null || start >= end) return;
+    const consumed = Array.from(marks).filter(function (mark) {
+      if (mark.tagName === "SPAN" && !Array.from(mark.style).some(property =>
+        /^(?:color|background(?:-color)?|font(?:-[\w-]+)?|text-decoration(?:-[\w-]+)?|caret-color)$/.test(property))) return false;
+      const length = mark.textContent.length;
+      if (!length || !range.intersectsNode(mark)) return false;
+      const offset = editorTextOffset(block, mark, 0);
+      return offset !== null && start <= offset && end >= offset + length;
+    });
+    if (!consumed.length || range.cloneContents().querySelector("p, div, li, ol, ul, h1, h2, h3, blockquote, img, input, [contenteditable=false]")) return;
+
+    // Native deletion can retain the removed markup's typing style, even
+    // after the browser has removed every styled element from the DOM.
+    event.preventDefault();
+    range.deleteContents();
+    const caret = document.createTextNode("");
+    range.insertNode(caret);
+    for (const mark of consumed.reverse()) {
+      if (!mark.isConnected || mark.textContent) continue;
+      mark.replaceWith(...mark.childNodes);
+    }
+    const replacement = deleting ? "" : event.data;
+    caret.data = replacement;
+    if (!block.textContent && !block.querySelector("br")) block.appendChild(document.createElement("br"));
+    selection.collapse(caret, replacement.length);
+    body.dispatchEvent(new InputEvent("input", {
+      bubbles: true, inputType: event.inputType, data: deleting ? null : replacement
+    }));
+  }
+
   function applyRichFormat(command) {
     const body = $("note-body");
     const selection = window.getSelection();
@@ -5393,7 +5482,8 @@
     body.addEventListener("input", onInput);
     body.addEventListener("change", function (event) { if (event.target.matches('input[type="checkbox"]')) scheduleSave(); });
     body.addEventListener("beforeinput", function (event) {
-      if (event.inputType === "deleteContentBackward") clearTypedPairCaret(body, true);
+      const typedPairText = event.inputType === "deleteContentBackward" ? clearTypedPairCaret(body, true) : null;
+      resetConsumedInlineFormats(body, event, typedPairText);
     });
     body.addEventListener("blur", function () { clearTypedPairCaret(body, false); });
     body.addEventListener("keydown", function (event) {
@@ -11651,20 +11741,26 @@
     return candidate;
   }
 
-  function requestFolderName(parent, selectedCount) {
+  function requestFolderName(parent, options = {}) {
+    const { currentName = "", selectedCount = 0 } = options;
+    const renaming = currentName !== "";
     const dialog = $("folder-create-dialog");
     if (dialog.open) return Promise.resolve(null);
     const form = $("folder-create-form");
     const input = $("folder-create-name");
     const error = $("folder-create-error");
     const cancelButton = $("folder-create-cancel");
+    const invoker = document.activeElement?.closest(".folder-row");
+    const fromKeyboard = invoker && !invoker.classList.contains("is-pointer-focus");
 
     function clearError() {
       input.removeAttribute("aria-invalid");
       error.textContent = "";
     }
 
-    input.value = "";
+    input.value = currentName;
+    $("folder-create-title").textContent = renaming ? "Rename Folder" : "New Folder";
+    $("folder-create-submit").textContent = renaming ? "Rename Folder" : "Create Folder";
     clearError();
     $("folder-create-parent").textContent = parent ? parent.split("/").join(" / ") : "Top level";
     $("folder-create-selection").textContent = selectedCount
@@ -11679,6 +11775,7 @@
         cancelButton.removeEventListener("click", cancel);
         cancelFolderNameRequest = null;
         dialog.close();
+        focusFolderRow(invoker, fromKeyboard);
         resolve(name);
       }
       function cancel(event) {
@@ -11702,6 +11799,7 @@
       dialog.addEventListener("cancel", cancel);
       cancelButton.addEventListener("click", cancel);
       dialog.showModal();
+      if (renaming) input.select();
     });
   }
 
@@ -11730,7 +11828,7 @@
     const navigationBefore = navigationSnapshot();
     const parent = typeof parentOverride === "string" ? parentOverride : state.selectedFolder;
     const originalParent = state.folders.find(function (folder) { return folder.path === parent; });
-    const label = await requestFolderName(parent, operationContext?.selection.selectedIds.length);
+    const label = await requestFolderName(parent, { selectedCount: operationContext?.selection.selectedIds.length });
     if (label === null) return result(null, "", true);
     if (!isCurrent()) return result(null, "The account or source collection changed before the folder could be saved.");
     const parentFolder = state.folders.find(function (folder) { return folder.path === parent; });
@@ -11788,7 +11886,7 @@
         updatedAt: Date.now()
       });
       if (!settings.silent) {
-        $("folder-tree").querySelector('.folder-row[data-folder-path="' + CSS.escape(path) + '"]')?.focus({ preventScroll: true });
+        focusFolderRow(folderRowAt(path), settings.fromKeyboard ?? document.activeElement?.matches(":focus-visible"));
         showToast("Folder created.");
       }
       return result(path);
@@ -11994,18 +12092,20 @@
     return updates;
   }
 
-  async function renameFolder(path) {
+  async function renameFolder(path, fromKeyboard) {
     const session = state.accountSession;
     await flushSave();
     if (!accountSessionCurrent(session)) return;
-    const folder = state.folders.find(function (item) { return item.path === path; });
-    if (!folder || !state.database) return;
-    const beforeName = path.split("/").pop();
-    const response = window.prompt("Rename folder", beforeName);
-    if (response === null) return;
-    const cleaned = cleanFolderName(response);
-    if (!cleaned) { showToast("Enter a folder name.", true); return; }
+    const original = state.folders.find(function (item) { return item.path === path; });
+    if (!original || !state.database) return;
     const parent = parentPath(path);
+    const cleaned = await requestFolderName(parent, { currentName: path.split("/").pop() });
+    if (cleaned === null || !accountSessionCurrent(session)) return;
+    const folder = state.folders.find(function (item) { return item.path === path; });
+    if (!folder || original.uuid !== folder.uuid || original.record?.recordName !== folder.record?.recordName) {
+      showToast("The folder changed before it could be renamed.", true);
+      return;
+    }
     const target = uniqueDestinationPath(parent, cleaned, path);
     if (target === path) return;
     const navigationBefore = navigationSnapshot();
@@ -12020,10 +12120,13 @@
       updates.push.apply(updates, legacyFolderRebaseUpdates(path, target, folderSubtreePaths(path)));
     }
     const success = await commitFolderMutation("Rename folder", path, updates, [], navigationBefore, navigationAfter);
-    if (success) showToast("Folder renamed.");
+    if (success) {
+      focusFolderRow(folderRowAt(target), fromKeyboard);
+      showToast("Folder renamed.");
+    }
   }
 
-  async function moveFolder(path, parent) {
+  async function moveFolder(path, parent, fromKeyboard) {
     const session = state.accountSession;
     await flushSave();
     if (!accountSessionCurrent(session)) return;
@@ -12045,7 +12148,10 @@
       updates.push.apply(updates, legacyFolderRebaseUpdates(path, target, folderSubtreePaths(path)));
     }
     const success = await commitFolderMutation("Move folder", path, updates, [], navigationBefore, navigationAfter);
-    if (success) showToast("Folder moved.");
+    if (success) {
+      focusFolderRow(folderRowAt(target), fromKeyboard);
+      showToast("Folder moved.");
+    }
   }
 
   function openFolderArchiveConfirmation(path) {
@@ -13745,7 +13851,7 @@
     const invoker = folderActionInvoker;
     folderActionPath = "";
     folderActionInvoker = null;
-    if (restoreFocus && invoker && invoker.isConnected) invoker.focus();
+    if (restoreFocus) focusFolderRow(invoker, folderActionFromKeyboard);
   }
 
   function positionFolderMoveSubmenu() {
@@ -13840,11 +13946,13 @@
     }
   }
 
-  function openFolderContextMenu(path, clientX, clientY, invoker) {
+  function openFolderContextMenu(path, clientX, clientY, invoker, fromKeyboard = false) {
+    clearFolderDropTarget();
     closeNoteActions(false);
     closeFolderContextMenu(false);
     folderActionPath = path || "";
     folderActionInvoker = invoker || document.activeElement;
+    folderActionFromKeyboard = fromKeyboard;
     const menu = $("folder-context-menu");
     const hasFolder = Boolean(folderActionPath);
     $("folder-context-create").hidden = hasFolder;
@@ -14047,7 +14155,7 @@
     if (id === "help") { toggleShortcutHelp(); return; }
     if (id === "save") { flushSave().catch(function () {}); return; }
     if (id === "new-note") { openCapture(); return; }
-    if (id === "new-folder") { createFolder(); return; }
+    if (id === "new-folder") { createFolder(undefined, { fromKeyboard: true }); return; }
     if (id === "focus-search") {
       if ($("search-dialog").open) $("search-dialog").close();
       else openSearch();
@@ -14165,7 +14273,9 @@
         closeMobileNavigation();
       });
     });
-    $("new-folder-button").addEventListener("click", createFolder);
+    $("new-folder-button").addEventListener("click", function (event) {
+      createFolder(undefined, { fromKeyboard: event.detail === 0 });
+    });
     $("context-select-note").addEventListener("click", function () {
       const name = state.actionMenuRecordName;
       closeNoteActions(true);
@@ -14248,22 +14358,25 @@
       exportMarkdownNotes(notes, path);
     });
     $("folder-context-create").addEventListener("click", function () {
+      const fromKeyboard = folderActionFromKeyboard;
       closeFolderContextMenu(true);
-      createFolder("");
+      createFolder("", { fromKeyboard });
     });
     $("folder-context-subfolder").addEventListener("click", function () {
       const path = folderActionPath;
+      const fromKeyboard = folderActionFromKeyboard;
       closeFolderContextMenu(true);
-      createFolder(path);
+      createFolder(path, { fromKeyboard });
     });
     $("folder-context-rename").addEventListener("click", function () {
       const path = folderActionPath;
-      closeFolderContextMenu();
-      if (path) renameFolder(path);
+      const fromKeyboard = folderActionFromKeyboard;
+      closeFolderContextMenu(true);
+      if (path) renameFolder(path, fromKeyboard);
     });
     $("folder-context-archive").addEventListener("click", function () {
       const path = folderActionPath;
-      closeFolderContextMenu();
+      closeFolderContextMenu(true);
       if (path) openFolderArchiveConfirmation(path);
     });
     $("folder-context-move").addEventListener("pointerenter", function () { openFolderMoveSubmenu(false); });
@@ -14309,8 +14422,9 @@
       if (!destination) return;
       const path = folderActionPath;
       const parent = destination.dataset.folderDestination;
-      closeFolderContextMenu();
-      if (path) moveFolder(path, parent);
+      const fromKeyboard = folderActionFromKeyboard;
+      closeFolderContextMenu(true);
+      if (path) moveFolder(path, parent, fromKeyboard);
     });
     $("folder-move-submenu").addEventListener("keydown", function (event) {
       const items = Array.from(this.querySelectorAll('[role="menuitem"]')).filter(function (item) { return item.getClientRects().length; });

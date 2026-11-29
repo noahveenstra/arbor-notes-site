@@ -1890,8 +1890,6 @@
   }
 
   function updateArborName() {
-    const brand = $("sidebar-brand");
-    if (brand) brand.setAttribute("aria-label", "Arbor");
     const accountName = $("settings-display-name");
     if (accountName && document.activeElement !== accountName) accountName.value = settingsAccountName();
     renderAccountGreeting();
@@ -2879,6 +2877,13 @@
     try { localStorage.setItem("arbor.web.layout.v1", JSON.stringify(state.layout)); } catch (_) {}
   }
 
+  function updateSidebarBrand(expanded, action) {
+    const brand = $("sidebar-brand");
+    brand.setAttribute("aria-expanded", String(expanded));
+    brand.setAttribute("aria-label", action + " (Arbor logo)");
+    brand.title = action;
+  }
+
   function applyLayout() {
     frame.style.setProperty("--sidebar-width", state.layout.sidebarWidth + "px");
     frame.style.setProperty("--list-width", state.layout.listWidth + "px");
@@ -2888,11 +2893,14 @@
     frame.classList.toggle("is-sidebar-collapsed", collapsed);
     const resizer = $("sidebar-resizer");
     if (resizer) resizer.inert = collapsed;
-    const expanded = String(!collapsed);
+    const action = collapsed ? "Expand navigation" : "Collapse navigation";
     const toggle = $("collapse-sidebar-button");
-    toggle.setAttribute("aria-expanded", expanded);
-    toggle.setAttribute("aria-label", collapsed ? "Expand navigation" : "Collapse navigation");
-    toggle.title = collapsed ? "Expand navigation" : "Collapse navigation";
+    // The logo is the interactive target where both icons share one slot.
+    toggle.inert = collapsed;
+    toggle.setAttribute("aria-expanded", String(!collapsed));
+    toggle.setAttribute("aria-label", action);
+    toggle.title = action;
+    if (!overlayNavigation.matches) updateSidebarBrand(!collapsed, action);
   }
 
   function appearanceTheme() {
@@ -3497,7 +3505,7 @@
     persistLayout();
     applyLayout();
     window.requestAnimationFrame(function () {
-      $("collapse-sidebar-button").focus({ preventScroll: true });
+      $("sidebar-brand").focus({ preventScroll: true });
     });
     recordPreferenceChange(before, next ? "Collapse navigation rail" : "Expand navigation rail");
   }
@@ -13776,6 +13784,7 @@
       trigger.setAttribute("aria-label", isDrawerLayout && expanded ? "Close navigation" : "Open navigation");
     }
     if (!isDrawerLayout) return;
+    updateSidebarBrand(expanded, expanded ? "Close navigation" : "Open navigation");
     if (expanded) {
       window.requestAnimationFrame(function () {
         const first = $("all-notes-button");
@@ -15066,7 +15075,12 @@
     $("back-to-list-button").addEventListener("click", function () {
       flushSave().finally(function () { frame.classList.remove("mobile-note-open", "mobile-editor-open"); });
     });
-    $("collapse-sidebar-button").addEventListener("click", function () { setSidebarCollapsed(!state.layout.sidebarCollapsed); });
+    const toggleSidebar = function () { setSidebarCollapsed(!state.layout.sidebarCollapsed); };
+    $("collapse-sidebar-button").addEventListener("click", toggleSidebar);
+    $("sidebar-brand").addEventListener("click", function () {
+      if (overlayNavigation.matches) closeMobileNavigation();
+      else toggleSidebar();
+    });
     [[$("sidebar-resizer"), "sidebar"], [$("list-resizer"), "list"]].forEach(function (entry) {
       const resizer = entry[0]; const pane = entry[1];
       const reset = function () {

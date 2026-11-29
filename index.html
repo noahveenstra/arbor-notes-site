@@ -34,7 +34,7 @@
   <link rel="preload" href="./vendor/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./fonts.css?v=arb-21-109-geist-fonts-20261120-a">
   <link rel="stylesheet" href="./styles.css?v=arb-215-popup-20261128-b">
-  <link rel="stylesheet" href="./ui.css?v=arb-264-line-spacing">
+  <link rel="stylesheet" href="./ui.css?v=arb-265-logo-sidebar">
   <link rel="stylesheet" href="./pwa.css?v=arb-94-update-action-20261119-a">
   <link rel="stylesheet" href="./shortcuts.css?v=arb-62-transparency-20261126-a">
   <script src="./cloudkit-config.js?v=arb-215-popup-20261128-b" data-required-global="ARBOR_CLOUDKIT_CONFIG"></script>
@@ -55,7 +55,7 @@
   <script src="./search-logic.js?v=arb-related-margin-20261125-a" data-required-global="ArborSearchLogic" defer></script>
   <script src="./note-sync.js?v=arb-214-remote-deletions-20261126-a" data-required-global="ArborNoteSync" defer></script>
   <script src="./launch-library.js?v=arb-214-save-conflict-20261126-a" data-required-global="ArborLaunchLibrary" defer></script>
-  <script src="./app-bootstrap.js?v=arb-264-line-spacing" defer></script>
+  <script src="./app-bootstrap.js?v=arb-265-logo-sidebar" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -109,7 +109,7 @@ Try replacing this example with something you want to remember.</textarea>
     <button class="mobile-sidebar-scrim" id="mobile-sidebar-scrim" type="button" aria-label="Close navigation" aria-hidden="true" tabindex="-1" inert></button>
     <aside class="sidebar" id="sidebar" aria-label="Arbor navigation">
       <header class="sidebar-header">
-        <span class="sidebar-brand" id="sidebar-brand"><img src="./icons/icon-monochrome-192.png" alt="Arbor"></span>
+        <button class="sidebar-brand" id="sidebar-brand" type="button" aria-label="Collapse navigation (Arbor logo)" title="Collapse navigation" aria-controls="sidebar" aria-expanded="true"><img src="./icons/icon-monochrome-192.png" alt="Arbor"></button>
         <button class="sidebar-collapse-button" id="collapse-sidebar-button" type="button" aria-label="Collapse navigation" title="Collapse navigation" aria-controls="sidebar" aria-expanded="true">
           <svg class="sidebar-toggle-icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="2.75" y="2.75" width="14.5" height="14.5" rx="2.25"></rect><path d="M7.25 3.25v13.5"></path></svg>
         </button>

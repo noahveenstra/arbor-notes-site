@@ -34,7 +34,9 @@ button { color: inherit; }
 body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; user-select: none !important; }
 .sidebar { display: flex; min-width: 0; flex-direction: column; overflow: hidden; padding: 22px 12px 25px 5px; background: var(--sidebar); }
 .sidebar-header { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 8px; margin: 0 8px 18px 12px; }
-.sidebar-brand { min-width: 0; overflow: hidden; color: var(--label); font: 650 18px/1.25 var(--font-sans); letter-spacing: -0.035em; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar-brand { padding: 0; border: 0; border-radius: 7px; background: transparent; cursor: pointer; }
+.sidebar-brand:hover { background: var(--surface-control); }
+.sidebar-brand:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .sidebar-collapse-button { display: grid; width: 34px; height: 34px; flex: 0 0 auto; place-items: center; padding: 3px; border: 0; border-radius: 7px; color: var(--secondary-label); background: transparent; cursor: pointer; }
 .sidebar-collapse-button:hover { color: var(--label); background: var(--surface-control); }
 .all-notes-link, .folder-row, .settings-link {
@@ -970,10 +972,11 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
     min-height: calc(var(--hit-touch) / .75);
   }
   .folders-heading #new-folder-button { min-width: calc(var(--hit-touch) / .75); }
-  .all-notes, .all-notes-link, .folder-row, .settings-link, .settings-sections button, .sidebar-collapse-button, .icon-button, .folders-heading button {
+  .all-notes, .all-notes-link, .folder-row, .settings-link, .settings-sections button, .sidebar-brand, .sidebar-collapse-button, .icon-button, .folders-heading button {
     min-height: var(--hit-touch);
     height: auto;
   }
+  .sidebar-brand,
   .sidebar-collapse-button,
   .icon-button,
   .folders-heading button {
@@ -1052,10 +1055,10 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
   .app-frame.is-motion-ready {
     transition: grid-template-columns var(--motion-duration-short) var(--ease-standard);
   }
-  .app-frame.is-motion-ready .sidebar-brand, .app-frame.is-motion-ready .nav-row > span, .app-frame.is-motion-ready .folders-heading > span, .app-frame.is-motion-ready .folder-row-label, .app-frame.is-motion-ready .settings-link > span { transition: opacity var(--motion-fade-duration) ease, max-width var(--motion-duration-short) var(--ease-standard); }
+  .app-frame.is-motion-ready .nav-row > span, .app-frame.is-motion-ready .folders-heading > span, .app-frame.is-motion-ready .folder-row-label, .app-frame.is-motion-ready .settings-link > span { transition: opacity var(--motion-fade-duration) ease, max-width var(--motion-duration-short) var(--ease-standard); }
   .app-frame.is-sidebar-collapsed .sidebar { padding-right: 4px; padding-left: 4px; }
   .app-frame.is-sidebar-collapsed .sidebar-header { position: relative; justify-content: center; gap: 0; margin-right: 0; margin-left: 0; }
-  .app-frame.is-sidebar-collapsed .sidebar-brand, .app-frame.is-sidebar-collapsed .nav-row > span, .app-frame.is-sidebar-collapsed .folders-heading > span, .app-frame.is-sidebar-collapsed .folder-row-label, .app-frame.is-sidebar-collapsed .settings-link > span { width: 0; max-width: 0; flex: 0 0 0; overflow: hidden; opacity: 0; }
+  .app-frame.is-sidebar-collapsed .nav-row > span, .app-frame.is-sidebar-collapsed .folders-heading > span, .app-frame.is-sidebar-collapsed .folder-row-label, .app-frame.is-sidebar-collapsed .settings-link > span { width: 0; max-width: 0; flex: 0 0 0; overflow: hidden; opacity: 0; }
   .app-frame.is-sidebar-collapsed .side-top .nav-row,
   .app-frame.is-sidebar-collapsed .folder-row,
   .app-frame.is-sidebar-collapsed .settings-link { justify-content: center; gap: 0; padding-right: 0; padding-left: 0; }
@@ -1063,7 +1066,6 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
   .app-frame.is-sidebar-collapsed .folders-heading button span { display: none; }
   .app-frame.is-sidebar-collapsed .folder-row.is-nested { width: 100%; margin-left: 0; }
   .app-frame.is-sidebar-collapsed .folder-row { padding-left: 0 !important; }
-  .app-frame.is-sidebar-collapsed .sidebar-brand { width: 34px; max-width: 34px; flex: 0 0 34px; overflow: visible; opacity: 1; }
   .app-frame.is-sidebar-collapsed .sidebar-brand img { transition: opacity var(--motion-fade-duration) ease; }
   .app-frame.is-sidebar-collapsed .sidebar-collapse-button {
     position: absolute;
@@ -1077,14 +1079,13 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
     transition: opacity var(--motion-fade-duration) ease;
   }
   .app-frame.is-sidebar-collapsed .sidebar-header:hover .sidebar-brand img,
-  .app-frame.is-sidebar-collapsed .sidebar-header:has(.sidebar-collapse-button:focus-visible) .sidebar-brand img { opacity: 0; }
+  .app-frame.is-sidebar-collapsed .sidebar-brand:focus-visible img { opacity: 0; }
   .app-frame.is-sidebar-collapsed .sidebar-header:hover .sidebar-collapse-button,
-  .app-frame.is-sidebar-collapsed .sidebar-collapse-button:focus-visible {
+  .app-frame.is-sidebar-collapsed .sidebar-brand:focus-visible + .sidebar-collapse-button {
     opacity: 1;
     color: var(--secondary-label);
     background: transparent;
   }
-  .app-frame.is-sidebar-collapsed .sidebar-collapse-button:hover { color: var(--secondary-label); background: transparent; }
   .app-frame.is-sidebar-collapsed .archive-notes::after,
   .app-frame.is-sidebar-collapsed .settings-link::after {
     display: grid;
@@ -1432,7 +1433,6 @@ html[data-theme="light"] .sidebar-brand img { filter: none; }
 @media (prefers-color-scheme: light) {
   html:not([data-theme="dark"]) .sidebar-brand img { filter: none; }
 }
-.app-shell.is-sidebar-collapsed .sidebar-brand { width: 34px; flex-basis: 34px; }
 
 /* Navigation controls stay at the strip's leading edge; + follows the last tab. */
 .note-tab-strip { gap: 9px; overflow: hidden; padding-inline: var(--space-4); }

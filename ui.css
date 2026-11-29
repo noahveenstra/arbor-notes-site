@@ -46,8 +46,9 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 .search-nav-button { color: var(--secondary-label); }
 .search-nav-icon { display: block; width: 22px; height: 22px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 .folders-heading { display: flex; align-items: center; justify-content: space-between; height: 33px; margin: 3px 9px 0 12px; color: var(--secondary-label); font: 600 15px/1.2 var(--font-sans); }
-.folders-heading button { display: grid; width: 27px; height: 27px; place-items: center; padding: 0; border: 0; border-radius: 4px; color: var(--secondary-label); background: transparent; font-size: 22px; font-weight: 300; cursor: pointer; }
-.folders-heading button:hover { color: var(--cyan); background: var(--surface-editor); }
+.folders-heading button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 27px; padding: 0 6px; border: 0; border-radius: 5px; color: var(--secondary-label); background: transparent; font: 500 12px var(--font-sans); cursor: pointer; }
+.folders-heading button svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+.folders-heading button:hover { color: var(--label); background: var(--surface-control); }
 .folder-list { display: flex; flex-direction: column; gap: 0; }
 .folder-row { gap: 14px; height: 38px; padding-left: 12px; font-size: 16px; }
 .folder-row img { display: block; width: 20px; height: 15px; flex: 0 0 auto; object-fit: contain; }
@@ -343,6 +344,16 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 .folder-dialog::backdrop, .quick-dialog::backdrop { background: var(--surface-canvas); backdrop-filter: blur(6px); }
 .folder-dialog form { position: relative; padding: 28px; }
 .folder-dialog h2 { margin: 0 0 20px; font: 700 22px var(--font-mono); }
+.folder-create-dialog { width: min(400px, calc(100vw - 32px)); }
+.folder-create-dialog h2 { margin-bottom: 8px; }
+.folder-create-location { margin: 0 0 20px; color: var(--secondary-label); font: 13px/1.5 var(--font-sans); overflow-wrap: anywhere; }
+.folder-create-location strong { margin-left: 5px; color: var(--label); font-weight: 550; }
+.folder-create-dialog input:not([type="checkbox"]) { height: 44px; border-radius: 6px; font: 16px var(--font-sans); }
+.folder-create-dialog input[aria-invalid="true"] { border-color: var(--danger); }
+.folder-create-error { margin: 6px 0 0; color: var(--danger); font-size: 13px; }
+.folder-create-error:empty { margin: 0; }
+.folder-create-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 22px; }
+.folder-create-actions button { width: auto; height: auto; min-height: var(--hit-touch); padding: 0 16px; border: 0; border-radius: 6px; font: 550 13px var(--font-sans); cursor: pointer; }
 .folder-archive-dialog { width: min(410px, calc(100vw - 32px)); }
 .folder-archive-copy { margin: 0 0 18px; color: var(--secondary-label); font-size: 14px; line-height: 1.5; }
 .folder-dialog .folder-archive-skip { display: flex; align-items: center; gap: 8px; margin: 0 0 20px; color: var(--label); font-size: 13px; }
@@ -950,6 +961,13 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 }
 
 @media (pointer: coarse) {
+  /* The app shell is scaled to 75%, so compensate for interactive sizes. */
+  .folders-heading { min-height: calc(var(--hit-touch) / .75); }
+  .folders-heading #new-folder-button, .folder-create-actions button,
+  .folder-create-dialog input:not([type="checkbox"]) {
+    min-height: calc(var(--hit-touch) / .75);
+  }
+  .folders-heading #new-folder-button { min-width: calc(var(--hit-touch) / .75); }
   .all-notes, .all-notes-link, .folder-row, .settings-link, .settings-sections button, .sidebar-collapse-button, .icon-button, .folders-heading button {
     min-height: var(--hit-touch);
     height: auto;
@@ -1040,6 +1058,7 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
   .app-frame.is-sidebar-collapsed .folder-row,
   .app-frame.is-sidebar-collapsed .settings-link { justify-content: center; gap: 0; padding-right: 0; padding-left: 0; }
   .app-frame.is-sidebar-collapsed .folders-heading { justify-content: center; margin-right: 0; margin-left: 0; }
+  .app-frame.is-sidebar-collapsed .folders-heading button span { display: none; }
   .app-frame.is-sidebar-collapsed .folder-row.is-nested { width: 100%; margin-left: 0; }
   .app-frame.is-sidebar-collapsed .folder-row { padding-left: 0 !important; }
   .app-frame.is-sidebar-collapsed .sidebar-brand { width: 34px; max-width: 34px; flex: 0 0 34px; overflow: visible; opacity: 1; }

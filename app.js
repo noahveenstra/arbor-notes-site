@@ -268,6 +268,7 @@
   let folderActionPath = "";
   let folderActionInvoker = null;
   let folderArchivePendingPath = "";
+  let cancelFolderNameRequest = null;
   const disclosureAnimations = new WeakMap();
   const textSwapAnimations = new WeakMap();
   let libraryWriteChain = Promise.resolve();
@@ -608,6 +609,7 @@
 
   function resetSignedOutAccount() {
     const session = ++state.accountSession;
+    cancelFolderNameRequest?.();
     state.accountCacheSuspended = true;
     state.cacheKey = null;
     state.database = null;
@@ -11649,6 +11651,60 @@
     return candidate;
   }
 
+  function requestFolderName(parent, selectedCount) {
+    const dialog = $("folder-create-dialog");
+    if (dialog.open) return Promise.resolve(null);
+    const form = $("folder-create-form");
+    const input = $("folder-create-name");
+    const error = $("folder-create-error");
+    const cancelButton = $("folder-create-cancel");
+
+    function clearError() {
+      input.removeAttribute("aria-invalid");
+      error.textContent = "";
+    }
+
+    input.value = "";
+    clearError();
+    $("folder-create-parent").textContent = parent ? parent.split("/").join(" / ") : "Top level";
+    $("folder-create-selection").textContent = selectedCount
+      ? " · Move " + selectedCount + " selected " + (selectedCount === 1 ? "note" : "notes") : "";
+
+    return new Promise(function (resolve) {
+      // Close events are queued. Settle this request before a new dialog can open.
+      function finish(name) {
+        form.removeEventListener("submit", submit);
+        input.removeEventListener("input", clearError);
+        dialog.removeEventListener("cancel", cancel);
+        cancelButton.removeEventListener("click", cancel);
+        cancelFolderNameRequest = null;
+        dialog.close();
+        resolve(name);
+      }
+      function cancel(event) {
+        event?.preventDefault();
+        finish(null);
+      }
+      function submit(event) {
+        event.preventDefault();
+        const name = cleanFolderName(input.value);
+        if (name) {
+          finish(name);
+          return;
+        }
+        input.setAttribute("aria-invalid", "true");
+        error.textContent = "Enter a folder name.";
+        input.focus();
+      }
+      cancelFolderNameRequest = cancel;
+      form.addEventListener("submit", submit);
+      input.addEventListener("input", clearError);
+      dialog.addEventListener("cancel", cancel);
+      cancelButton.addEventListener("click", cancel);
+      dialog.showModal();
+    });
+  }
+
   async function createFolder(parentOverride, options) {
     const settings = options || {};
     const operationContext = settings.operationContext || null;
@@ -11673,12 +11729,13 @@
     }
     const navigationBefore = navigationSnapshot();
     const parent = typeof parentOverride === "string" ? parentOverride : state.selectedFolder;
-    const response = window.prompt(parent ? "Name this folder inside " + parent : "Name this folder");
-    if (response === null) return result(null, "", true);
+    const originalParent = state.folders.find(function (folder) { return folder.path === parent; });
+    const label = await requestFolderName(parent, operationContext?.selection.selectedIds.length);
+    if (label === null) return result(null, "", true);
     if (!isCurrent()) return result(null, "The account or source collection changed before the folder could be saved.");
-    const label = cleanFolderName(response);
-    if (!label) {
-      const error = "Enter a folder name.";
+    const parentFolder = state.folders.find(function (folder) { return folder.path === parent; });
+    if (parent && (!parentFolder || (originalParent && originalParent.uuid !== parentFolder.uuid))) {
+      const error = "The destination folder is no longer available.";
       if (!settings.silent) showToast(error, true);
       return result(null, error);
     }
@@ -11687,7 +11744,6 @@
     const path = parent ? parent + "/" + name : name;
     const uuid = crypto.randomUUID().toUpperCase();
     const now = new Date();
-    const parentFolder = state.folders.find(function (folder) { return folder.path === parent; });
     const record = nativeSchema ? {
       recordName: "CD_NoteFolder_" + uuid,
       recordType: "CD_NoteFolder",
@@ -11718,7 +11774,10 @@
       const saved = savedResponse.records && savedResponse.records[0] ? savedResponse.records[0] : record;
       state.records.set(saved.recordName, saved);
       syncDerivedCollections();
-      if (!settings.preserveSelection) state.selectedFolder = path;
+      if (!settings.preserveSelection) {
+        state.selectedFolder = path;
+        state.showingArchive = false;
+      }
       renderAll();
       recordUndoAction({
         kind: "created-record", target: saved.recordName, label: "Create folder",
@@ -11728,7 +11787,10 @@
         navigationAfter: navigationSnapshot(),
         updatedAt: Date.now()
       });
-      if (!settings.silent) showToast("Folder created.");
+      if (!settings.silent) {
+        $("folder-tree").querySelector('.folder-row[data-folder-path="' + CSS.escape(path) + '"]')?.focus({ preventScroll: true });
+        showToast("Folder created.");
+      }
       return result(path);
     } catch (error) {
       const message = readableError(error);
@@ -13915,6 +13977,7 @@
   }
 
   function handleShortcut(event) {
+    if ($("folder-create-dialog").open) return;
     if (event.key === "Tab" && !$("settings-modal").hidden && !$("shortcut-help").open) trapFocus(event, $("settings-modal"));
     const api = window.ArborShortcuts;
     if (state.shortcutRecordingId && api) {
@@ -14185,12 +14248,12 @@
       exportMarkdownNotes(notes, path);
     });
     $("folder-context-create").addEventListener("click", function () {
-      closeFolderContextMenu();
+      closeFolderContextMenu(true);
       createFolder("");
     });
     $("folder-context-subfolder").addEventListener("click", function () {
       const path = folderActionPath;
-      closeFolderContextMenu();
+      closeFolderContextMenu(true);
       createFolder(path);
     });
     $("folder-context-rename").addEventListener("click", function () {

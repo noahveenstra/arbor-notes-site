@@ -34,7 +34,7 @@
   <link rel="preload" href="./vendor/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./fonts.css?v=arb-21-109-geist-fonts-20261120-a">
   <link rel="stylesheet" href="./styles.css?v=arb-215-popup-20261128-b">
-  <link rel="stylesheet" href="./ui.css?v=arb-216-typing-rules-20261128-a">
+  <link rel="stylesheet" href="./ui.css?v=arb-244-folder-dialog-20261128-a">
   <link rel="stylesheet" href="./pwa.css?v=arb-94-update-action-20261119-a">
   <link rel="stylesheet" href="./shortcuts.css?v=arb-62-transparency-20261126-a">
   <script src="./cloudkit-config.js?v=arb-215-popup-20261128-b" data-required-global="ARBOR_CLOUDKIT_CONFIG"></script>
@@ -55,7 +55,7 @@
   <script src="./search-logic.js?v=arb-related-margin-20261125-a" data-required-global="ArborSearchLogic" defer></script>
   <script src="./note-sync.js?v=arb-214-remote-deletions-20261126-a" data-required-global="ArborNoteSync" defer></script>
   <script src="./launch-library.js?v=arb-214-save-conflict-20261126-a" data-required-global="ArborLaunchLibrary" defer></script>
-  <script src="./app-bootstrap.js?v=arb-215-popup-20261128-b" defer></script>
+  <script src="./app-bootstrap.js?v=arb-244-folder-dialog-20261128-a" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -126,7 +126,9 @@ Try replacing this example with something you want to remember.</textarea>
 
         <div class="section-label-row folders-heading">
           <span>Folders</span>
-          <button id="new-folder-button" type="button" aria-label="Create folder" title="Create folder">+</button>
+          <button id="new-folder-button" type="button" aria-label="Create folder" title="Create folder" aria-haspopup="dialog">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg><span>New</span>
+          </button>
         </div>
         <nav class="folder-tree folder-list" id="folder-tree" aria-label="Folders"></nav>
       </div>
@@ -334,6 +336,20 @@ Try replacing this example with something you want to remember.</textarea>
       </footer>
     </section>
   </div>
+
+  <dialog class="folder-dialog folder-create-dialog" id="folder-create-dialog" aria-labelledby="folder-create-title" aria-describedby="folder-create-location">
+    <form id="folder-create-form" method="dialog">
+      <h2 id="folder-create-title">New Folder</h2>
+      <p class="folder-create-location" id="folder-create-location">Location <strong id="folder-create-parent"></strong><span id="folder-create-selection"></span></p>
+      <label for="folder-create-name">Folder name</label>
+      <input id="folder-create-name" type="text" autofocus autocomplete="off" enterkeyhint="done" aria-describedby="folder-create-error">
+      <p class="folder-create-error" id="folder-create-error" role="alert"></p>
+      <div class="folder-create-actions">
+        <button class="folder-dialog-cancel" id="folder-create-cancel" type="button">Cancel</button>
+        <button class="dialog-submit" type="submit">Create Folder</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog class="folder-dialog folder-archive-dialog" id="folder-archive-dialog" aria-labelledby="folder-archive-title">
     <form id="folder-archive-form">

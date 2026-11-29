@@ -41,6 +41,11 @@
     return String(value || "").normalize("NFC").toLocaleLowerCase();
   }
 
+  function knownContraction(word) {
+    const key = normalized(word);
+    return Object.hasOwn(CONTRACTIONS, key) ? CONTRACTIONS[key] : null;
+  }
+
   function isAdjacentTransposition(leftValue, rightValue) {
     const left = Array.from(normalized(leftValue));
     const right = Array.from(normalized(rightValue));
@@ -124,8 +129,9 @@
 
     let replacement = null;
     let rule = "";
-    if (Object.prototype.hasOwnProperty.call(CONTRACTIONS, lower)) {
-      replacement = CONTRACTIONS[lower];
+    const contraction = knownContraction(lower);
+    if (contraction) {
+      replacement = contraction;
       rule = "common-contraction";
     } else if (Object.prototype.hasOwnProperty.call(CONTEXTUAL_CORRECTIONS, lower) && SUBJECTS.test(before)) {
       replacement = CONTEXTUAL_CORRECTIONS[lower];
@@ -156,6 +162,7 @@
 
   return Object.freeze({
     highConfidenceCorrection: highConfidenceCorrection,
-    contextCandidateCorrection: contextCandidateCorrection
+    contextCandidateCorrection: contextCandidateCorrection,
+    knownContraction: knownContraction
   });
 });

@@ -384,6 +384,10 @@ function homophoneMore(text, ranges, lexicon) {
     )) {
       add(token, "caret", "usage-caret", "text cursor");
     }
+    if (token.lower === "weather" && /\b(?:know|wonder|decide|determine|unsure|uncertain)[ \t]+$/iu.test(source.slice(0, token.start)) &&
+        /^[ \t]+(?:(?:he|she|it|we|you|they|i)|(?:the|a|an|this|that|these|those)[ \t]+[\p{L}]+)[ \t]+(?:is|are|am|was|were|will|would|can|could|should|has|have|had|do|does|did)\b/iu.test(source.slice(token.end))) {
+      add(token, "whether", "usage-whether", "indirect question");
+    }
     if ((token.lower === "to" || token.lower === "two") && next && DEGREE.has(next.lower)) add(token, "too", "usage-too", token.lower + " " + next.lower);
     if (token.lower === "two" && next && /^(?:cold|hot|hard|soft|fast|slow|long|short|high|low|big|small|old|young|good|bad|tired|sick|warm|cool|bright|dark|loud|quiet|late|early)$/u.test(next.lower) && (!after || /^(?:for|to|of|and|[.!?])$/u.test(after.lower))) {
       add(token, "too", "usage-too", "two " + next.lower);
@@ -489,9 +493,27 @@ function punctuationSpans(text) {
   return spans;
 }
 
+const CONCISE_PHRASES = new Map([
+  ["in order to", "to"],
+  ["due to the fact that", "because"],
+  ["at this point in time", "currently"]
+]);
+const CONCISE_PATTERN = new RegExp("\\b(?:" + [...CONCISE_PHRASES.keys()].join("|") + ")\\b", "giu");
+
 function concisePhrasingSpans(text) {
   const spans = [];
   const kinds = { kind: "style", priority: 5 };
+  const quotes = [...text.matchAll(/"[^"\r\n]+"|“[^”\r\n]+”|‘[^’\r\n]+’|(?<!\p{L})'[^'\r\n]+'(?!\p{L})/gu)]
+    .map(match => ({ start: match.index, end: match.index + match[0].length }));
+  for (const match of text.matchAll(CONCISE_PATTERN)) {
+    const start = match.index;
+    const end = start + match[0].length;
+    if (overlaps(start, end, quotes)) continue;
+    const phrase = match[0].toLowerCase();
+    if (phrase === "in order to" && /\b(?:put|set|keep|leave|arrange|sort|place|lay|get|have)\b[^.!?;\r\n]*$/iu.test(text.slice(0, start))) continue;
+    spans.push(span(start, end, matchCase(match[0], CONCISE_PHRASES.get(phrase)),
+      "style-concision", phrase, "Make this more concise", kinds));
+  }
   const verboseOpacity = /\b(?:is|are|was|were|be)\s+(using\s+like\s+the\s+(\d+(?:\.\d+)?%)\s+opacity\s+setting)\b/giu;
   for (const match of text.matchAll(verboseOpacity)) {
     const start = match.index + match[0].length - match[1].length;

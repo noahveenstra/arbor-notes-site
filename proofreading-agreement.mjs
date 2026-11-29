@@ -169,7 +169,7 @@ function pastCueBefore(tokens, index) {
   }
   const text = words.join(" ");
   if (/\byesterday\b/u.test(text) || /\bago\b/u.test(text) || /\bearlier today\b/u.test(text)) return true;
-  return /\blast (?:night|week|weekend|month|year|summer|winter|spring|fall|autumn|morning|evening)\b/u.test(text);
+  return /(?<!\bsince )\blast (?:night|week|weekend|month|year|summer|winter|spring|fall|autumn|morning|evening)\b/u.test(text);
 }
 
 function safeFollower(token) {

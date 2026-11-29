@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-wLsgu4IgwxsmlTnPIj0b3a6VmUdzEaQ1qbTBZn+G4Bc='; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-kAvHKJmfnAfmJGN8uVuR2psGXYFbajBlB2uXo8nmPyo='; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Return to Arbor Notes</title>
   <script>
@@ -15,13 +15,31 @@
         const key = "arbor.web.apple-popup-attempt";
         const attempt = sessionStorage.getItem(key);
         sessionStorage.removeItem(key);
-        if (!attempt || window.top !== window || !window.opener || fragment) return;
+        if (window.top !== window) return;
         const tokens = new URLSearchParams(query).getAll("ckWebAuthToken");
-        if (tokens.length === 1 && window.opener.arborFinishApplePopup(window, attempt, tokens[0])) {
-          window.close();
+        if (attempt) {
+          if (!fragment && tokens.length === 1 && window.opener &&
+              window.opener.arborFinishApplePopup(window, attempt, tokens[0])) window.close();
+          return;
+        }
+
+        const pending = "arbor.web.apple-redirect-pending";
+        const startedAt = Number(sessionStorage.getItem(pending));
+        sessionStorage.removeItem(pending);
+        if (!startedAt) return;
+        const age = Date.now() - startedAt;
+        const token = tokens[0];
+        const fromApple = document.referrer === "https://idmsa.apple.com/" ||
+          document.referrer.startsWith("https://idmsa.apple.com/IDMSWebAuth/");
+        if (age >= 0 && age <= 600000 && fromApple && !fragment && tokens.length === 1 &&
+            token && token.length <= 4096 && !/[\s\u0000-\u001f\u007f]/.test(token)) {
+          sessionStorage.setItem("arbor.web.apple-redirect-return", JSON.stringify({ token, receivedAt: Date.now() }));
+          location.replace("./");
+        } else {
+          sessionStorage.setItem("arbor.web.apple-redirect-popup", "1");
         }
       } catch (_) {
-        // A closed, cross-origin, or older opener cannot accept this return.
+        // An unavailable opener or browser storage leaves the recovery link available.
       }
     })();
   </script>

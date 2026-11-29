@@ -33,11 +33,11 @@
   </style>
   <link rel="preload" href="./vendor/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./fonts.css?v=arb-21-109-geist-fonts-20261120-a">
-  <link rel="stylesheet" href="./styles.css?v=arb-237-preparation-progress-20261128-a">
+  <link rel="stylesheet" href="./styles.css?v=arb-215-apple-redirect-20261128-a">
   <link rel="stylesheet" href="./ui.css?v=arb-243-new-note-title-20261128-a">
   <link rel="stylesheet" href="./pwa.css?v=arb-94-update-action-20261119-a">
   <link rel="stylesheet" href="./shortcuts.css?v=arb-62-transparency-20261126-a">
-  <script src="./cloudkit-config.js?v=cloudkit-20261124-production-b" data-required-global="ARBOR_CLOUDKIT_CONFIG"></script>
+  <script src="./cloudkit-config.js?v=arb-215-apple-redirect-20261128-a" data-required-global="ARBOR_CLOUDKIT_CONFIG"></script>
   <script type="module" src="./shortcuts.js?v=arb-179-custom-shortcuts-20261124-a" data-required-global="ArborShortcuts"></script>
   <script src="./markdown.js?v=arb-20-manifest-main-fbb20b4-20261127-a" data-required-global="ArborMarkdown" defer></script>
   <script type="module" src="./markdown-typing-ui.mjs?v=arb-markdown-typing-20261126-a"></script>
@@ -55,7 +55,7 @@
   <script src="./search-logic.js?v=arb-related-margin-20261125-a" data-required-global="ArborSearchLogic" defer></script>
   <script src="./note-sync.js?v=arb-214-remote-deletions-20261126-a" data-required-global="ArborNoteSync" defer></script>
   <script src="./launch-library.js?v=arb-214-save-conflict-20261126-a" data-required-global="ArborLaunchLibrary" defer></script>
-  <script src="./app-bootstrap.js?v=arb-243-new-note-title-20261128-a" defer></script>
+  <script src="./app-bootstrap.js?v=arb-215-apple-redirect-20261128-a" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -76,7 +76,9 @@
         <h1 id="welcome-auth-title" tabindex="-1">Connect your Apple Account.</h1>
         <p class="welcome-description" id="welcome-auth-description">Sign in to let this browser read and write notes in your iCloud private database.</p>
         <div class="welcome-auth" id="welcome-auth" hidden>
+          <button class="welcome-action" id="apple-sign-in-same-tab" type="button" hidden>Sign in with Apple</button>
           <div id="apple-sign-in-button"></div>
+          <button class="welcome-retry" id="apple-sign-in-use-popup" type="button" hidden>Use a pop-up instead</button>
           <p class="welcome-privacy" id="welcome-privacy">Your notes sync to your private iCloud database. Apple can read note text stored in Arbor’s standard iCloud fields, even with Advanced Data Protection turned on. The text of your notes is downloaded to this browser and stored unencrypted. Attachments and audio load when needed. Unfinished Quick Captures are stored here unencrypted too. Signing out deletes that cache and any unfinished captures, and keeps your iCloud notes.</p>
         </div>
         <p class="welcome-connected" id="welcome-connected" hidden>You’re connected with your Apple Account.</p>

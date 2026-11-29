@@ -8709,9 +8709,10 @@
     });
   }
 
-  async function connectUser(identity) {
+  async function connectUser(identity, signedInViaRedirect) {
     if (!identity) return;
-    const signedInDuringWelcome = !$("welcome-screen").hidden && $("welcome-screen").dataset.step === "auth";
+    const signedInDuringWelcome = signedInViaRedirect ||
+      (!$("welcome-screen").hidden && $("welcome-screen").dataset.step === "auth");
     const userID = String(identity.userRecordName || "").trim();
     if (state.database && state.connectionUserID === userID && !state.accountCacheSuspended) return;
     const session = ++state.accountSession;
@@ -9003,13 +9004,24 @@
     restoreAppleSession(true);
   }
 
-  function restoreAppleSession(reconnecting) {
+  function restoreAppleSession(reconnecting, redirectReturn) {
     const attempt = ++authRestoreAttempt;
     const session = state.accountSession;
     const isCurrent = function () {
       return attempt === authRestoreAttempt && session === state.accountSession;
     };
+    const offerPopupAfterReturn = function () {
+      if (!redirectReturn || !isCurrent()) return false;
+      const store = state.arborCloudKitTransport.authTokenStore;
+      if (store.getToken(config.containerIdentifier) !== redirectReturn) return false;
+      store.putToken(config.containerIdentifier, null);
+      useApplePopupSignIn();
+      showWelcomeStep("auth");
+      setWelcomeStatus("Arbor couldn’t finish signing in. Try the Apple pop-up.", false);
+      return true;
+    };
     const showFailure = function () {
+      if (offerPopupAfterReturn()) return;
       setConnection("Sign-in needs attention", false);
       if (state.paintedFromCache) {
         showCachedSignInFailure("Arbor couldn’t restore its iCloud session. These notes are the unencrypted copy saved in this browser. Try again to reconnect.");
@@ -9028,7 +9040,8 @@
       return state.container.setUpAuth();
     }).then(function (identity) {
       if (!isCurrent()) return;
-      if (identity) connectUser(identity);
+      if (identity) connectUser(identity, Boolean(redirectReturn));
+      else if (offerPopupAfterReturn()) return;
       else if (reconnecting && !$("welcome-screen").hidden) {
         setWelcomeStatus("Sign in to open notes stored in iCloud. Your saved browser copy is still available below.", false);
       } else if (state.paintedFromCache) {
@@ -9042,6 +9055,96 @@
     }).finally(function () {
       window.clearTimeout(slowTimer);
       window.clearTimeout(timeout);
+    });
+  }
+
+  const APPLE_REDIRECT_PENDING = "arbor.web.apple-redirect-pending";
+  const APPLE_REDIRECT_RETURN = "arbor.web.apple-redirect-return";
+  const APPLE_REDIRECT_POPUP = "arbor.web.apple-redirect-popup";
+  const APPLE_AUTH_ORIGIN = "https://idmsa.apple.com";
+
+  function useApplePopupSignIn() {
+    $("apple-sign-in-same-tab").hidden = true;
+    $("apple-sign-in-use-popup").hidden = true;
+    $("apple-sign-in-button").hidden = false;
+  }
+
+  function takeAppleRedirectReturn(store) {
+    try {
+      const raw = sessionStorage.getItem(APPLE_REDIRECT_RETURN);
+      sessionStorage.removeItem(APPLE_REDIRECT_RETURN);
+      sessionStorage.removeItem(APPLE_REDIRECT_PENDING);
+      if (!raw || store.getToken(config.containerIdentifier)) return null;
+      const result = JSON.parse(raw);
+      const age = Date.now() - result.receivedAt;
+      if (!Number.isFinite(age) || age < 0 || age > 60_000 ||
+          typeof result.token !== "string" || !result.token || result.token.length > 4096 ||
+          /[\s\u0000-\u001f\u007f]/.test(result.token)) return null;
+      store.putToken(config.containerIdentifier, result.token);
+      return store.getToken(config.containerIdentifier) === result.token ? result.token : null;
+    } catch (_) { return null; }
+  }
+
+  function enableAppleSameTabSignIn(store) {
+    const shell = navigator.serviceWorker?.controller;
+    const appBaseURL = new URL(".", document.baseURI).href;
+    // The active Notes shell handles the callback without sending its query to Pages.
+    if (!config.sameTabAppleSignIn || window.top !== window ||
+        !shell || shell.scriptURL !== appBaseURL + "sw.js") return;
+    try {
+      if (sessionStorage.getItem(APPLE_REDIRECT_POPUP)) {
+        sessionStorage.removeItem(APPLE_REDIRECT_POPUP);
+        return;
+      }
+    } catch (_) { return; }
+    const button = $("apple-sign-in-same-tab");
+    const fallback = $("apple-sign-in-use-popup");
+    $("apple-sign-in-button").hidden = true;
+    button.hidden = false;
+    fallback.hidden = false;
+    fallback.addEventListener("click", function () {
+      useApplePopupSignIn();
+      $("apple-sign-in-button").querySelector(".apple-auth-button")?.focus();
+    });
+    window.addEventListener("pageshow", function (event) {
+      if (!event.persisted) return;
+      try { sessionStorage.removeItem(APPLE_REDIRECT_PENDING); } catch (_) {}
+      button.disabled = false;
+      fallback.disabled = false;
+      button.textContent = "Sign in with Apple";
+    });
+    button.addEventListener("click", async function (event) {
+      if (!event.isTrusted || state.user || state.database || store.getToken(config.containerIdentifier)) return;
+      const accountSession = state.accountSession;
+      button.disabled = true;
+      fallback.disabled = true;
+      button.textContent = "Opening Apple…";
+      try {
+        const environment = config.environment === "production" ? "production" : "development";
+        const endpoint = new URL("https://api.apple-cloudkit.com/database/1/" +
+          encodeURIComponent(config.containerIdentifier) + "/" + environment + "/private/users/current");
+        endpoint.searchParams.set("ckAPIToken", config.apiToken);
+        const controller = new AbortController();
+        const timeout = window.setTimeout(function () { controller.abort(); }, 10_000);
+        const challenge = await fetch(endpoint, {
+          credentials: "omit", cache: "no-store", redirect: "error", signal: controller.signal
+        }).then(function (response) { return response.json(); }).finally(function () { window.clearTimeout(timeout); });
+        if (accountSession !== state.accountSession || state.user || state.database || store.getToken(config.containerIdentifier)) return;
+        const redirect = new URL(challenge.redirectURL);
+        if (challenge.serverErrorCode !== "AUTHENTICATION_REQUIRED" || redirect.origin !== APPLE_AUTH_ORIGIN ||
+            redirect.pathname !== "/IDMSWebAuth/auth" || redirect.username || redirect.password || redirect.hash ||
+            !redirect.searchParams.get("oauth_token")) throw new Error("Apple sign-in challenge unavailable");
+        sessionStorage.setItem(APPLE_REDIRECT_PENDING, String(Date.now()));
+        window.location.assign(redirect.href);
+      } catch (_) {
+        try { sessionStorage.removeItem(APPLE_REDIRECT_PENDING); } catch (_) {}
+        useApplePopupSignIn();
+        setWelcomeStatus("Arbor couldn’t open Apple in this tab. Try the Apple pop-up.", false);
+      } finally {
+        button.disabled = false;
+        fallback.disabled = false;
+        button.textContent = "Sign in with Apple";
+      }
     });
   }
 
@@ -9111,10 +9214,12 @@
       return;
     }
     try {
+      let redirectReturn = null;
       if (window.ArborCloudKitWebServices && typeof window.ArborCloudKitWebServices.createCloudKitAuthTransport === "function") {
         state.arborCloudKitTransport = window.ArborCloudKitWebServices.createCloudKitAuthTransport({
           containerIdentifier: config.containerIdentifier
         });
+        if (config.sameTabAppleSignIn) redirectReturn = takeAppleRedirectReturn(state.arborCloudKitTransport.authTokenStore);
       }
       CloudKit.configure({
         locale: "en-us",
@@ -9134,16 +9239,19 @@
         }]
       });
       state.container = CloudKit.getDefaultContainer();
-      if (state.arborCloudKitTransport) enableApplePopupReturn(state.arborCloudKitTransport.authTokenStore);
+      if (state.arborCloudKitTransport) {
+        enableApplePopupReturn(state.arborCloudKitTransport.authTokenStore);
+        enableAppleSameTabSignIn(state.arborCloudKitTransport.authTokenStore);
+      }
       if (state.paintedFromCache) setConnection("Checking your Apple Account…", false);
       else {
         setConnection("Checking your Apple Account session…", false);
         showWelcomeChecking();
       }
       state.container.whenUserSignsIn().then(function (identity) {
-        connectUser(identity);
+        connectUser(identity, Boolean(redirectReturn));
       });
-      restoreAppleSession(false);
+      restoreAppleSession(false, redirectReturn);
       state.container.whenUserSignsOut().then(function () {
         if (state.accountCacheSuspended && !state.connectionUserID) return;
         const hadUnsaved = state.dirty || state.saveFlightCount > 0 || hasStoredDrafts() || state.editQueue.length > 0;

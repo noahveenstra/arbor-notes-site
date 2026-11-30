@@ -11062,18 +11062,41 @@
     return stem + "-" + Date.now() + ".md";
   }
 
+  function confirmsNoteVersion(result, submitted) {
+    if (!result || result.deleted || result.recordName !== submitted.recordName ||
+        result.recordType !== submitted.recordType || (!state.demo && !result.recordChangeTag)) return false;
+    if (submitted.recordType === "CD_CapturedNote") {
+      const text = fieldValue(result, "text");
+      return typeof text === "string" && text === fieldValue(submitted, "text") &&
+        fieldValue(result, "userTitle") === fieldValue(submitted, "userTitle");
+    }
+    if (fieldValue(result, "bodyStorageRaw") !== fieldValue(submitted, "bodyStorageRaw")) return false;
+    const body = fieldValue(submitted, "body");
+    if (typeof body === "string") return fieldValue(result, "body") === body;
+    const asset = fieldValue(result, "bodyAsset");
+    return Boolean((asset?.downloadURL || asset?.url || (state.demo && asset instanceof Blob)) &&
+      fieldValue(result, "contentFingerprint") === fieldValue(submitted, "contentFingerprint"));
+  }
+
   async function submitNoteVersion(record, historyContext, options, isCurrent, operationContext) {
     if (!isCurrent()) throw new Error("The account changed before this edit could save.");
     if (options.checkRecovery) options.checkRecovery();
-    const response = assertResponse(await saveToDatabase(record, historyContext, operationContext));
-    if (options.checkRecovery) {
-      options.checkRecovery();
-      const ack = response.records && response.records[0];
-      if (!ack || ack.recordName !== record.recordName || ack.recordType !== record.recordType || !ack.recordChangeTag) {
-        throw new Error("iCloud did not confirm this edit. Your Markdown is still here.");
-      }
+    const response = await saveToDatabase(record, historyContext, operationContext);
+    if (response?.errors?.length) throw response.errors[0];
+    if (options.checkRecovery) options.checkRecovery();
+    const records = Array.isArray(response?.records) ? response.records : [];
+    const acknowledged = records.find(function (item) {
+      return confirmsNoteVersion(item, record);
+    });
+    if (acknowledged) return acknowledged;
+
+    // A write can reach iCloud without returning its saved record. Read it
+    // once before treating an incomplete acknowledgement as a failure.
+    if (isCurrent() && !options.checkRecovery) {
+      const current = await fetchCurrentNoteRecord(record, historyContext || operationContext).catch(function () { return null; });
+      if (isCurrent() && confirmsNoteVersion(current, record)) return current;
     }
-    return response;
+    throw new Error("iCloud did not confirm this edit.");
   }
 
   async function saveRecord(record, body, options, historyContext, mergeAttempt, operationContext) {
@@ -11101,13 +11124,12 @@
       if (Object.prototype.hasOwnProperty.call(opts, "folderID")) setNullableField(next, "folderID", opts.folderID);
       if (historyContext) assertHistoryContext(historyContext);
       else if (operationContext && !isCurrent()) throw new Error("The account or source collection changed before the note could be saved.");
-      let response;
-      try { response = await submitNoteVersion(next, historyContext, opts, isCurrent, operationContext); }
+      let saved;
+      try { saved = await submitNoteVersion(next, historyContext, opts, isCurrent, operationContext); }
       catch (error) {
         if (opts.checkRecovery || !isCurrent()) throw error;
         return retryConflictedNoteSave(record, body, opts, historyContext, attempt, error, operationContext);
       }
-      const saved = response.records && response.records[0] ? response.records[0] : next;
       if (!isCurrent()) return saved;
       state.records.set(saved.recordName, saved);
       if (state.saveFlightCount === 0) state.pendingRemoteRecords.delete(saved.recordName);
@@ -11148,13 +11170,12 @@
 
     if (historyContext) assertHistoryContext(historyContext);
     else if (operationContext && !isCurrent()) throw new Error("The account or source collection changed before the note could be saved.");
-    let response;
-    try { response = await submitNoteVersion(next, historyContext, opts, isCurrent, operationContext); }
+    let saved;
+    try { saved = await submitNoteVersion(next, historyContext, opts, isCurrent, operationContext); }
     catch (error) {
       if (opts.checkRecovery || !isCurrent()) throw error;
       return retryConflictedNoteSave(record, body, opts, historyContext, attempt, error, operationContext);
     }
-    const saved = response.records && response.records[0] ? response.records[0] : next;
     if (!isCurrent()) return saved;
     state.records.set(saved.recordName, saved);
     if (state.saveFlightCount === 0) state.pendingRemoteRecords.delete(saved.recordName);

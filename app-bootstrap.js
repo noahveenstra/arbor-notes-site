@@ -7,6 +7,7 @@ const APP_BASE_URL = new URL("./", document.currentScript && document.currentScr
 const SERVICE_WORKER_URL = new URL("sw.js", APP_BASE_URL).pathname;
 const SERVICE_WORKER_SCOPE = APP_BASE_URL.pathname;
 const WORKER_OPTIONS = { scope: SERVICE_WORKER_SCOPE, updateViaCache: "none" };
+const WORKER_REGISTRATION_TIMEOUT_MS = 20_000;
 const WORKER_READY_TIMEOUT_MS = 12_000;
 const STARTUP_DEPENDENCY_TIMEOUT_MS = 15_000;
 const STARTUP_SLOW_STATUS_MS = 10_000;
@@ -45,6 +46,8 @@ function setStartupStatus(message, slowMessage) {
 
 function showBootError(error) {
   clearStartupStatusTimer();
+  const status = document.getElementById("welcome-status");
+  if (status) status.hidden = true;
   const message = document.getElementById("shell-boot-error");
   if (message) {
     message.hidden = false;
@@ -60,23 +63,23 @@ function showBootError(error) {
 
 function waitForServiceWorkerReady(registration) {
   if (registration.active && registration.active.state === "activated") return Promise.resolve(true);
-  const installing = registration.installing;
-  if (!installing) return Promise.resolve(null);
+  const worker = registration.installing || registration.waiting || registration.active;
+  if (!worker) return Promise.resolve(null);
   return new Promise(function (resolve) {
     let finished = false;
     const finish = function (ready) {
       if (finished) return;
       finished = true;
       window.clearTimeout(timer);
-      installing.removeEventListener("statechange", onStateChange);
+      worker.removeEventListener("statechange", onStateChange);
       resolve(ready);
     };
     const onStateChange = function () {
-      if (installing.state === "activated") finish(true);
-      else if (installing.state === "redundant") finish(false);
+      if (worker.state === "activated") finish(true);
+      else if (worker.state === "redundant") finish(false);
     };
     const timer = window.setTimeout(function () { finish(false); }, WORKER_READY_TIMEOUT_MS);
-    installing.addEventListener("statechange", onStateChange);
+    worker.addEventListener("statechange", onStateChange);
     onStateChange();
   });
 }
@@ -137,15 +140,28 @@ function importModule(source) {
 }
 
 async function prepareShell() {
+  const serviceWorkers = navigator.serviceWorker;
+  // An active controller has already installed this page's release. The PWA
+  // client can look for updates without holding up startup.
+  if (!serviceWorkers || serviceWorkers.controller || window.location.protocol === "file:") return true;
+
   setStartupStatus(
     "Preparing this browser…",
     "Arbor is still setting up this browser. Keep this page open; it will show a retry option if setup fails."
   );
-  const serviceWorkers = navigator.serviceWorker;
-  if (!serviceWorkers || window.location.protocol === "file:") return true;
-
+  let registrationTimer;
   try {
-    const registration = await serviceWorkers.register(SERVICE_WORKER_URL, WORKER_OPTIONS);
+    const registration = await Promise.race([
+      serviceWorkers.register(SERVICE_WORKER_URL, WORKER_OPTIONS),
+      new Promise(function (resolve) {
+        registrationTimer = window.setTimeout(function () { resolve(null); }, WORKER_REGISTRATION_TIMEOUT_MS);
+      })
+    ]);
+    if (registration === null) {
+      showBootError(new Error("The Arbor app-shell registration timed out."));
+      return false;
+    }
+    if (!registration) return true;
     window.__arborShellRegistration = registration;
     const workerReady = await waitForServiceWorkerReady(registration);
     if (workerReady === false) {
@@ -172,6 +188,8 @@ async function prepareShell() {
     // Browsers that block service workers still get the ordinary online client.
     console.warn("Arbor could not prepare its offline app shell.", error);
     return true;
+  } finally {
+    window.clearTimeout(registrationTimer);
   }
 }
 

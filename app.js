@@ -255,6 +255,7 @@
   const SEMANTIC_FIRST_ANSWER_PASSAGES = 32;
   const SEMANTIC_BACKGROUND_BATCH_NOTES = 4;
   const SEMANTIC_BACKGROUND_BATCH_PASSAGES = 64;
+  const ONBOARDING_ACCENTS = ["teal", "cobalt", "purple", "sienna", "rose"];
   const MARGIN_OPTIONS = { condensed: 84, compact: 70, normal: 64, roomy: 58, spacious: 52 };
   const TEXT_SIZE_OPTIONS = { xsmall: 14, small: 18, medium: 20, large: 22, xlarge: 24 };
   const OPEN_NOTE_TABS_KEY = "arbor.web.open-tabs.v1";
@@ -404,6 +405,7 @@
     appearance.font = appearance.bodyFont;
     if (!["system", "dark", "light"].includes(appearance.theme)) appearance.theme = "system";
     if (!["90", "100", "110", "125"].includes(appearance.uiScale)) appearance.uiScale = "100";
+    if (!ONBOARDING_ACCENTS.includes(appearance.accent)) appearance.accent = "teal";
     appearance.bodyWidth = MARGIN_OPTIONS[appearance.margins];
     appearance.bodySize = TEXT_SIZE_OPTIONS[appearance.textSize];
     state.preferences.tabsEnabled = Boolean(state.preferences.tabsEnabled);
@@ -1661,82 +1663,215 @@
     };
   }
 
+  const WELCOME_STEPS = {
+    intro: "welcome-title",
+    auth: "welcome-auth-title",
+    import: "welcome-import-title",
+    personalize: "welcome-personalize-title"
+  };
+  const WELCOME_PRESETS = {
+    studio: { accent: "cobalt", theme: "system", uiScale: "100", headerFont: "sans", bodyFont: "sans", textSize: "small", margins: "compact", tabsEnabled: false },
+    paper: { accent: "sienna", theme: "light", uiScale: "100", headerFont: "averia-italic", bodyFont: "averia", textSize: "medium", margins: "roomy", tabsEnabled: false },
+    night: { accent: "purple", theme: "dark", uiScale: "110", headerFont: "sans", bodyFont: "sans", textSize: "medium", margins: "compact", tabsEnabled: true }
+  };
+  const PREVIEW_NOTES = {
+    studio: { title: "A place to think", body: "Keep the good ideas close. Give the unfinished ones a little room to grow." },
+    walk: { title: "Field notes", body: "I took the long way home through the park. On the next walk, bring a notebook and leave the phone behind." }
+  };
+  let welcomeRevisit = false;
+  let welcomeDraft = null;
+  let welcomeImportCount = 0;
+  let welcomeImportBusy = false;
+  let welcomePreviewFolder = "all";
+  let welcomePreviewNote = "studio";
+
+  function renderWelcomeProgress(step) {
+    const keys = Object.keys(WELCOME_STEPS);
+    const index = keys.indexOf(step);
+    const progress = $("welcome-progress");
+    progress.hidden = index === -1;
+    for (const item of progress.children) {
+      const key = item.dataset.welcomeProgress;
+      item.toggleAttribute("data-reached", keys.indexOf(key) <= index);
+      if (key === step) item.setAttribute("aria-current", "step");
+      else item.removeAttribute("aria-current");
+    }
+    for (const key of keys) $("welcome-step-" + key).hidden = key !== step;
+  }
+
+  function setWelcomePreviewMode(full) {
+    const screen = $("welcome-screen");
+    if (full) screen.dataset.previewMode = "full";
+    else delete screen.dataset.previewMode;
+    $("welcome-preview-toggle").setAttribute("aria-pressed", String(full));
+    screen.scrollTop = 0;
+  }
+
   function showWelcomeStep(step) {
     stopWelcomePreparation();
     const screen = $("welcome-screen");
+    if (step !== "personalize") setWelcomePreviewMode(false);
+    const heading = WELCOME_STEPS[step];
     screen.hidden = false;
     screen.dataset.step = step;
     screen.dataset.state = step;
-    screen.setAttribute("aria-labelledby", step === "intro" ? "welcome-title" : step === "auth" ? "welcome-auth-title" : "welcome-note-title");
+    screen.setAttribute("aria-labelledby", heading);
     $("setup-screen").hidden = true;
-    $("welcome-step-intro").hidden = step !== "intro";
-    $("welcome-step-auth").hidden = step !== "auth";
-    $("welcome-step-note").hidden = step !== "note";
-    $("welcome-step-label").hidden = false;
-    $("welcome-step-label").textContent = step === "intro" ? "Step 1 of 3 · Welcome" : step === "auth" ? "Step 2 of 3 · Sign in" : "Step 3 of 3 · First note";
+    renderWelcomeProgress(step);
     $("welcome-status").hidden = true;
     $("welcome-status").classList.remove("is-pending");
-    const welcomeRetryButton = $("welcome-retry");
-    welcomeRetryButton.hidden = true;
+    const retry = $("welcome-retry");
+    retry.hidden = true;
+    retry.dataset.action = "";
+    retry.textContent = "Reload Arbor";
     $("welcome-open-available").hidden = true;
-    welcomeRetryButton.dataset.action = "";
-    welcomeRetryButton.textContent = "Reload Arbor";
-    const connected = Boolean(state.database && state.connectionUserID);
-    $("welcome-auth-title").textContent = connected ? "Your Apple Account is connected." : "Connect your Apple Account.";
-    $("welcome-auth-description").textContent = connected
-      ? "This browser is connected to your iCloud private database. Continue to make your first note."
-      : "Sign in to let this browser read and write notes in your iCloud private database.";
-    $("welcome-auth").hidden = connected;
-    $("welcome-connected").hidden = !connected;
-    $("welcome-auth-continue").hidden = !connected;
-    frame.hidden = true;
-    const headingId = step === "intro" ? "welcome-title" : step === "auth" ? "welcome-auth-title" : "welcome-note-title";
-    $(headingId).focus({ preventScroll: true });
-  }
 
-  function continueWelcome() {
-    showWelcomeStep("auth");
-    if (state.database && state.connectionUserID) $("welcome-auth-continue").textContent = "Continue";
+    const connected = Boolean(state.database && state.connectionUserID || welcomeRevisit && state.demo);
+    $("welcome-auth-title").textContent = "Account Login.";
+    $("welcome-auth-description").textContent = connected
+      ? "Your Apple Account is connected. Continue to bring your notes into Arbor."
+      : "Sign in with your Apple Account to store and sync your notes in your private iCloud database.";
+    $("welcome-auth").hidden = connected;
+    $("welcome-auth-continue").hidden = !connected;
+    $("welcome-auth-back").hidden = false;
+    $("welcome-close").hidden = !welcomeRevisit;
+    if (step === "personalize") {
+      if (!welcomeDraft) {
+        welcomeDraft = {
+          ...state.appearance,
+          accent: welcomeRevisit ? state.appearance.accent : "cobalt",
+          tabsEnabled: state.preferences.tabsEnabled
+        };
+        syncWelcomePreferenceControls();
+      }
+      renderWelcomePreview();
+    }
+    frame.hidden = true;
+    screen.scrollTop = 0;
+    $(heading).focus({ preventScroll: true });
   }
 
   const FIRST_RUN_KEY_PREFIX = "arbor.web.first-run.v1.";
   function firstRunKey(accountId) { return FIRST_RUN_KEY_PREFIX + encodeURIComponent(String(accountId || "")); }
-  function firstRunComplete(accountId) {
-    try { return window.localStorage.getItem(firstRunKey(accountId)) === "1"; }
-    catch (_) { return false; }
+  function firstRunProgress(accountId) {
+    try { return window.localStorage.getItem(firstRunKey(accountId)); }
+    catch (_) { return null; }
   }
-  function markFirstRunComplete(accountId) {
-    try { window.localStorage.setItem(firstRunKey(accountId), "1"); }
+  function firstRunComplete(accountId) { return firstRunProgress(accountId) === "1"; }
+  function setFirstRunProgress(accountId, step) {
+    if (!accountId) return;
+    try { window.localStorage.setItem(firstRunKey(accountId), step); }
     catch (_) {}
   }
 
-  async function finishWelcomeNote(event) {
-    event.preventDefault();
-    const button = $("welcome-note-finish");
-    const title = String($("welcome-note-name").value || "").trim().slice(0, 180);
-    const body = String($("welcome-note-body").value || "").trim();
-    if (!title || !body) return;
-    button.disabled = true;
-    button.textContent = "Saving note…";
-    const created = await createNote(body, true, title);
-    button.disabled = false;
-    button.textContent = "Finish and open note";
-    if (!created) return;
-    markFirstRunComplete(state.connectionUserID);
+  function resetWelcomeFlow() {
+    welcomeRevisit = false;
+    welcomeDraft = null;
+    welcomeImportCount = 0;
+    welcomeImportBusy = false;
+    $("welcome-import-status").hidden = true;
+    for (const id of ["welcome-import-markdown", "welcome-import-folder", "welcome-import-back", "welcome-import-next", "welcome-close"]) {
+      $(id).disabled = false;
+    }
+    $("welcome-import-next").textContent = "Skip import";
+    welcomePreviewFolder = "all";
+    welcomePreviewNote = "studio";
+    setWelcomePreviewMode(false);
+    $("welcome-preset").value = "";
+  }
+
+  function advanceWelcome(step) {
+    if (!welcomeRevisit) setFirstRunProgress(state.connectionUserID, step);
+    showWelcomeStep(step);
+  }
+
+  function syncWelcomePreferenceControls() {
+    const form = $("welcome-preferences");
+    for (const key of Object.keys(WELCOME_PRESETS.studio)) {
+      const input = form.elements.namedItem(key);
+      if (key === "tabsEnabled") input.checked = welcomeDraft[key];
+      else input.value = welcomeDraft[key];
+    }
+  }
+
+  function renderWelcomePreview() {
+    const preview = $("welcome-preview");
+    const draft = welcomeDraft;
+    preview.dataset.theme = draft.theme;
+    preview.dataset.accent = draft.accent;
+    preview.style.setProperty("--preview-scale", Number(draft.uiScale) / 100);
+    preview.style.setProperty("--preview-note-width", MARGIN_OPTIONS[draft.margins] + "%");
+    preview.style.setProperty("--preview-note-size", TEXT_SIZE_OPTIONS[draft.textSize] + "px");
+    applyFontVariables("header", "preview", draft.headerFont, preview);
+    applyFontVariables("body", "preview", draft.bodyFont, preview);
+    $("welcome-preview-tab").hidden = !draft.tabsEnabled;
+    $("welcome-preview-folder-name").textContent = welcomePreviewFolder === "all" ? "All Notes" : "Ideas";
+    for (const button of preview.querySelectorAll("[data-preview-folder]")) {
+      button.setAttribute("aria-pressed", String(button.dataset.previewFolder === welcomePreviewFolder));
+    }
+    for (const button of preview.querySelectorAll("[data-preview-note]")) {
+      button.hidden = welcomePreviewFolder === "ideas" && button.dataset.previewNote !== "studio";
+      button.setAttribute("aria-pressed", String(button.dataset.previewNote === welcomePreviewNote));
+    }
+    const note = PREVIEW_NOTES[welcomePreviewNote];
+    $("welcome-preview-title").textContent = note.title;
+    $("welcome-preview-tab").textContent = note.title;
+    $("welcome-preview-body").textContent = note.body;
+  }
+
+  function finishWelcome() {
+    if (!welcomeDraft || !welcomeRevisit && (!state.connectionUserID || !state.database)) return;
+    const before = capturePreferences();
+    const revisit = welcomeRevisit;
+    const { tabsEnabled, ...appearance } = welcomeDraft;
+    state.appearance = {
+      ...appearance,
+      font: appearance.bodyFont,
+      bodyWidth: MARGIN_OPTIONS[appearance.margins],
+      bodySize: TEXT_SIZE_OPTIONS[appearance.textSize]
+    };
+    state.preferences.tabsEnabled = tabsEnabled;
+    persistAppearance();
+    persistSettingsPreferences();
+    if (!revisit) setFirstRunProgress(state.connectionUserID, "1");
+    resetWelcomeFlow();
     showApp();
+    applyAppearance();
+    if (tabsEnabled !== before.preferences.tabsEnabled) reconcileNoteTabPreference();
+    recordPreferenceChange(before, "Personalize workspace", "onboarding");
+    if (revisit) $("settings-open").focus();
+    else {
+      selectLoadedLibraryNote();
+      $("all-notes-button").focus();
+    }
+  }
+
+  function closeWelcomeRevisit() {
+    if (!welcomeRevisit || welcomeImportBusy) return;
+    resetWelcomeFlow();
+    showApp();
+    $("settings-open").focus();
+  }
+
+  function openWelcomeRevisit() {
+    if (!state.database && !state.demo) return;
+    closeSettings(function () {
+      resetWelcomeFlow();
+      welcomeRevisit = true;
+      showWelcomeStep("import");
+    });
   }
 
   function showWelcomeChecking() {
+    resetWelcomeFlow();
     const screen = $("welcome-screen");
     screen.hidden = false;
     screen.dataset.state = "checking";
     screen.dataset.step = "checking";
     screen.setAttribute("aria-labelledby", "welcome-status");
     $("setup-screen").hidden = true;
-    $("welcome-step-intro").hidden = true;
-    $("welcome-step-auth").hidden = true;
-    $("welcome-step-note").hidden = true;
-    $("welcome-step-label").hidden = true;
+    renderWelcomeProgress("checking");
+    $("welcome-close").hidden = true;
     setWelcomeStatus("Checking your Apple Account session…", true);
     $("welcome-retry").hidden = true;
     $("welcome-retry").dataset.action = "";
@@ -1745,29 +1880,117 @@
   }
 
   function showWelcomeSignedOut() {
+    resetWelcomeFlow();
     state.database = null;
     state.connectionUserID = null;
     showWelcomeStep("intro");
   }
 
   function showWelcomeCheckError() {
-    const screen = $("welcome-screen");
-    screen.hidden = false;
-    screen.dataset.state = "error";
-    screen.dataset.step = "auth";
-    screen.setAttribute("aria-labelledby", "welcome-auth-title");
-    $("setup-screen").hidden = true;
-    $("welcome-step-intro").hidden = true;
-    $("welcome-step-auth").hidden = false;
-    $("welcome-step-note").hidden = true;
-    $("welcome-step-label").hidden = false;
-    $("welcome-step-label").textContent = "Step 2 of 3 · Sign in";
+    showWelcomeStep("auth");
+    $("welcome-screen").dataset.state = "error";
     setWelcomeStatus("Arbor couldn’t restore its iCloud session. Your browser may still be signed in to Apple; reload Arbor to retry.", false);
     $("welcome-auth").hidden = true;
-    $("welcome-connected").hidden = true;
     $("welcome-auth-continue").hidden = true;
+    $("welcome-auth-back").hidden = true;
     $("welcome-retry").hidden = false;
-    frame.hidden = true;
+  }
+
+  async function importWelcomeFiles(input, manifest) {
+    const files = Array.from(input.files);
+    input.value = "";
+    if (!files.length || welcomeImportBusy || !state.database && !state.demo) return;
+    const target = { session: state.accountSession, folder: "" };
+    const controls = ["welcome-import-markdown", "welcome-import-folder", "welcome-import-back", "welcome-import-next", "welcome-close"];
+    const status = $("welcome-import-status");
+    const report = function (text) {
+      if (!accountSessionCurrent(target.session)) return;
+      status.hidden = false;
+      status.textContent = text;
+    };
+    welcomeImportBusy = true;
+    for (const id of controls) $(id).disabled = true;
+    report("Preparing your import…");
+    try {
+      if (manifest) {
+        const result = await importNotesExporterFolder(files, target, report);
+        if (!accountSessionCurrent(target.session)) return;
+        publishManifestNewNotes(result, target);
+        welcomeImportCount += result.newlyCreated.length;
+        if (result.status === "cancelled") report("Import canceled. You can choose a different export or skip import.");
+      } else {
+        const count = await importMarkdownFiles(files, target, report);
+        if (accountSessionCurrent(target.session)) welcomeImportCount += count || 0;
+      }
+    } catch (error) {
+      report(readableError(error));
+    } finally {
+      if (accountSessionCurrent(target.session)) {
+        welcomeImportBusy = false;
+        for (const id of controls) $(id).disabled = false;
+        if (welcomeImportCount) $("welcome-import-next").textContent = "Continue";
+      }
+    }
+  }
+
+  function wireWelcomeControls() {
+    $("welcome-continue").addEventListener("click", () => showWelcomeStep("auth"));
+    $("welcome-auth-back").addEventListener("click", () => showWelcomeStep("intro"));
+    $("welcome-auth-continue").addEventListener("click", () => advanceWelcome("import"));
+    $("welcome-import-back").addEventListener("click", () => showWelcomeStep("auth"));
+    $("welcome-import-next").addEventListener("click", () => advanceWelcome("personalize"));
+    $("welcome-personalize-back").addEventListener("click", () => advanceWelcome("import"));
+    $("welcome-finish").addEventListener("click", finishWelcome);
+    $("welcome-close").addEventListener("click", closeWelcomeRevisit);
+    $("settings-open-setup").addEventListener("click", openWelcomeRevisit);
+    const screen = $("welcome-screen");
+    const previewToggle = $("welcome-preview-toggle");
+    previewToggle.addEventListener("click", () => setWelcomePreviewMode(screen.dataset.previewMode !== "full"));
+    screen.addEventListener("keydown", function (event) {
+      if (event.key !== "Escape") return;
+      if (screen.dataset.previewMode === "full") {
+        event.stopPropagation();
+        setWelcomePreviewMode(false);
+        previewToggle.focus();
+      } else if (welcomeRevisit) {
+        event.stopPropagation();
+        closeWelcomeRevisit();
+      }
+    });
+    $("welcome-import-markdown").addEventListener("click", () => $("welcome-markdown-files").click());
+    $("welcome-import-folder").addEventListener("click", () => $("welcome-exporter-files").click());
+    $("welcome-markdown-files").addEventListener("change", event => importWelcomeFiles(event.currentTarget, false));
+    $("welcome-exporter-files").addEventListener("change", event => importWelcomeFiles(event.currentTarget, true));
+    for (const kind of ["header", "body"]) populateNoteFontSelect($("welcome-" + kind + "-font"), true);
+    $("welcome-preferences").addEventListener("submit", event => event.preventDefault());
+    $("welcome-preferences").addEventListener("change", function (event) {
+      const input = event.target;
+      if (input.id === "welcome-preset") {
+        if (!input.value) return;
+        welcomeDraft = { ...welcomeDraft, ...WELCOME_PRESETS[input.value] };
+        syncWelcomePreferenceControls();
+      } else {
+        welcomeDraft[input.name] = input.type === "checkbox" ? input.checked : input.value;
+        $("welcome-preset").value = "";
+      }
+      renderWelcomePreview();
+    });
+    $("welcome-preview").addEventListener("click", function (event) {
+      const button = event.target.closest("button[data-preview-folder], button[data-preview-note]");
+      if (!button) return;
+      if (button.dataset.previewFolder) {
+        welcomePreviewFolder = button.dataset.previewFolder;
+        if (welcomePreviewFolder === "ideas") welcomePreviewNote = "studio";
+      } else welcomePreviewNote = button.dataset.previewNote;
+      renderWelcomePreview();
+    });
+    $("settings-accent").addEventListener("change", function () {
+      const before = capturePreferences();
+      state.appearance.accent = this.value;
+      persistAppearance();
+      applyAppearance();
+      recordPreferenceChange(before, "Change primary color", "settings-accent");
+    });
   }
 
   function readableError(error) {
@@ -2949,6 +3172,7 @@
     state.appearance.theme = theme;
     const scaleChanged = document.documentElement.dataset.uiScale !== state.appearance.uiScale;
     document.documentElement.dataset.uiScale = state.appearance.uiScale;
+    document.documentElement.dataset.accent = state.appearance.accent;
     document.documentElement.style.setProperty("--note-body-width", state.appearance.bodyWidth + "%");
     document.documentElement.style.setProperty("--note-body-size", state.appearance.bodySize + "px");
     applyFontVariables("header", "default", state.appearance.headerFont);
@@ -2970,8 +3194,8 @@
     return state.appearance[kind + "Font"] || state.appearance.font || "sans";
   }
 
-  function applyFontVariables(kind, scope, font) {
-    const style = document.documentElement.style;
+  function applyFontVariables(kind, scope, font, target = document.documentElement) {
+    const style = target.style;
     const isAveria = Object.hasOwn(AVERIA_FONT_VARIANTS, font);
     const weight = isAveria ? (font.startsWith("averia-light") ? 300 : font.startsWith("averia-bold") ? 700 : 400)
       : kind === "header" ? 700 : 400;
@@ -3311,6 +3535,7 @@
 
   function syncSettingsControls() {
     ["theme", "uiScale", "textSize", "margins", "tabs"].forEach(syncSettingGroup);
+    $("settings-accent").value = state.appearance.accent;
     $("settings-header-font").value = state.appearance.headerFont;
     $("settings-body-font").value = state.appearance.bodyFont;
     const noteSortOrder = $("note-sort-order");
@@ -9353,15 +9578,14 @@
     });
   }
 
-  async function connectUser(identity, signedInViaRedirect) {
+  async function connectUser(identity) {
     if (!identity) return;
-    const signedInDuringWelcome = signedInViaRedirect ||
-      (!$("welcome-screen").hidden && $("welcome-screen").dataset.step === "auth");
     const userID = String(identity.userRecordName || "").trim();
     if (state.database && state.connectionUserID === userID && !state.accountCacheSuspended) return;
     const session = ++state.accountSession;
     if (captureDraft && state.connectionUserID && state.connectionUserID !== userID) clearCapture();
-    const keepCachedLibrary = state.paintedFromCache && state.connectionUserID === userID;
+    const pendingSetup = ["import", "personalize"].includes(firstRunProgress(userID));
+    const keepCachedLibrary = !pendingSetup && state.paintedFromCache && state.connectionUserID === userID;
     if (!keepCachedLibrary) showWelcomeChecking();
     setWelcomeStatus("Preparing your private notes…", true);
     const accountPreparationSlowTimer = window.setTimeout(function () {
@@ -9457,7 +9681,7 @@
       const restored = await restoreLibraryCache();
       if (session !== state.accountSession) return;
       if (!restored) state.prepareInitialNotes = !firstRunComplete(userID);
-      if (restored && !state.prepareInitialNotes) {
+      if (restored && !state.prepareInitialNotes && !pendingSetup) {
         showApp();
         syncDerivedCollections(); renderAll();
         const restoredState = restoreOpenTabsForLoadedNotes();
@@ -9471,7 +9695,7 @@
         else selectNote(null);
         setConnection("Connected · refreshing notes…", true);
       } else {
-        if (!state.prepareInitialNotes) showApp();
+        if (!state.prepareInitialNotes && !pendingSetup) showApp();
         setConnection("Loading your notes from iCloud…", false);
         setWelcomeStatus("Preparing your notes…", true);
       }
@@ -9480,7 +9704,7 @@
       preparationSlowTimer = null;
       state.libraryLoadSlow = false;
       state.libraryLoadSlowMessage = "";
-      await loadConnectedLibrary(session, userID, signedInDuringWelcome);
+      await loadConnectedLibrary(session, userID);
     } catch (error) {
       if (session !== state.accountSession) return;
       window.clearTimeout(preparationSlowTimer);
@@ -9499,7 +9723,7 @@
     }
   }
 
-  async function loadConnectedLibrary(session, userID, signedInDuringWelcome) {
+  async function loadConnectedLibrary(session, userID) {
     const available = $("welcome-open-available");
     const retry = $("welcome-retry");
     const updatePreparation = state.prepareInitialNotes ? startWelcomePreparation(session) : null;
@@ -9512,7 +9736,7 @@
         retry.hidden = true;
         available.hidden = true;
         setWelcomeStatus("Preparing your notes…", true);
-        return loadConnectedLibrary(session, userID, signedInDuringWelcome);
+        return loadConnectedLibrary(session, userID);
       };
     };
     if (!(await loadZoneRecordsWithFeedback(session))) {
@@ -9533,20 +9757,19 @@
           available.hidden = true;
           if (!accountSessionCurrent(session)) return;
           state.retryInitialNotes = null;
-          finishLibraryConnection(session, userID, signedInDuringWelcome).catch(function (error) {
+          finishLibraryConnection(session, userID).catch(function (error) {
             if (accountSessionCurrent(session)) showToast(readableError(error), true);
           });
         };
         return;
       }
     }
-    await finishLibraryConnection(session, userID, signedInDuringWelcome);
+    await finishLibraryConnection(session, userID);
   }
 
-  async function finishLibraryConnection(session, userID, signedInDuringWelcome) {
+  async function finishLibraryConnection(session, userID) {
     if (state.prepareInitialNotes) {
       state.prepareInitialNotes = false;
-      if (state.notes.length) showApp();
       selectLoadedLibraryNote();
       scheduleLibraryCacheWrite(0);
     }
@@ -9556,13 +9779,14 @@
     flushPendingEdits();
     startRealtimeSync(session);
     configureRealtimeNotifications(session);
-    if (state.notes.length) {
-      markFirstRunComplete(userID);
-      showApp();
-    } else if (firstRunComplete(userID)) {
+    const progress = firstRunProgress(userID);
+    if (progress === "import" || progress === "personalize") {
+      showWelcomeStep(progress);
+    } else if (state.notes.length || state.folders.length || firstRunComplete(userID)) {
+      setFirstRunProgress(userID, "1");
       showApp();
     } else {
-      showWelcomeStep(signedInDuringWelcome ? "note" : "intro");
+      advanceWelcome("import");
     }
     await syncPersonalDictionary(session);
     if (!accountSessionCurrent(session)) return;
@@ -9640,6 +9864,7 @@
     }
     showWelcomeStep("auth");
     $("welcome-auth-title").textContent = "Reconnect to iCloud.";
+    $("welcome-auth-back").hidden = true;
     $("welcome-auth-description").textContent = "Sign in with the Apple Account used for these notes. Signing in with a different account clears this browser’s saved copy to keep accounts separate.";
     const returnButton = $("welcome-retry");
     returnButton.dataset.action = "return-to-cache";
@@ -9683,7 +9908,7 @@
       return state.container.setUpAuth();
     }).then(function (identity) {
       if (!isCurrent()) return;
-      if (identity) connectUser(identity, Boolean(redirectReturn));
+      if (identity) connectUser(identity);
       else if (offerPopupAfterReturn()) return;
       else if (reconnecting && !$("welcome-screen").hidden) {
         setWelcomeStatus("Sign in to open notes stored in iCloud. Your saved browser copy is still available below.", false);
@@ -9819,7 +10044,7 @@
         showWelcomeChecking();
       }
       state.container.whenUserSignsIn().then(function (identity) {
-        connectUser(identity, Boolean(redirectReturn));
+        connectUser(identity);
       });
       restoreAppleSession(false, redirectReturn);
       state.container.whenUserSignsOut().then(function () {
@@ -11758,7 +11983,7 @@
     }
   }
 
-  async function importMarkdownFiles(files, target) {
+  async function importMarkdownFiles(files, target, report = showToast) {
     if (!files.length || !target || !accountSessionCurrent(target.session)) return;
     const session = target.session;
     const destination = target.folder;
@@ -11778,12 +12003,13 @@
         }
         imported++;
       }
-      if (accountSessionCurrent(session)) showToast("Imported " + imported + (imported === 1 ? " note." : " notes."));
+      if (accountSessionCurrent(session)) report("Imported " + imported + (imported === 1 ? " note." : " notes."));
     } catch (error) {
-      if (accountSessionCurrent(session)) showToast("Imported " + imported + " of " + files.length + ". Could not import " + files[imported].name + ": " + readableError(error), true);
+      if (accountSessionCurrent(session)) report("Imported " + imported + " of " + files.length + ". Could not import " + files[imported].name + ": " + readableError(error), true);
     } finally {
       button.disabled = false;
     }
+    return imported;
   }
 
   async function manifestImportFolderPlan(notes, destination, adapter) {
@@ -11910,10 +12136,10 @@
     return !target.folder || state.folders.some(folder => folder.path === target.folder);
   }
 
-  async function importNotesExporterFolder(files, target) {
+  async function importNotesExporterFolder(files, target, report = showToast) {
     if (!files.length || !target) return { status: "empty", newlyCreated: [] };
     if (!manifestImportDestinationCurrent(target)) {
-      if (accountSessionCurrent(target.session)) showToast("The selected import destination changed or no longer exists. Choose it again; nothing was imported.", true);
+      if (accountSessionCurrent(target.session)) report("The selected import destination changed or no longer exists. Choose it again; nothing was imported.", true);
       return { status: "stale", newlyCreated: [] };
     }
     const button = $("import-notes-exporter");
@@ -12064,11 +12290,11 @@
       if (!manifestImportDestinationCurrent(target)) throw new Error(`The import destination changed. Import stopped after ${createdFolders} folder(s) and ${imported} note(s).`);
       syncDerivedCollections();
       renderAll();
-      showToast(`Imported ${imported} notes from manifest v1. ${alreadyImported} were already present. ${createdFolders} folders created.`);
+      report(`Imported ${imported} notes from manifest v1. ${alreadyImported} were already present. ${createdFolders} folders created.`);
       return { status: "complete", newlyCreated: newlyCreated.slice() };
     } catch (error) {
       if (accountSessionCurrent(target.session)) {
-        showToast(`Manifest import stopped safely after saving ${imported} note(s) and ${createdFolders} folder(s): ` + readableError(error), true);
+        report(`Manifest import stopped safely after saving ${imported} note(s) and ${createdFolders} folder(s): ` + readableError(error), true);
       }
       return {
         status: manifestImportDestinationCurrent(target) ? "partial" : "stale",
@@ -12076,6 +12302,12 @@
       };
     } finally {
       button.disabled = false;
+    }
+  }
+
+  function publishManifestNewNotes(result, target) {
+    if (result?.newlyCreated?.length && manifestImportDestinationCurrent(target)) {
+      document.dispatchEvent(new CustomEvent("arbor:manifest-notes-created", { detail: result.newlyCreated }));
     }
   }
 
@@ -13918,6 +14150,7 @@
 
   function openSettings() {
     syncArborsBetaUI();
+    $("settings-open-setup").disabled = !state.database && !state.demo;
     const modal = $("settings-modal");
     if (!modal.hidden) { focusSettingsStart(); return; }
     $("export-note-markdown").disabled = !state.selectedRecordName || state.searchPage;
@@ -13931,7 +14164,7 @@
     focusSettingsStart();
   }
 
-  function closeSettings() {
+  function closeSettings(afterClose) {
     const modal = $("settings-modal");
     if (modal.hidden) return;
     state.shortcutRecordingId = "";
@@ -13940,6 +14173,7 @@
       clearSettingsSearch();
       frame.inert = false;
       popFocus($("settings-open"));
+      if (typeof afterClose === "function") afterClose();
     });
   }
 
@@ -14609,9 +14843,7 @@
 
     bindCorrectionPopover();
     bindSelectionReview();
-    $("welcome-continue").addEventListener("click", continueWelcome);
-    $("welcome-auth-continue").addEventListener("click", function () { showWelcomeStep("note"); });
-    $("welcome-note-form").addEventListener("submit", finishWelcomeNote);
+    wireWelcomeControls();
     document.addEventListener("keydown", function (event) {
       if (event.key === "Tab" || event.metaKey || event.ctrlKey || event.altKey || !isTypingTarget(event.target)) {
         document.documentElement.classList.add("keyboard-navigation");
@@ -14754,14 +14986,7 @@
       this.value = "";
       const target = notesExporterImportTarget;
       notesExporterImportTarget = null;
-      importNotesExporterFolder(files, target).then(result => {
-        // The importer hands off acknowledged new identities only. A consumer can
-        // resolve recordName against the current in-memory library; retries, skips,
-        // cancellations, stale scopes, and failed creates emit no candidate.
-        if (result?.newlyCreated?.length && manifestImportDestinationCurrent(target)) {
-          document.dispatchEvent(new CustomEvent("arbor:manifest-notes-created", { detail: result.newlyCreated }));
-        }
-      });
+      importNotesExporterFolder(files, target).then(result => publishManifestNewNotes(result, target));
     });
     $("export-note-markdown").addEventListener("click", function () {
       const note = state.notes.find(function (item) { return item.recordName === state.selectedRecordName; });

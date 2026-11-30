@@ -33,8 +33,8 @@
   </style>
   <link rel="preload" href="./vendor/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./fonts.css?v=arb-271-averia">
-  <link rel="stylesheet" href="./styles.css?v=arb-268-settings">
-  <link rel="stylesheet" href="./ui.css?v=arb-271-averia">
+  <link rel="stylesheet" href="./styles.css?v=arb-272-onboarding">
+  <link rel="stylesheet" href="./ui.css?v=arb-272-onboarding">
   <link rel="stylesheet" href="./arbor-view.css">
   <link rel="stylesheet" href="./settings.css?v=arb-271-averia">
   <link rel="stylesheet" href="./pwa.css?v=arb-270-ui-scale">
@@ -57,7 +57,7 @@
   <script src="./search-logic.js?v=arb-related-margin-20261125-a" data-required-global="ArborSearchLogic" defer></script>
   <script src="./note-sync.js?v=arb-214-remote-deletions-20261126-a" data-required-global="ArborNoteSync" defer></script>
   <script src="./launch-library.js?v=arb-214-save-conflict-20261126-a" data-required-global="ArborLaunchLibrary" defer></script>
-  <script src="./app-bootstrap.js?v=arb-271-averia" defer></script>
+  <script src="./app-bootstrap.js?v=arb-272-onboarding" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -65,37 +65,129 @@
     <button id="shell-boot-retry" type="button">Reload Arbor</button>
   </div>
   <div id="app-status" class="shortcut-visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
-  <main class="welcome-screen" id="welcome-screen" aria-labelledby="welcome-title">
+  <main class="welcome-screen" id="welcome-screen" aria-labelledby="welcome-status" data-step="checking">
     <div class="welcome-content">
       <img class="welcome-mark" src="./icons/icon-monochrome-192.png" alt="">
-      <p class="welcome-step-label" id="welcome-step-label" aria-live="polite" hidden></p>
-      <section class="welcome-step" id="welcome-step-intro" aria-labelledby="welcome-title" hidden>
-        <h1 id="welcome-title" tabindex="-1">Capture thoughts.<br>Find them later.</h1>
-        <p class="welcome-description" id="welcome-description">Capture a thought now and find it when you need it. Your browser can stay signed in to Apple; Arbor needs its own permission to read your private notes.</p>
-        <button class="welcome-action" id="welcome-continue" type="button">Continue</button>
+      <section class="welcome-step welcome-step-intro" id="welcome-step-intro" aria-labelledby="welcome-title" hidden>
+        <h1 id="welcome-title" tabindex="-1">Welcome to your Arbor.</h1>
+        <button class="welcome-action" id="welcome-continue" type="button">Begin</button>
       </section>
       <section class="welcome-step welcome-step-auth" id="welcome-step-auth" aria-labelledby="welcome-auth-title" hidden>
-        <h1 id="welcome-auth-title" tabindex="-1">Connect your Apple Account.</h1>
-        <p class="welcome-description" id="welcome-auth-description">Sign in to let this browser read and write notes in your iCloud private database.</p>
-        <div class="welcome-auth" id="welcome-auth" hidden>
-          <div id="apple-sign-in-button"></div>
-          <p class="welcome-privacy" id="welcome-privacy">Your notes sync to your private iCloud database. Apple can read note text stored in Arbor’s standard iCloud fields, even with Advanced Data Protection turned on. The text of your notes is downloaded to this browser and stored unencrypted. Attachments and audio load when needed. Unfinished Quick Captures are stored here unencrypted too. Signing out deletes that cache and any unfinished captures, and keeps your iCloud notes.</p>
-        </div>
-        <p class="welcome-connected" id="welcome-connected" hidden>You’re connected with your Apple Account.</p>
+        <h1 id="welcome-auth-title" tabindex="-1">Account Login.</h1>
+        <p class="welcome-description" id="welcome-auth-description">Sign in with your Apple Account to store and sync your notes in your private iCloud database.</p>
+        <details class="welcome-privacy-details">
+          <summary>How Arbor handles your data</summary>
+          <p id="welcome-privacy">Apple can read note text stored in Arbor’s standard iCloud fields, even with Advanced Data Protection turned on. The text of your notes is downloaded to this browser and stored unencrypted. Attachments and audio load when needed. Unfinished Quick Captures are stored here unencrypted too. Signing out deletes that cache and any unfinished captures, and keeps your iCloud notes.</p>
+        </details>
+        <div class="welcome-auth" id="welcome-auth" hidden><div id="apple-sign-in-button"></div></div>
         <button class="welcome-action" id="welcome-auth-continue" type="button" hidden>Continue</button>
+        <button class="welcome-secondary" id="welcome-auth-back" type="button">Back</button>
       </section>
-      <section class="welcome-step welcome-step-note" id="welcome-step-note" aria-labelledby="welcome-note-title" hidden>
-        <h1 id="welcome-note-title" tabindex="-1">Make your first note.</h1>
-        <p class="welcome-description">Edit this example, then finish to open it in Arbor.</p>
-        <form class="welcome-note-form" id="welcome-note-form">
-          <label for="welcome-note-name">Note title</label>
-          <input id="welcome-note-name" name="title" maxlength="180" value="A thought worth keeping" required>
-          <label for="welcome-note-body">Your note</label>
-          <textarea id="welcome-note-body" name="body" rows="5" required>Capture a thought here. Later, search for a phrase you remember to find it again.
-
-Try replacing this example with something you want to remember.</textarea>
-          <button class="welcome-action" id="welcome-note-finish" type="submit">Finish and open note</button>
-        </form>
+      <section class="welcome-step welcome-step-import" id="welcome-step-import" aria-labelledby="welcome-import-title" hidden>
+        <h1 id="welcome-import-title" tabindex="-1">Import.</h1>
+        <p class="welcome-description">Bring your notes with you. Open a guide in a new tab, then come back here when your export is ready.</p>
+        <ul class="welcome-import-sources" aria-label="Import guides">
+          <li><a class="source-apple-notes" href="https://usearbor.app/support/import/apple-notes/" target="_blank" rel="noopener">Apple Notes</a></li>
+          <li><a class="source-craft" href="https://usearbor.app/support/import/craft/" target="_blank" rel="noopener">Craft Docs</a></li>
+          <li><a class="source-notion" href="https://usearbor.app/support/import/notion/" target="_blank" rel="noopener">Notion</a></li>
+          <li><a class="source-obsidian" href="https://usearbor.app/support/import/obsidian/" target="_blank" rel="noopener">Obsidian</a></li>
+          <li><a class="source-bear" href="https://usearbor.app/support/import/bear/" target="_blank" rel="noopener">Bear</a></li>
+        </ul>
+        <div class="welcome-import-actions">
+          <button class="welcome-action" id="welcome-import-markdown" type="button">Choose Markdown files</button>
+          <button class="welcome-secondary" id="welcome-import-folder" type="button">Choose Apple Notes export folder</button>
+          <input type="file" id="welcome-markdown-files" accept=".md,.markdown" multiple hidden>
+          <input type="file" id="welcome-exporter-files" webkitdirectory directory multiple hidden>
+        </div>
+        <p class="welcome-import-status" id="welcome-import-status" role="status" hidden></p>
+        <div class="welcome-step-actions">
+          <button class="welcome-secondary" id="welcome-import-back" type="button">Back</button>
+          <button class="welcome-secondary welcome-next" id="welcome-import-next" type="button">Skip import</button>
+        </div>
+      </section>
+      <section class="welcome-step welcome-step-personalize" id="welcome-step-personalize" aria-labelledby="welcome-personalize-title" hidden>
+        <h1 id="welcome-personalize-title" tabindex="-1">Personalization.</h1>
+        <p class="welcome-description">Let’s make your Arbor feel like home.</p>
+        <div class="welcome-personalization">
+          <div class="welcome-preview-heading">
+            <span id="welcome-preview-label">Workspace preview</span>
+            <button class="welcome-secondary welcome-preview-toggle" id="welcome-preview-toggle" type="button" aria-controls="welcome-preview" aria-pressed="false">Full-page preview</button>
+          </div>
+          <form id="welcome-preferences" class="welcome-preferences">
+            <div class="welcome-preference">
+              <label for="welcome-preset">Starter look</label>
+              <select id="welcome-preset">
+                <option value="">Custom</option>
+                <option value="studio">Cobalt Studio</option>
+                <option value="paper">Paper Desk</option>
+                <option value="night">After Hours</option>
+              </select>
+            </div>
+            <fieldset class="welcome-colors">
+              <legend>Primary Color</legend>
+              <p>Sets the accent for folders and workspace controls.</p>
+              <div class="welcome-swatches">
+                <label><input type="radio" name="accent" value="teal"><span class="swatch-teal">Teal</span></label>
+                <label><input type="radio" name="accent" value="cobalt"><span class="swatch-cobalt">Cobalt</span></label>
+                <label><input type="radio" name="accent" value="purple"><span class="swatch-purple">Purple</span></label>
+                <label><input type="radio" name="accent" value="sienna"><span class="swatch-sienna">Sienna</span></label>
+                <label><input type="radio" name="accent" value="rose"><span class="swatch-rose">Rose</span></label>
+              </div>
+            </fieldset>
+            <div class="welcome-preference">
+              <label for="welcome-theme">Appearance</label>
+              <select id="welcome-theme" name="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
+            </div>
+            <div class="welcome-preference">
+              <label for="welcome-scale">UI scale</label>
+              <select id="welcome-scale" name="uiScale"><option value="90">90%</option><option value="100">100%</option><option value="110">110%</option><option value="125">125%</option></select>
+            </div>
+            <div class="welcome-preference">
+              <label for="welcome-header-font">Header font</label>
+              <select id="welcome-header-font" name="headerFont"></select>
+            </div>
+            <div class="welcome-preference">
+              <label for="welcome-body-font">Body font</label>
+              <select id="welcome-body-font" name="bodyFont"></select>
+            </div>
+            <div class="welcome-preference">
+              <label for="welcome-text-size">Note text size</label>
+              <select id="welcome-text-size" name="textSize"><option value="xsmall">Extra small</option><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option><option value="xlarge">Extra large</option></select>
+            </div>
+            <div class="welcome-preference">
+              <label for="welcome-margins">Note margins</label>
+              <select id="welcome-margins" name="margins"><option value="condensed">Condensed</option><option value="compact">Compact</option><option value="normal">Normal</option><option value="roomy">Roomy</option><option value="spacious">Spacious</option></select>
+            </div>
+            <label class="welcome-preference welcome-tabs-control" for="welcome-tabs">Note tabs <input id="welcome-tabs" name="tabsEnabled" type="checkbox"></label>
+          </form>
+          <figure class="welcome-preview" aria-labelledby="welcome-preview-label">
+            <div class="welcome-preview-frame" id="welcome-preview">
+              <div class="welcome-preview-inner">
+                <nav class="welcome-preview-sidebar" aria-label="Sample folders">
+                  <span class="welcome-preview-brand">Arbor</span>
+                  <button type="button" data-preview-folder="all" aria-pressed="true">All Notes</button>
+                  <button type="button" data-preview-folder="ideas" aria-pressed="false"><span class="welcome-preview-folder-icon" aria-hidden="true"></span>Ideas</button>
+                </nav>
+                <div class="welcome-preview-list" role="group" aria-label="Sample notes">
+                  <strong id="welcome-preview-folder-name">All Notes</strong>
+                  <button type="button" data-preview-note="studio" aria-pressed="true">A place to think<small>Keep the good ideas close.</small></button>
+                  <button type="button" data-preview-note="walk" aria-pressed="false">Field notes<small>From an afternoon walk.</small></button>
+                </div>
+                <div class="welcome-preview-editor">
+                  <div class="welcome-preview-tab" id="welcome-preview-tab" hidden>A place to think</div>
+                  <article>
+                    <h2 id="welcome-preview-title">A place to think</h2>
+                    <p id="welcome-preview-body">Keep the good ideas close. Give the unfinished ones a little room to grow.</p>
+                  </article>
+                </div>
+              </div>
+            </div>
+          </figure>
+        </div>
+        <div class="welcome-step-actions">
+          <button class="welcome-secondary" id="welcome-personalize-back" type="button">Back</button>
+          <button class="welcome-action" id="welcome-finish" type="button">Open Arbor</button>
+        </div>
       </section>
       <p class="welcome-status is-pending" id="welcome-status" role="status" aria-live="polite">Starting Arbor…</p>
       <section class="welcome-preparation" id="welcome-preparation" aria-labelledby="welcome-preparation-line" hidden>
@@ -105,6 +197,13 @@ Try replacing this example with something you want to remember.</textarea>
       </section>
       <button class="welcome-retry" id="welcome-retry" type="button" hidden>Reload Arbor</button>
       <button class="welcome-retry" id="welcome-open-available" type="button" hidden>Open Available Notes</button>
+      <ol class="welcome-progress" id="welcome-progress" aria-label="Setup progress" hidden>
+        <li data-welcome-progress="intro"><span>1</span> Welcome</li>
+        <li data-welcome-progress="auth"><span>2</span> Account Login</li>
+        <li data-welcome-progress="import"><span>3</span> Import</li>
+        <li data-welcome-progress="personalize"><span>4</span> Personalization</li>
+      </ol>
+      <button class="welcome-secondary welcome-close" type="button" id="welcome-close" hidden>Close setup</button>
     </div>
   </main>
   <div class="app-frame app-shell" id="app-frame" hidden>
@@ -565,6 +664,14 @@ Try replacing this example with something you want to remember.</textarea>
           <div class="settings-group">
             <h3>Workspace</h3>
             <div class="settings-card">
+              <div class="settings-setting-row" data-setting-label="Primary Color" data-setting-search="accent cobalt purple sienna rose teal">
+                <div class="settings-setting-copy"><label for="settings-accent">Primary Color</label><small>Choose an accent for workspace controls.</small></div>
+                <select id="settings-accent"><option value="teal">Teal</option><option value="cobalt">Cobalt</option><option value="purple">Purple</option><option value="sienna">Sienna</option><option value="rose">Rose</option></select>
+              </div>
+              <div class="settings-setting-row" data-setting-label="Workspace setup" data-setting-search="onboarding personalization starter look import wizard">
+                <div class="settings-setting-copy"><span>Workspace setup</span><small>Revisit import and preview your workspace settings.</small></div>
+                <button id="settings-open-setup" type="button">Open setup</button>
+              </div>
               <div class="settings-setting-row" data-setting-label="UI scale" data-setting-search="zoom interface size workspace density make the app larger or smaller">
                 <div class="settings-setting-copy"><span id="settings-label-uiScale">UI scale</span><small id="settings-help-uiScale">Resize the whole workspace, including note text and rails. This setting stays in this browser.</small></div>
                 <div class="settings-segment" role="radiogroup" aria-labelledby="settings-label-uiScale" aria-describedby="settings-help-uiScale">

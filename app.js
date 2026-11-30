@@ -6208,8 +6208,6 @@
       }
       if (event.key === "Enter" && !event.shiftKey && item && body.contains(item) && selection.isCollapsed) continueListItemIndent(item);
     });
-    body.addEventListener("pointerover", onCorrectionPointerOver);
-    body.addEventListener("pointerout", onCorrectionPointerOut);
     body.addEventListener("click", onCorrectionClick);
     container.appendChild(body);
     state.editor = {
@@ -6230,8 +6228,6 @@
       destroy: function () {
         markdownTyping.destroy();
         body.removeEventListener("input", onInput);
-        body.removeEventListener("pointerover", onCorrectionPointerOver);
-        body.removeEventListener("pointerout", onCorrectionPointerOut);
         body.removeEventListener("click", onCorrectionClick);
       }
     };
@@ -7512,17 +7508,41 @@
     return target && $("note-body") && $("note-body").contains(target) ? target : null;
   }
 
-  function onCorrectionPointerOver(event) {
-    if (event.pointerType !== "mouse") return;
-    const mark = correctionMarkFromEvent(event);
-    if (mark) openCorrectionPopover(mark, false);
+  function correctionHoverContains(event, mark, popover) {
+    if (mark.contains(event.target) || popover.contains(event.target)) return true;
+    const { clientX: x, clientY: y } = event;
+    const card = popover.getBoundingClientRect();
+    const fragments = Array.from(mark.getClientRects());
+    const containsPoint = rect => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+    if (containsPoint(card) || fragments.some(containsPoint)) return true;
+
+    // Connect the facing edges in viewport coordinates. A wrapped marker
+    // uses the same first or last line as the card's positioning anchor.
+    const below = popover.dataset.placement === "bottom";
+    const anchor = below ? fragments.at(-1) : fragments[0];
+    if (!anchor) return false;
+    const wordEdge = below ? anchor.bottom : anchor.top;
+    const cardEdge = below ? card.top : card.bottom;
+    const gap = cardEdge - wordEdge;
+    if (below ? gap <= 0 : gap >= 0) return false;
+    const fraction = (y - wordEdge) / gap;
+    if (fraction < 0 || fraction > 1) return false;
+    const left = anchor.left + (card.left - anchor.left) * fraction;
+    const right = anchor.right + (card.right - anchor.right) * fraction;
+    return x >= left && x <= right;
   }
 
-  function onCorrectionPointerOut(event) {
-    if (event.pointerType === "touch") return;
-    const mark = correctionMarkFromEvent(event);
-    if (!mark || (event.relatedTarget && (mark.contains(event.relatedTarget) || $("correction-popover").contains(event.relatedTarget)))) return;
-    scheduleCorrectionPopoverClose(false);
+  function onCorrectionPointer(event) {
+    const active = state.proofreadingActive;
+    const mouse = event.pointerType === "mouse";
+    if (event.pointerType === "touch" || (!active && (!mouse || event.type === "pointermove"))) return;
+    if (active && correctionHoverContains(event, active.marker, $("correction-popover"))) {
+      cancelCorrectionPopoverClose();
+      return;
+    }
+    const mark = mouse && correctionMarkFromEvent(event);
+    if (mark) openCorrectionPopover(mark, false);
+    else if (active && !state.proofreadingCloseTimer) scheduleCorrectionPopoverClose(false);
   }
 
   function onCorrectionClick(event) {
@@ -7551,9 +7571,15 @@
     if (mark) openCorrectionPopover(mark, false, true);
   }
 
-  function scheduleCorrectionPopoverClose(restoreFocus) {
+  function cancelCorrectionPopoverClose() {
     window.clearTimeout(state.proofreadingCloseTimer);
+    state.proofreadingCloseTimer = 0;
+  }
+
+  function scheduleCorrectionPopoverClose(restoreFocus) {
+    cancelCorrectionPopoverClose();
     state.proofreadingCloseTimer = window.setTimeout(function () {
+      state.proofreadingCloseTimer = 0;
       const popover = $("correction-popover");
       if (popover && popover.contains(document.activeElement)) return;
       closeCorrectionPopover(restoreFocus);
@@ -7633,7 +7659,7 @@
       popover.dataset.placement = placement;
       if (popover.contains(focused) && document.activeElement !== focused) {
         focused.focus({ preventScroll: true });
-        window.clearTimeout(state.proofreadingCloseTimer);
+        cancelCorrectionPopoverClose();
       }
     }
     popover.style.maxHeight = (openBelow ? below : above) / zoom + "px";
@@ -7846,7 +7872,7 @@
     const popover = $("correction-popover");
     const entry = currentCorrectionEntry(mark);
     if (!popover || !entry) return;
-    window.clearTimeout(state.proofreadingCloseTimer);
+    cancelCorrectionPopoverClose();
     const opening = state.proofreadingActive !== entry || popover.hidden || popover.getAttribute("aria-hidden") === "true";
     if (!opening && !focusFirst && !rankWithContext) return;
     if (opening) {
@@ -7902,7 +7928,7 @@
   function closeCorrectionPopover(restoreFocus) {
     const popover = $("correction-popover");
     if (!popover || popover.hidden) return;
-    window.clearTimeout(state.proofreadingCloseTimer);
+    cancelCorrectionPopoverClose();
     const active = state.proofreadingActive;
     const selection = state.proofreadingFocusSelection;
     const shouldRestore = Boolean(restoreFocus || state.proofreadingKeyboardOpen);
@@ -8105,8 +8131,15 @@
 
   function bindCorrectionPopover() {
     const popover = $("correction-popover");
-    popover.addEventListener("pointerenter", function () { window.clearTimeout(state.proofreadingCloseTimer); });
-    popover.addEventListener("pointerleave", function () { scheduleCorrectionPopoverClose(false); });
+    document.addEventListener("pointerover", onCorrectionPointer);
+    document.addEventListener("pointermove", onCorrectionPointer, { passive: true });
+    document.documentElement.addEventListener("pointerleave", function (event) {
+      if (event.pointerType !== "touch" && state.proofreadingActive) scheduleCorrectionPopoverClose(false);
+    });
+    popover.addEventListener("pointerenter", cancelCorrectionPopoverClose);
+    popover.addEventListener("pointerleave", function (event) {
+      if (event.pointerType === "touch") scheduleCorrectionPopoverClose(false);
+    });
     popover.addEventListener("focusout", function (event) {
       if (!event.relatedTarget || !popover.contains(event.relatedTarget)) scheduleCorrectionPopoverClose(false);
     });

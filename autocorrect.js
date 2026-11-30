@@ -1,46 +1,12 @@
 (function attachArborAutocorrect(root, factory) {
-  const api = factory();
+  const contractions = typeof module === "object" && module.exports
+    ? require("./contractions.js")
+    : root.ArborContractions;
+  const api = factory(contractions);
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.ArborAutocorrect = api;
-})(globalThis, function createArborAutocorrect() {
+})(globalThis, function createArborAutocorrect(contractions) {
   const SUBJECTS = /\b(?:i|you|we|they|he|she|it)\s+$/iu;
-  const CONTRACTIONS = Object.freeze({
-    im: "I'm",
-    imm: "I'm",
-    ive: "I've",
-    dont: "don't",
-    doesnt: "doesn't",
-    didnt: "didn't",
-    isnt: "isn't",
-    arent: "aren't",
-    wasnt: "wasn't",
-    werent: "weren't",
-    hasnt: "hasn't",
-    havent: "haven't",
-    hadnt: "hadn't",
-    couldnt: "couldn't",
-    shouldnt: "shouldn't",
-    wouldnt: "wouldn't",
-    mustnt: "mustn't",
-    neednt: "needn't",
-    youre: "you're",
-    youve: "you've",
-    youll: "you'll",
-    theyre: "they're",
-    theyve: "they've",
-    theyll: "they'll",
-    weve: "we've",
-    couldve: "could've",
-    shouldve: "should've",
-    wouldve: "would've",
-    mightve: "might've",
-    mustve: "must've"
-  });
-  const CONTEXTUAL_CORRECTIONS = Object.freeze({
-    cant: "can't",
-    wont: "won't",
-    maen: "mean"
-  });
   const COMMON_TYPO_CORRECTIONS = Object.freeze({
     adn: "and",
     recieve: "receive",
@@ -57,11 +23,6 @@
   });
   function normalized(value) {
     return String(value || "").normalize("NFC").toLocaleLowerCase();
-  }
-
-  function knownContraction(word) {
-    const key = normalized(word);
-    return Object.hasOwn(CONTRACTIONS, key) ? CONTRACTIONS[key] : null;
   }
 
   function knownTypo(word) {
@@ -136,22 +97,17 @@
   }
 
   function knownTypingSpelling(word, before) {
-    const contraction = knownContraction(word);
-    if (contraction) return { replacement: contraction, rule: "common-contraction" };
-    if (Object.hasOwn(CONTEXTUAL_CORRECTIONS, word) && SUBJECTS.test(before)) {
-      return { replacement: CONTEXTUAL_CORRECTIONS[word], rule: word === "maen" ? "subject-context" : "contextual-contraction" };
-    }
+    const contraction = contractions.recognize(word, before, "");
+    if (contraction?.automatic) return { replacement: contraction.replacement, rule: "common-contraction" };
+    if (word === "imm") return { replacement: "I'm", rule: "common-contraction" };
+    if (word === "maen" && SUBJECTS.test(before)) return { replacement: "mean", rule: "subject-context" };
     const typo = knownTypo(word);
     return typo ? { replacement: typo, rule: "common-typo" } : null;
   }
 
-  function safeTypingPrefix(before) {
-    return !/[\p{L}\p{N}_@#./-]$/u.test(before) && !/(?:^|\s)(?:[a-z]+:\/\/|www\.)\S*$/iu.test(before);
-  }
-
   function typingCorrection(word, before, options) {
     if (!/^[\p{L}]+(?:['’][\p{L}]+)*$/u.test(word) || /^(?:https?|www)$/iu.test(word) ||
-        !safeTypingPrefix(before) || isPersonalWord(word, options.personalWords)) return null;
+        !contractions.safePrefix(before) || isPersonalWord(word, options.personalWords)) return null;
     const sentenceStart = startsSentence(before);
     const lower = normalized(word);
     const initiallyCapitalized = /^[A-Z]/u.test(word);
@@ -171,7 +127,7 @@
     const word = String(wordValue || "");
     const lower = normalized(word);
     if (!/^[\p{L}]+(?:['’][\p{L}]+)*$/u.test(word) || /\p{Lu}/u.test(word)
-        || !Array.isArray(options) || isPersonalWord(word, personalWords)) return null;
+        || !Array.isArray(options) || contractions.hasForm(lower) || isPersonalWord(word, personalWords)) return null;
     if (!result || result.status !== "suggestions" || !Array.isArray(result.suggestions)) return null;
     const suggestion = result.suggestions.find(function (item) {
       return item && item.status === "suggestion" && item.original === word
@@ -196,7 +152,7 @@
     const before = String(contextBefore || "");
     if (!spell || typeof spell.correct !== "function" || typeof spell.suggest !== "function") return null;
     if (!/^[\p{L}]+(?:['’][\p{L}]+)*$/u.test(word) || word.length < 2) return null;
-    if (/\p{Lu}/u.test(word) || isPersonalWord(word, personalWords) || isAcceptedSpelling(word)) return null;
+    if (/\p{Lu}/u.test(word) || !contractions.safePrefix(before) || isPersonalWord(word, personalWords) || isAcceptedSpelling(word)) return null;
 
     let replacement = null;
     let rule = "";
@@ -204,7 +160,7 @@
     if (known) {
       replacement = known.replacement;
       rule = known.rule;
-    } else if (Array.from(lower).length >= 5 && !spell.correct(word) && !spell.correct(lower)) {
+    } else if (!contractions.hasForm(lower) && Array.from(lower).length >= 5 && !spell.correct(word) && !spell.correct(lower)) {
       const closeCandidates = spell.suggest(word).filter(function (candidate) {
         return candidate === candidate.toLocaleLowerCase() && spell.correct(candidate) && distanceAtMostOne(word, candidate);
       });
@@ -228,9 +184,8 @@
   return Object.freeze({
     highConfidenceCorrection: highConfidenceCorrection,
     typingCorrection: typingCorrection,
-    safeTypingPrefix: safeTypingPrefix,
+    safeTypingPrefix: contractions.safePrefix,
     contextCandidateCorrection: contextCandidateCorrection,
-    knownContraction: knownContraction,
     knownTypo: knownTypo,
     isAcceptedSpelling: isAcceptedSpelling
   });

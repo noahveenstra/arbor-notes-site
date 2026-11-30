@@ -1,6 +1,6 @@
 "use strict";
 
-importScripts("./autocorrect.js?v=arb-275-auto-case", "./proofreading.js?v=arb-273-proofreading", "./vendor/spellcheck/nspell.js");
+importScripts("./contractions.js", "./autocorrect.js?v=arb-275-contractions", "./proofreading.js?v=arb-275-contractions", "./vendor/spellcheck/nspell.js");
 
 const standardDictionary = { prefix: "./vendor/spellcheck/en", request: null, retryAfter: 0 };
 const expandedDictionary = {

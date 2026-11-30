@@ -1,7 +1,7 @@
 import { tagForGrammar, tokenizeForGrammar } from "./proofreading-tagger.mjs";
 import { NO_PLURAL } from "./proofreading-lexicon.mjs";
 import { pluralOf } from "./proofreading-agreement.mjs";
-import { FORMS as MISSING_APOSTROPHES } from "./proofreading-contractions.mjs";
+import { isUnambiguousContraction } from "./proofreading-contractions.mjs";
 import { functionWordPrefix } from "./proofreading-spans.mjs";
 
 const MODALS = new Set("can could may might must shall should will would ca wo sha".split(" "));
@@ -58,7 +58,7 @@ function suggestion(token, replacement, ruleId, message) {
 
 function nominal(tokens, start, modifierObject = false) {
   const first = tokens[start];
-  if (!first || MISSING_APOSTROPHES.has(first.lower)) return null;
+  if (!first || isUnambiguousContraction(first.lower)) return null;
   if (PRONOUN_NUMBER.has(first.lower)) return { next: start + 1, head: first, number: PRONOUN_NUMBER.get(first.lower) };
   if (first.lower === "one" && tokens[start + 1]?.lower === "of") return { next: start + 1, head: first, number: "singular" };
   if (!modifierObject && !NOMINAL_PREFIX.has(first.lower) && !/^NNP/u.test(first.tag) && first.tag !== "NNS") return null;
@@ -66,7 +66,7 @@ function nominal(tokens, start, modifierObject = false) {
   let index = start;
   for (; index < tokens.length && index < start + 7; index++) {
     const token = tokens[index];
-    if (MISSING_APOSTROPHES.has(token.lower) || (head && ADVERBIAL_TIME.has(token.lower))) break;
+    if (isUnambiguousContraction(token.lower) || (head && ADVERBIAL_TIME.has(token.lower))) break;
     if (NOMINAL_PREFIX.has(token.lower) && index === start) continue;
     if (!head && /^(?:DT|PRP\$)$/u.test(token.tag) && index > start) return null;
     if (NOUN.test(token.tag) && token.margin >= 5) head = token;
@@ -83,7 +83,7 @@ function nominal(tokens, start, modifierObject = false) {
 }
 
 function afterAdverbs(tokens, index, lexicon) {
-  while (tokens[index] && !MISSING_APOSTROPHES.has(tokens[index].lower) &&
+  while (tokens[index] && !isUnambiguousContraction(tokens[index].lower) &&
     (tokens[index].lower === "n't" || ADVERBIAL_TIME.has(tokens[index].lower) ||
       (ADVERB.test(tokens[index].tag) && lexicon?.has(tokens[index].lower)))) index++;
   return index;
@@ -189,13 +189,6 @@ function addressEdit(text, tokens, protectedText, lexicon) {
   };
 }
 
-function questionContraction(text, tokens, lexicon) {
-  const first = tokens[0];
-  if (!first || (first.lower !== "cant" && first.lower !== "wont") || !text.trimEnd().endsWith("?")) return null;
-  if (!PRONOUN_NUMBER.has(tokens[1]?.lower) || !VERB.test(tokens[afterAdverbs(tokens, 2, lexicon)]?.tag ?? "")) return null;
-  return suggestion(first, MISSING_APOSTROPHES.get(first.lower), "contraction", "Missing apostrophe");
-}
-
 function quantityEdit(text, tokens, index, lexicon) {
   const cue = tokens[index];
   const numeric = cue.tag === "CD" && /^\d{1,3}$/u.test(cue.lower) && Number(cue.lower) > 1;
@@ -250,8 +243,7 @@ function contextualSpans(text, context, protectedText, lexicon) {
   // Avoid applying sentence-level inferences inside a quotation or across
   // structured text. The regular span guard still checks each candidate.
   if (text.match(QUOTED) || protectedText.some(range => range.kind !== "name" && range.kind !== "digit")) return [];
-  const spans = [addressEdit(text, tokens, protectedText, lexicon), agreementEdit(tokens, 0, context, lexicon),
-    questionContraction(text, tokens, lexicon)];
+  const spans = [addressEdit(text, tokens, protectedText, lexicon), agreementEdit(tokens, 0, context, lexicon)];
   for (let index = 0; index < tokens.length; index++) {
     const token = tokens[index];
     if (CLAUSE_OPENERS.has(token.lower) && /^(?:IN|WRB)$/u.test(token.tag)) {

@@ -6227,7 +6227,7 @@
     if (state.proofreadingWorker) return state.proofreadingWorker;
     if (typeof Worker !== "function") return null;
     try {
-      const worker = new Worker("./proofreading-worker.js?v=arb-275-auto-case", { name: "arbor-local-proofreading" });
+      const worker = new Worker("./proofreading-worker.js?v=arb-275-contractions", { name: "arbor-local-proofreading" });
       worker.addEventListener("message", onProofreadingMessage);
       worker.addEventListener("error", function (event) {
         console.warn("Local writing suggestions could not start.", event.message || "Worker error");
@@ -6801,7 +6801,7 @@
     if (state.cascadeWorker) return state.cascadeWorker;
     if (typeof Worker !== "function") return null;
     try {
-      const worker = new Worker("./proofreading-cascade-worker.js?v=arb-273-proofreading", {
+      const worker = new Worker("./proofreading-cascade-worker.js?v=arb-275-contractions", {
         type: "module",
         name: "arbor-always-on-proofreading"
       });

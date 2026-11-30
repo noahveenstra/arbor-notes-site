@@ -2,10 +2,13 @@
   const autocorrect = typeof module === "object" && module.exports
     ? require("./autocorrect.js")
     : root.ArborAutocorrect;
-  const api = factory(autocorrect);
+  const contractions = typeof module === "object" && module.exports
+    ? require("./contractions.js")
+    : root.ArborContractions;
+  const api = factory(autocorrect, contractions);
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.ArborProofreading = api;
-})(globalThis, function createArborProofreading(autocorrect) {
+})(globalThis, function createArborProofreading(autocorrect, contractions) {
   const WORD_RE = /[\p{L}]+(?:['’][\p{L}]+)*/gu;
   const VOWEL_SOUND_EXCEPTIONS = new Set(["hour", "honest", "honor", "heir", "honour"]);
   const CONSONANT_SOUND_EXCEPTIONS = new Set(["unicorn", "university", "universal", "unit", "union", "user", "usual", "useful", "european", "euro", "eulogy", "one", "once"]);
@@ -156,15 +159,10 @@
       if (autocorrect?.isAcceptedSpelling?.(word)) continue;
       const capital = word[0] !== word[0].toLocaleLowerCase() && word[0] === word[0].toLocaleUpperCase();
       if (capital && /\p{M}/u.test(word.normalize("NFD"))) continue;
-      const contraction = autocorrect?.knownContraction?.(word);
-      const missingContraction = word.toLocaleLowerCase() === "im" || (!capital && contraction && spell.correct(contraction));
-      if (!missingContraction && (spell.correct(word) || spell.correct(word.toLowerCase()))) continue;
+      if (contractions.hasForm(word) || spell.correct(word) || spell.correct(word.toLowerCase())) continue;
       const typo = autocorrect?.knownTypo?.(word);
       let allCandidates;
-      if (missingContraction) {
-        const replacement = contraction || "I'm";
-        allCandidates = [{ label: replacement, replacement: replacement }];
-      } else if (typo && spell.correct(typo) && (!capital || !insideSentence)) {
+      if (typo && spell.correct(typo) && (!capital || !insideSentence)) {
         const replacement = caseLike(word, typo);
         allCandidates = [{ label: replacement, replacement: replacement }];
       } else if (capital) allCandidates = capitalizedSpellingCandidates(word, spell, insideSentence);
@@ -254,7 +252,21 @@
 
   function scan(text, spell, options) {
     const source = String(text || "");
-    const grammar = grammarIssues(source, options || {});
+    const mechanics = grammarIssues(source, options || {});
+    const grammarEnabled = options?.checkGrammarSuggestions !== false;
+    const apostrophes = contractions.suggestions(source, options?.continuesSentence)
+      .filter(item => grammarEnabled || item.automatic)
+      .map(item => {
+        const kind = grammarEnabled && item.word.toLowerCase() !== "im" ? "grammar" : "spelling";
+        const capitalize = mechanics.some(mark => mark.kind === "capitalization" && mark.start === item.start);
+        const replacement = capitalize ? item.replacement[0].toUpperCase() + item.replacement.slice(1) : item.replacement;
+        const correction = issue(item.start, item.end, kind, item.word, [replacement], "Missing apostrophe");
+        correction.transformClass = "contraction";
+        return correction;
+      });
+    const grammar = mechanics.filter(item =>
+      !apostrophes.some(match => item.start < match.end && item.end > match.start));
+    grammar.push(...apostrophes);
     const grammarRanges = grammar.map(function (item) { return [item.start, item.end]; });
     const spelling = spellingIssues(source, spell, options && options.continuesSentence).filter(function (item) {
       return !grammarRanges.some(function (range) { return item.start < range[1] && item.end > range[0]; });

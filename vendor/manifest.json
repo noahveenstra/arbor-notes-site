@@ -86,6 +86,79 @@
       "sha384": "g/Tl++1ddif5Zp5zjtZwydV+7tVKR5rWZYSfgWiPlMo/uEVNAGH7w9jrOuS8R9Sy"
     },
     {
+      "path": "vendor/fonts/AveriaSerifLibre-Light.woff2",
+      "bytes": 38980,
+      "sha384": "CWu8TDhNt03z92OAevCCWdR+KN0BFK1zWN3NGfIPFMJOEH5XwuGS+2PxJCPDjbp0",
+      "family": "Averia Serif Libre",
+      "style": "normal",
+      "weight": "300",
+      "license": "OFL-1.1",
+      "source": "Google Fonts delivery v19",
+      "licenseFile": "vendor/fonts/AveriaSerifLibre-OFL.txt"
+    },
+    {
+      "path": "vendor/fonts/AveriaSerifLibre-Regular.woff2",
+      "bytes": 38404,
+      "sha384": "BxYvp+xIlZp8cJ+H9yk3i8Auh46YHhITj+FJj0VgIZB1d9x0B0QSo97hdbFuY9KE",
+      "family": "Averia Serif Libre",
+      "style": "normal",
+      "weight": "400",
+      "license": "OFL-1.1",
+      "source": "Google Fonts delivery v19",
+      "licenseFile": "vendor/fonts/AveriaSerifLibre-OFL.txt"
+    },
+    {
+      "path": "vendor/fonts/AveriaSerifLibre-Bold.woff2",
+      "bytes": 38712,
+      "sha384": "h+V0gVKQN0YyzlvpN1QxdBuIPiK9bSzU53HPZNQCFVBwAG1yA9oZ1ArO9TOXsqHY",
+      "family": "Averia Serif Libre",
+      "style": "normal",
+      "weight": "700",
+      "license": "OFL-1.1",
+      "source": "Google Fonts delivery v19",
+      "licenseFile": "vendor/fonts/AveriaSerifLibre-OFL.txt"
+    },
+    {
+      "path": "vendor/fonts/AveriaSerifLibre-LightItalic.woff2",
+      "bytes": 43176,
+      "sha384": "Z6nvouzvxnH+f88qYSD2UbvhYcxIgmJVPipxSEjedY9F3KvKpUHx2ZE8cWdDVw5W",
+      "family": "Averia Serif Libre",
+      "style": "italic",
+      "weight": "300",
+      "license": "OFL-1.1",
+      "source": "Google Fonts delivery v19",
+      "licenseFile": "vendor/fonts/AveriaSerifLibre-OFL.txt"
+    },
+    {
+      "path": "vendor/fonts/AveriaSerifLibre-Italic.woff2",
+      "bytes": 42188,
+      "sha384": "3gzFD5xOw8dP2zKABYgVGEQBtpBre/iu8SDyfiVgIVuvtoQ5ceRA4n7KPomQoLcP",
+      "family": "Averia Serif Libre",
+      "style": "italic",
+      "weight": "400",
+      "license": "OFL-1.1",
+      "source": "Google Fonts delivery v19",
+      "licenseFile": "vendor/fonts/AveriaSerifLibre-OFL.txt"
+    },
+    {
+      "path": "vendor/fonts/AveriaSerifLibre-BoldItalic.woff2",
+      "bytes": 42976,
+      "sha384": "zFn2lsiI4oQ2Lp2oIoB6CqNpnGrg3RHHkWrgTrzQy1yvb5M3E/ihO56CeFYyfHU0",
+      "family": "Averia Serif Libre",
+      "style": "italic",
+      "weight": "700",
+      "license": "OFL-1.1",
+      "source": "Google Fonts delivery v19",
+      "licenseFile": "vendor/fonts/AveriaSerifLibre-OFL.txt"
+    },
+    {
+      "path": "vendor/fonts/AveriaSerifLibre-OFL.txt",
+      "bytes": 4401,
+      "sha384": "cyXWaisI3denBTSKJoN6/dZKTTUkL1kNeBlGLK0jIbuPun69Nt2pshdMSS/j1yzT",
+      "license": "OFL-1.1",
+      "source": "google/fonts@90abd17b4f97671435798b6147b698aa9087612f"
+    },
+    {
       "path": "vendor/fonts/Geist-Variable.woff2",
       "bytes": 69488,
       "sha384": "64CkhoivO5Ko9obQ6LD3zQCbs5XBAUovEno+JkZy5xW8FjBg47oOksPrs4oV4zzY",

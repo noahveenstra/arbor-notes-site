@@ -78,11 +78,23 @@
   }
 
   const RICH_FOOTER = "<!-- arbor-format:1 -->";
+  const RICH_FONT_FOOTER = "<!-- arbor-format:2 -->";
+  const AVERIA_FONT_VARIANTS = Object.freeze({
+    "averia-light": "Light",
+    averia: "Regular",
+    "averia-bold": "Bold",
+    "averia-light-italic": "Light Italic",
+    "averia-italic": "Italic",
+    "averia-bold-italic": "Bold Italic"
+  });
   const RICH_COLORS = ["yellow", "green", "blue", "pink"];
 
-  function richMarkDelimiters(tag, color) {
+  function richMarkDelimiters(tag, color, font) {
     if (tag === "U") return ["<u>", "</u>"];
     if (tag === "MARK" && RICH_COLORS.includes(color)) return ['<mark data-arbor-color="' + color + '">', "</mark>"];
+    if (tag === "SPAN" && Object.hasOwn(AVERIA_FONT_VARIANTS, font)) {
+      return ['<span data-arbor-font="' + font + '">', "</span>"];
+    }
     return null;
   }
 
@@ -96,8 +108,8 @@
   function splitRichMarkdown(raw) {
     const source = String(raw || "");
     const lastLine = source.endsWith("\n") ? source.slice(0, source.endsWith("\r\n") ? -2 : -1) : source;
-    if (!lastLine.endsWith(RICH_FOOTER)) return { body: source, footer: "" };
-    const suffix = /(?:^|\r?\n)<!-- arbor-format:1 -->(?:\r?\n)?$/.exec(source);
+    if (!lastLine.endsWith(RICH_FOOTER) && !lastLine.endsWith(RICH_FONT_FOOTER)) return { body: source, footer: "" };
+    const suffix = /(?:^|\r?\n)<!-- arbor-format:[12] -->(?:\r?\n)?$/.exec(source);
     if (!suffix) return { body: source, footer: "" };
     const body = source.slice(0, suffix.index);
     let fence = "";
@@ -109,10 +121,22 @@
     return { body, footer: suffix[0] };
   }
 
+  const richInlineTags = /<\/?u>|<mark data-arbor-color="(?:yellow|green|blue|pink)">|<\/mark>/g;
+  const richInlineTagsWithFonts = new RegExp(
+    richInlineTags.source + '|<span data-arbor-font="(?:' + Object.keys(AVERIA_FONT_VARIANTS).join("|") + ')">|</span>', "g"
+  );
+
+  function richPreviewText(raw) {
+    const { body, footer } = splitRichMarkdown(raw);
+    if (!footer) return body;
+    const tags = footer.includes(RICH_FONT_FOOTER) ? richInlineTagsWithFonts : richInlineTags;
+    return body.replace(tags, "");
+  }
+
   // Interpret only balanced, exact delimiters. The intervening text still
   // goes through the ordinary Markdown renderer and escaping.
-  function renderRichInline(source, hold) {
-    const tags = /<\/?u>|<mark data-arbor-color="(?:yellow|green|blue|pink)">|<\/mark>/g;
+  function renderRichInline(source, hold, allowFonts) {
+    const tags = allowFonts ? richInlineTagsWithFonts : richInlineTags;
     const stack = [];
     const replacements = [];
     for (const match of source.matchAll(tags)) {
@@ -122,8 +146,8 @@
         stack.push(match);
         continue;
       }
-      const kind = tag === "</u>" ? "<u>" : "<mark ";
-      if (!stack.length || !stack[stack.length - 1][0].startsWith(kind)) return source;
+      const openerTag = tag === "</u>" ? "<u>" : "<" + tag.slice(2, -1) + " ";
+      if (!stack.length || !stack[stack.length - 1][0].startsWith(openerTag)) return source;
       const opener = stack.pop();
       if (opener.index + opener[0].length === match.index) continue;
       replacements.push(opener, match);
@@ -180,7 +204,7 @@
       }
       source = rendered;
     }
-    if (rich) source = renderRichInline(source, hold);
+    if (rich) source = renderRichInline(source, hold, rich.includes(RICH_FONT_FOOTER));
     let html = escapeHTML(source)
       .replace(/\*\*\*([^*]+)\*\*\*/g, "<strong><em>$1</em></strong>")
       .replace(/\*\*((?:[^*]|\*(?!\*)[^*]+\*)+)\*\*/g, "<strong>$1</strong>")
@@ -225,7 +249,7 @@
   function markdownHTML(raw, allowRich = true) {
     const document = allowRich ? splitRichMarkdown(raw) : { body: String(raw || ""), footer: "" };
     const source = document.body.replace(/\r/g, "");
-    const lineHTML = line => inlineHTML(line, true, null, Boolean(document.footer));
+    const lineHTML = line => inlineHTML(line, true, null, document.footer);
     if (!source) return "";
     const lines = source.split("\n");
     const blocks = [];
@@ -312,5 +336,5 @@
     }).join("\n");
   }
 
-  return Object.freeze({ parseMarkdownListItem, splitMarkdownDocument, markdownHTML, serializeMarkdownList, safeMarkdownHref, richMarkDelimiters, splitRichMarkdown, markdownFence, RICH_FOOTER });
+  return Object.freeze({ parseMarkdownListItem, splitMarkdownDocument, markdownHTML, serializeMarkdownList, safeMarkdownHref, richMarkDelimiters, splitRichMarkdown, markdownFence, richPreviewText, RICH_FOOTER, RICH_FONT_FOOTER, AVERIA_FONT_VARIANTS });
 });

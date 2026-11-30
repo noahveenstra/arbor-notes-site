@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const { parseMarkdownListItem, markdownHTML, serializeMarkdownList, safeMarkdownHref, richMarkDelimiters, splitRichMarkdown, markdownFence, RICH_FOOTER } = window.ArborMarkdown;
+  const { parseMarkdownListItem, markdownHTML, serializeMarkdownList, safeMarkdownHref, richMarkDelimiters, splitRichMarkdown, markdownFence, richPreviewText, RICH_FOOTER, RICH_FONT_FOOTER, AVERIA_FONT_VARIANTS } = window.ArborMarkdown;
   const { field } = window.ArborCloudKitFields;
   const noteSorting = window.ArborNoteSorting;
   const noteSync = window.ArborNoteSync;
@@ -244,6 +244,7 @@
     aboutCloseTimer: 0
   };
   const FONT_OPTIONS = { sans: "var(--font-sans)", serif: "var(--font-serif)", mono: "var(--font-mono)", pixel: "var(--font-pixel)" };
+  for (const font of Object.keys(AVERIA_FONT_VARIANTS)) FONT_OPTIONS[font] = "var(--font-averia)";
   const FONT_LABELS = { sans: "Sans", serif: "Serif", mono: "Mono", pixel: "Pixel" };
   const SPELLING_CONTEXT_RANK_TIMEOUT_MS = 30_000;
   const AUTO_CORRECTION_CONTEXT_TIMEOUT_MS = 30_000;
@@ -1959,9 +1960,7 @@
   }
 
   function previewText(text) {
-    const rich = splitRichMarkdown(text);
-    const source = rich.footer ? rich.body.replace(/<\/?u>|<mark data-arbor-color="(?:yellow|green|blue|pink)">|<\/mark>/g, "") : rich.body;
-    return source
+    return richPreviewText(text)
       .replace(/^#{1,6}\s+/gm, "")
       .replace(/^\s*[-*+]\s+/gm, "")
       .replace(/^\s*>\s?/gm, "")
@@ -2952,12 +2951,10 @@
     document.documentElement.dataset.uiScale = state.appearance.uiScale;
     document.documentElement.style.setProperty("--note-body-width", state.appearance.bodyWidth + "%");
     document.documentElement.style.setProperty("--note-body-size", state.appearance.bodySize + "px");
-    document.documentElement.style.setProperty("--note-header-font-default", FONT_OPTIONS[state.appearance.headerFont] || FONT_OPTIONS.sans);
-    document.documentElement.style.setProperty("--note-body-font-default", FONT_OPTIONS[state.appearance.bodyFont] || FONT_OPTIONS.sans);
+    applyFontVariables("header", "default", state.appearance.headerFont);
+    applyFontVariables("body", "default", state.appearance.bodyFont);
     document.documentElement.dataset.defaultNoteHeaderFont = state.appearance.headerFont;
     document.documentElement.dataset.defaultNoteBodyFont = state.appearance.bodyFont;
-    document.documentElement.dataset.noteHeaderFont = state.appearance.headerFont;
-    document.documentElement.dataset.noteBodyFont = state.appearance.bodyFont;
     applyNoteFontStyle();
     if (theme === "system") document.documentElement.removeAttribute("data-theme");
     else document.documentElement.setAttribute("data-theme", theme);
@@ -2973,33 +2970,65 @@
     return state.appearance[kind + "Font"] || state.appearance.font || "sans";
   }
 
+  function applyFontVariables(kind, scope, font) {
+    const style = document.documentElement.style;
+    const isAveria = Object.hasOwn(AVERIA_FONT_VARIANTS, font);
+    const weight = isAveria ? (font.startsWith("averia-light") ? 300 : font.startsWith("averia-bold") ? 700 : 400)
+      : kind === "header" ? 700 : 400;
+    style.setProperty("--note-" + kind + "-font-" + scope, FONT_OPTIONS[font] || FONT_OPTIONS.sans);
+    style.setProperty("--note-" + kind + "-weight-" + scope, weight);
+    style.setProperty("--note-" + kind + "-style-" + scope, isAveria && font.endsWith("-italic") ? "italic" : "normal");
+  }
+
   function applyNoteFontStyle(note) {
     const selected = note || state.notes.find(function (item) { return item.recordName === state.selectedRecordName; });
     const headerFont = noteFontValue(selected && selected.record, "header");
     const bodyFont = noteFontValue(selected && selected.record, "body");
     const root = document.documentElement;
-    root.style.setProperty("--note-header-font-current", FONT_OPTIONS[headerFont] || FONT_OPTIONS.sans);
-    root.style.setProperty("--note-body-font-current", FONT_OPTIONS[bodyFont] || FONT_OPTIONS.sans);
+    const headerChanged = root.dataset.noteHeaderFont !== headerFont;
+    applyFontVariables("header", "current", headerFont);
+    applyFontVariables("body", "current", bodyFont);
     root.dataset.noteHeaderFont = headerFont;
     root.dataset.noteBodyFont = bodyFont;
     renderAboutPanel();
+    if (headerChanged && state.editor) fitTitle();
   }
 
-  function aboutFontControls() {
-    ["header", "body"].forEach(function (kind) {
-      const host = $("about-" + kind + "-font");
-      if (!host || host.childElementCount) return;
-      Object.keys(FONT_OPTIONS).forEach(function (font) {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.dataset.aboutFontKind = kind;
-        button.dataset.font = font;
-        button.setAttribute("role", "radio");
-        button.setAttribute("aria-checked", "false");
-        button.tabIndex = -1;
-        button.textContent = FONT_LABELS[font];
-        host.appendChild(button);
+  function populateNoteFontSelect(select, includeBaseFonts) {
+    if (includeBaseFonts) {
+      for (const [font, label] of Object.entries(FONT_LABELS)) select.add(new Option(label, font));
+    }
+    const group = document.createElement("optgroup");
+    group.label = "Averia Serif Libre";
+    for (const [font, variant] of Object.entries(AVERIA_FONT_VARIANTS)) {
+      group.append(new Option("Averia Serif Libre · " + variant, font));
+    }
+    select.append(group);
+  }
+
+  function wireNoteFontControls() {
+    for (const kind of ["header", "body"]) {
+      const about = $("about-" + kind + "-font");
+      populateNoteFontSelect(about, true);
+      about.addEventListener("change", () => saveNoteFontValue(kind, about.value));
+      const setting = $("settings-" + kind + "-font");
+      populateNoteFontSelect(setting, true);
+      setting.addEventListener("change", function () {
+        const before = capturePreferences();
+        state.appearance[kind + "Font"] = setting.value;
+        if (kind === "body") state.appearance.font = setting.value;
+        persistAppearance();
+        applyAppearance();
+        recordPreferenceChange(before, "Change " + kind + " font", "settings-" + kind + "Font");
       });
+    }
+    const formatting = $("about-formatting-font");
+    populateNoteFontSelect(formatting, false);
+    formatting.addEventListener("pointerdown", rememberInspectorSelection);
+    formatting.addEventListener("change", function () {
+      if (!formatting.value || Object.hasOwn(AVERIA_FONT_VARIANTS, formatting.value)) {
+        applyInspectorFormatting("font", "Change selected text font", formatting.value);
+      }
     });
   }
 
@@ -3126,17 +3155,8 @@
       : "Location data isn’t available in the current web note record.";
     const header = noteFontValue(note.record, "header");
     const body = noteFontValue(note.record, "body");
-    [["header", header], ["body", body]].forEach(function (values) {
-      const kind = values[0];
-      const value = values[1];
-      const host = $("about-" + kind + "-font");
-      if (!host) return;
-      host.querySelectorAll("[data-about-font-kind]").forEach(function (button) {
-        const selected = button.dataset.font === value;
-        button.setAttribute("aria-checked", String(selected));
-        button.tabIndex = selected ? 0 : -1;
-      });
-    });
+    $("about-header-font").value = header;
+    $("about-body-font").value = body;
     const differsFromDefault = header !== state.appearance.headerFont || body !== state.appearance.bodyFont;
     $("about-style-actions").hidden = !differsFromDefault;
     $("about-make-default").hidden = !differsFromDefault;
@@ -3273,8 +3293,6 @@
   function selectedSettingsValue(group) {
     if (group === "uiScale") return state.appearance.uiScale;
     if (group === "theme") return appearanceTheme();
-    if (group === "headerFont") return state.appearance.headerFont;
-    if (group === "bodyFont") return state.appearance.bodyFont;
     if (group === "textSize") return state.appearance.textSize;
     if (group === "margins") return state.appearance.margins;
     if (group === "tabs") return state.preferences.tabsEnabled ? "enabled" : "disabled";
@@ -3292,7 +3310,9 @@
   }
 
   function syncSettingsControls() {
-    ["theme", "uiScale", "headerFont", "bodyFont", "textSize", "margins", "tabs"].forEach(syncSettingGroup);
+    ["theme", "uiScale", "textSize", "margins", "tabs"].forEach(syncSettingGroup);
+    $("settings-header-font").value = state.appearance.headerFont;
+    $("settings-body-font").value = state.appearance.bodyFont;
     const noteSortOrder = $("note-sort-order");
     if (noteSortOrder) noteSortOrder.value = state.preferences.noteSortOrder;
     const name = $("settings-display-name");
@@ -4527,8 +4547,9 @@
     if (["EM", "I"].includes(node.tagName)) return ["*", "*"];
     if (node.tagName === "CODE") return ["`", "`"];
     if (["S", "DEL", "STRIKE"].includes(node.tagName)) return ["~~", "~~"];
-    const rich = richMarkDelimiters(node.tagName, node.dataset.arborColor);
-    return rich && node.closest("#note-body[data-rich-footer]")?.dataset.richFooter ? rich : ["", ""];
+    const footer = node.closest("#note-body[data-rich-footer]")?.dataset.richFooter;
+    if (!footer || (node.tagName === "SPAN" && !footer.includes(RICH_FONT_FOOTER))) return ["", ""];
+    return richMarkDelimiters(node.tagName, node.dataset.arborColor, node.dataset.arborFont) || ["", ""];
   }
 
   function renderEditableMarkdown(body, markdown) {
@@ -5518,13 +5539,13 @@
     if (range.collapsed || !body.contains(range.commonAncestorContainer)) return;
     const block = editorBlockForNode(body, range.startContainer);
     if (block !== editorBlockForNode(body, range.endContainer)) return;
-    const marks = block.querySelectorAll("b, strong, i, em, s, del, strike, u, code, mark, font, span[style]");
+    const marks = block.querySelectorAll("b, strong, i, em, s, del, strike, u, code, mark, font, span[style], span[data-arbor-font]");
     if (!marks.length) return;
     const start = editorTextOffset(block, range.startContainer, range.startOffset);
     const end = editorTextOffset(block, range.endContainer, range.endOffset);
     if (start === null || end === null || start >= end) return;
     const consumed = Array.from(marks).filter(function (mark) {
-      if (mark.tagName === "SPAN" && !Array.from(mark.style).some(property =>
+      if (mark.tagName === "SPAN" && !mark.dataset.arborFont && !Array.from(mark.style).some(property =>
         /^(?:color|background(?:-color)?|font(?:-[\w-]+)?|text-decoration(?:-[\w-]+)?|caret-color)$/.test(property))) return false;
       const length = mark.textContent.length;
       if (!length || !range.intersectsNode(mark)) return false;
@@ -5558,7 +5579,8 @@
     underline: "u",
     strike: "s,del,strike",
     code: "code",
-    highlight: "mark[data-arbor-color]"
+    highlight: "mark[data-arbor-color]",
+    font: "span[data-arbor-font]"
   };
   const INSPECTOR_INLINE_MARKS = Object.values(INSPECTOR_MARKS).join(",");
   let inspectorSelection = null;
@@ -5610,11 +5632,20 @@
       (style === "code" || !run.node.parentElement.closest("code")));
   }
 
+  function inspectorFont(run) {
+    return run.node.parentElement.closest(INSPECTOR_MARKS.font)?.dataset.arborFont || "";
+  }
+
   function syncAboutFormatting() {
     const panel = $("about-formatting");
     if (panel.hidden || $("about-note-panel").hidden) return;
     const runs = inspectorTextRuns(currentInspectorRange($("note-body")));
     $("about-formatting-hint").hidden = Boolean(runs.length);
+    const fontSelect = $("about-formatting-font");
+    const fontRuns = inspectorStyleRuns(runs, "font");
+    const fonts = new Set(fontRuns.map(inspectorFont));
+    fontSelect.disabled = !fontRuns.length || state.nativeSchema;
+    fontSelect.value = fonts.size > 1 ? "mixed" : fonts.values().next().value || "";
     for (const button of panel.querySelectorAll("[data-inspector-format]")) {
       const style = button.dataset.inspectorFormat;
       const eligible = inspectorStyleRuns(runs, style);
@@ -5651,12 +5682,13 @@
     }
   }
 
-  function addInspectorMark(text, style) {
-    const tag = TYPED_INLINE_TAGS[style];
+  function addInspectorMark(text, style, font) {
+    const tag = style === "font" ? "span" : TYPED_INLINE_TAGS[style];
     const previous = text.previousSibling;
     const next = text.nextSibling;
     const matches = node => node?.nodeName.toLowerCase() === tag &&
-      (style !== "highlight" || node.dataset.arborColor === "yellow");
+      (style !== "highlight" || node.dataset.arborColor === "yellow") &&
+      (style !== "font" || node.dataset.arborFont === font);
     if (matches(previous)) {
       previous.appendChild(text);
       if (matches(next)) {
@@ -5667,6 +5699,7 @@
     else {
       const mark = document.createElement(tag);
       if (style === "highlight") mark.dataset.arborColor = "yellow";
+      if (style === "font") mark.dataset.arborFont = font;
       text.replaceWith(mark);
       mark.appendChild(text);
     }
@@ -5678,14 +5711,16 @@
     return template.content.textContent;
   }
 
-  function applyInspectorFormatting(style, label) {
+  function applyInspectorFormatting(style, label, font) {
     const body = $("note-body");
     const range = currentInspectorRange(body)?.cloneRange();
     const runs = inspectorStyleRuns(inspectorTextRuns(range), style);
     if (!runs.length) return;
     const selector = INSPECTOR_MARKS[style] || INSPECTOR_INLINE_MARKS;
-    const remove = style === "clear" || runs.every(run => run.node.parentElement.closest(selector));
-    const rich = style === "underline" || style === "highlight";
+    const fontChange = style === "font";
+    if (fontChange && runs.every(run => inspectorFont(run) === font)) return;
+    const remove = fontChange ? !font : style === "clear" || runs.every(run => run.node.parentElement.closest(selector));
+    const rich = fontChange || style === "underline" || style === "highlight";
     const parts = bodyMarkdownParts(body);
     const previousMarkdown = parts.noteText;
     if (rich && state.nativeSchema) return;
@@ -5702,8 +5737,11 @@
       showToast("Formatting applies to text outside fenced code blocks.", true);
       return;
     }
-    if (rich && !remove && !body.dataset.richFooter &&
-        /<\/?(?:u|mark)(?:[\s>])|<!-- arbor-format:/.test(previousMarkdown)) {
+    const footer = body.dataset.richFooter;
+    const wouldInterpretMarks = !footer && /<\/?(?:u|mark)(?:[\s>])|<!-- arbor-format:/.test(previousMarkdown);
+    const wouldInterpretFonts = fontChange && !footer?.includes(RICH_FONT_FOOTER) &&
+      /<span\s+data-arbor-font|<\/span>/.test(previousMarkdown);
+    if (rich && !remove && (wouldInterpretMarks || wouldInterpretFonts)) {
       showToast("This note contains literal markup. Arbor kept its formatting.", true);
       return;
     }
@@ -5719,14 +5757,17 @@
     const original = body.cloneNode(true);
 
     for (const run of runs) {
-      if (!remove && run.node.parentElement.closest(selector)) continue;
+      if (!remove && (fontChange ? inspectorFont(run) === font : run.node.parentElement.closest(selector))) continue;
       if (!remove && !run.node.data.slice(run.start, run.end).trim()) continue;
       if (run.end < run.node.length) run.node.splitText(run.end);
       const text = run.start ? run.node.splitText(run.start) : run.node;
-      if (remove || style === "code") stripInspectorMarks(text, remove ? selector : INSPECTOR_INLINE_MARKS);
-      if (!remove) addInspectorMark(text, style);
+      if (remove || fontChange) stripInspectorMarks(text, selector);
+      else if (style === "code") stripInspectorMarks(text, INSPECTOR_INLINE_MARKS);
+      if (!remove) addInspectorMark(text, style, font);
     }
-    if (rich && !remove && !body.dataset.richFooter) body.dataset.richFooter = "\n" + RICH_FOOTER;
+    if (fontChange && !remove) {
+      body.dataset.richFooter = footer ? footer.replace(RICH_FOOTER, RICH_FONT_FOOTER) : "\n" + RICH_FONT_FOOTER;
+    } else if (rich && !remove && !footer) body.dataset.richFooter = "\n" + RICH_FOOTER;
     const nextMarkdown = bodyMarkdown(body);
     const changed = nextMarkdown !== previousMarkdown;
     const supported = !changed || inspectorMarkdownText(nextMarkdown) === inspectorMarkdownText(previousMarkdown);
@@ -14581,7 +14622,7 @@
     }, true);
 
     const richEditor = $("rich-editor");
-    aboutFontControls();
+    wireNoteFontControls();
     setAboutTab("information", false);
     $("note-actions-button").addEventListener("click", function () { toggleAboutPanel(); });
     $("about-note-tabs").addEventListener("click", function (event) {
@@ -14612,24 +14653,11 @@
       }
     });
     $("about-note-panel").addEventListener("click", function (event) {
-      const fontButton = event.target.closest("[data-about-font-kind]");
-      if (fontButton) saveNoteFontValue(fontButton.dataset.aboutFontKind, fontButton.dataset.font);
       if (event.target.closest("#about-make-default")) {
         const note = state.notes.find(function (item) { return item.recordName === state.selectedRecordName; });
         if (note) setNoteFontDefaults(noteFontValue(note.record, "header"), noteFontValue(note.record, "body"));
       }
       if (event.target.closest("#about-style-undo")) undoNoteFontOverrides();
-    });
-    $("about-note-panel").addEventListener("keydown", function (event) {
-      const button = event.target.closest("[data-about-font-kind]");
-      if (!button || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-      event.preventDefault();
-      const options = Array.from(button.parentElement.querySelectorAll("[data-about-font-kind]"));
-      const index = options.indexOf(button);
-      const next = event.key === "Home" ? 0 : event.key === "End" ? options.length - 1
-        : (index + (event.key === "ArrowRight" ? 1 : -1) + options.length) % options.length;
-      options[next].click();
-      options[next].focus();
     });
     richEditor.addEventListener("focusin", function () { $("note-pane").classList.add("is-writing"); });
     richEditor.addEventListener("focusout", function (event) {
@@ -15310,8 +15338,6 @@
         const before = capturePreferences();
         if (group === "theme") state.appearance.theme = value;
         else if (group === "uiScale") state.appearance.uiScale = value;
-        else if (group === "headerFont") state.appearance.headerFont = value;
-        else if (group === "bodyFont") { state.appearance.bodyFont = value; state.appearance.font = value; }
         else if (group === "textSize") {
           state.appearance.textSize = value;
           state.appearance.bodySize = TEXT_SIZE_OPTIONS[value];
@@ -15327,7 +15353,7 @@
         if (group === "theme") applyAppearanceWithMotion();
         else applyAppearance();
         syncSettingsControls();
-        const labels = { theme: "Change color theme", uiScale: "Change UI scale", headerFont: "Change header font", bodyFont: "Change body font", textSize: "Change note text size", margins: "Change note margins", tabs: "Change note tabs preference" };
+        const labels = { theme: "Change color theme", uiScale: "Change UI scale", textSize: "Change note text size", margins: "Change note margins", tabs: "Change note tabs preference" };
         recordPreferenceChange(before, labels[group], "settings-" + group);
       });
       button.addEventListener("keydown", function (event) {

@@ -381,10 +381,12 @@ body.settings-open { overflow: hidden; }
 
 .settings-note-preview h2 {
   margin-block-end: var(--space-2);
-  font: 700 var(--text-title2-size)/1.25 var(--note-header-font-default, var(--font-sans));
+  font: var(--note-header-style-default, normal) var(--note-header-weight-default, 700) var(--text-title2-size)/1.25 var(--note-header-font-default, var(--font-sans));
 }
 
-.settings-note-preview p { font: var(--note-body-size)/1.42 var(--note-body-font-default, var(--font-sans)); }
+.settings-note-preview p {
+  font: var(--note-body-style-default, normal) var(--note-body-weight-default, 400) var(--note-body-size)/1.42 var(--note-body-font-default, var(--font-sans));
+}
 
 .settings-toggle-row {
   gap: var(--space-1) var(--space-4);

@@ -510,6 +510,7 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
   #note-title, #rich-editor .note-body { width: 100%; }
 }
 .note-body ul, .note-body ol { margin: 0 0 20px; padding-left: 1.35em; }
+.note-body :is(ul, ol):has(+ :is(ul, ol)[data-list-continuation]) { margin-bottom: 4px; }
 .note-body ul li[data-indent-level="1"] { list-style-type: circle; }
 .note-body ul li[data-indent-level="2"] { list-style-type: square; }
 .note-body ol li[data-indent-level="1"] { list-style-type: lower-alpha; }

@@ -4952,15 +4952,17 @@
       } else inlineNodes.push(node);
     });
     flushInlineRun();
-    const serializedBlocks = blocks;
-    const noteText = serializedBlocks.map(function (block) { return block.markdown; }).join("\n\n");
+    let noteText = "";
     const parts = [];
-    let offset = 0;
-    serializedBlocks.forEach(function (block, index) {
-      if (index) offset += 2;
-      const start = offset;
+    blocks.forEach(function (block, index) {
+      if (index) {
+        const previousTag = blocks[index - 1].node?.tagName;
+        const continues = block.node?.dataset.listContinuation === "line" && (previousTag === "UL" || previousTag === "OL");
+        noteText += continues ? "\n" : "\n\n";
+      }
+      const start = noteText.length;
       if (block.node && block.markdown) parts.push({ node: block.node, markdown: block.markdown, start: start, end: start + block.markdown.length });
-      offset += block.markdown.length;
+      noteText += block.markdown;
     });
     return { noteText: noteText + (body.dataset.richFooter || ""), parts: parts };
   }

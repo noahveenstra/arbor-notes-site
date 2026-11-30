@@ -287,6 +287,13 @@
       const first = parseMarkdownListItem(lines[index]);
       if (first) {
         const tag = first.ordered ? "ol" : "ul";
+        const afterBlank = index > 0 && !lines[index - 1].trim();
+        const previous = parseMarkdownListItem(lines[index - (afterBlank ? 2 : 1)]);
+        // Older web saves can have a structural blank line at a change in depth.
+        // Leave longer breaks to the normal block layout.
+        const continues = previous && previous.indentation !== first.indentation &&
+          previous.ordered === first.ordered && previous.marker === first.marker &&
+          previous.delimiter === first.delimiter && previous.checklist === first.checklist;
         const items = [];
         while (index < lines.length) {
           const item = parseMarkdownListItem(lines[index]);
@@ -300,7 +307,8 @@
         }
         const level = Math.ceil(first.indentation.length / 2);
         const attrs = (first.checklist ? ' data-checklist="true"' : "") + (!first.ordered ? ' data-marker="' + escapeHTML(first.marker) + '"' : ' start="' + (first.numberSpelling ? first.numberSpelling.replace(/^0+(?=\d)/, "") : first.number) + '" data-delimiter="' + escapeHTML(first.delimiter) + '"') + (first.indentation ? ' data-indent="' + escapeHTML(first.indentation) + '"' : "") + ' data-indent-level="' + level + '"';
-        blocks.push("<" + tag + attrs + ">" + items.join("") + "</" + tag + ">"); continue;
+        const continuation = continues ? ' data-list-continuation="' + (afterBlank ? "block" : "line") + '"' : "";
+        blocks.push("<" + tag + attrs + continuation + ">" + items.join("") + "</" + tag + ">"); continue;
       }
       if (/^>\s?/.test(lines[index])) {
         const quoted = [];

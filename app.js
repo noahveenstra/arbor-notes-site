@@ -6245,6 +6245,8 @@
     state.automaticSpellingRequests.clear();
   }
 
+  const PROOFREADING_EXCLUDED = "code, pre, script, style, [data-proofreading-ignore]";
+
   function proofreadingTextNodes(body, spellingContinuations) {
     const includeContinuations = Array.isArray(spellingContinuations);
     const show = includeContinuations ? NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT : NodeFilter.SHOW_TEXT;
@@ -6261,7 +6263,7 @@
       }
       const parent = node.parentElement;
       if (!node.nodeValue || !node.nodeValue.trim()) continue;
-      if (parent?.closest("code, pre, script, style, [data-proofreading-ignore]")) {
+      if (parent?.closest(PROOFREADING_EXCLUDED)) {
         // The corrected text is still visible, even while its animation
         // excludes it from the spelling pass.
         if (includeContinuations && parent.closest(".correction-applied-highlight")) {
@@ -6391,9 +6393,15 @@
 
   function discardStaleProofreadingMarks(body) {
     if (!state.proofreadingCorrections.size) return;
+    const checkedBlocks = new Map();
     const marks = Array.from(body.querySelectorAll("[data-correction-id]")).filter(function (mark) {
       const entry = state.proofreadingCorrections.get(mark.dataset.correctionId);
-      return !entry || entry.marker !== mark || entry.word !== mark.textContent;
+      if (!entry || entry.marker !== mark || entry.word !== mark.textContent) return true;
+      if (!entry.capitalizationContext) return false;
+      const { block, text } = entry.capitalizationContext;
+      if (!block.contains(mark)) return true;
+      if (!checkedBlocks.has(block)) checkedBlocks.set(block, proofreadingBlocks(body, [], block).get(block)?.text);
+      return checkedBlocks.get(block) !== text;
     });
     if (marks.length) unwrapProofreadingMarks(body, marks);
     if (state.proofreadingActive && !state.proofreadingActive.marker.isConnected) closeCorrectionPopover(false);
@@ -6900,27 +6908,28 @@
     scheduleProofreading(body, 0);
   }
 
-  function blockCaretOffset(block, nodes, body) {
+  function blockCaretOffset(block, snapshot) {
     const selection = window.getSelection();
     if (!selection || !selection.isCollapsed || !selection.anchorNode || !block.contains(selection.anchorNode)) return null;
     if (selection.anchorNode.nodeType !== Node.TEXT_NODE) return null;
-    return proofreadingBlockOffset(block, selection.anchorNode, selection.anchorOffset, nodes, body);
+    return proofreadingBlockOffset(snapshot, selection.anchorNode, selection.anchorOffset);
   }
 
   function cascadeInsertionKey(item, span) {
     return JSON.stringify([item.key, span.start, span.replacement]);
   }
 
-  function appendCascadeEntries(entries, nodes, body, recordName) {
+  function appendCascadeEntries(entries, blocks, body, recordName) {
     const schedule = window.ArborProofreadingSchedule;
     state.cascadeSentences.forEach(function (item) {
       if (!item || item.recordName !== recordName || !Array.isArray(item.spans) || !item.spans.length) return;
       const block = proofreadingElementAtPath(body, item.blockPath);
-      if (!block) return;
-      const blockText = proofreadingBlockText(block, nodes, body);
+      const snapshot = blocks.get(block);
+      if (!snapshot) return;
+      const blockText = snapshot.text;
       if (blockText.slice(item.sentenceStart, item.sentenceStart + item.text.length) !== item.text) return;
       if (item.contextBefore && blockText.slice(item.sentenceStart - item.contextBefore.length, item.sentenceStart) !== item.contextBefore) return;
-      const caret = blockCaretOffset(block, nodes, body);
+      const caret = blockCaretOffset(block, snapshot);
       const active = schedule && caret != null ? schedule.typingWordRange(blockText, caret) : null;
       const localActive = active ? { start: active.start - item.sentenceStart, end: active.end - item.sentenceStart } : null;
       const spans = schedule ? schedule.filterActiveWord(item.spans, localActive) : item.spans;
@@ -6932,7 +6941,7 @@
         if (insertion && (!span.replacement || span.detectOnly)) return;
         // At a sentence end, keep the insertion in the preceding formatting run.
         const afterLastChar = insertion && span.start === item.text.length;
-        const position = proofreadingBlockPosition(block, afterLastChar ? absStart - 1 : absStart, nodes, body);
+        const position = proofreadingBlockPosition(snapshot, afterLastChar ? absStart - 1 : absStart);
         if (position && afterLastChar) position.offset += 1;
         if (!position || position.offset + length > position.node.length) return;
         const word = position.node.nodeValue.slice(position.offset, position.offset + length);
@@ -6976,17 +6985,14 @@
     const worker = ensureCascadeWorker();
     if (!schedule || !worker || state.preferences.checkGrammarSuggestions === false) return;
     const nodes = proofreadingTextNodes(body);
-    const blocks = [];
-    nodes.forEach(function (node) {
-      const block = proofreadingBlockForNode(node, body);
-      if (block && !blocks.includes(block)) blocks.push(block);
-    });
+    const blocks = proofreadingBlocks(body, nodes);
     const live = new Set();
-    blocks.forEach(function (block) {
-      const text = proofreadingBlockText(block, nodes, body);
+    blocks.forEach(function (snapshot, block) {
+      if (!snapshot.runs.some(run => run.nodeIndex !== undefined)) return;
+      const text = snapshot.text;
       const path = proofreadingBlockPath(block, body);
       if (!path) return;
-      const caret = blockCaretOffset(block, nodes, body);
+      const caret = blockCaretOffset(block, snapshot);
       const due = schedule.dueSentences(text, caret, caret == null ? "idle" : mode);
       due.forEach(function (sentence) {
         if (!sentence.text || sentence.text.length > 2000) return;
@@ -7175,9 +7181,27 @@
     return block && body.contains(block) ? block : body;
   }
 
-  function proofreadingBlockText(block, nodes, body) {
-    return nodes.filter(function (node) { return proofreadingBlockForNode(node, body) === block; })
-      .map(function (node) { return node.nodeValue || ""; }).join("");
+  function proofreadingBlocks(body, targets = [], scope = body) {
+    const targetIndices = new Map(targets.map((node, index) => [node, index]));
+    const blocks = new Map();
+    const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      const parent = node.parentElement;
+      if (!node.nodeValue) continue;
+      // Keep a just-corrected word in the surrounding sentence while its
+      // animation makes that run ineligible for another edit.
+      if (parent?.closest(PROOFREADING_EXCLUDED) && !parent.closest(".correction-applied-highlight")) continue;
+      const block = proofreadingBlockForNode(node, body);
+      let snapshot = blocks.get(block);
+      if (!snapshot) {
+        snapshot = { text: "", runs: [] };
+        blocks.set(block, snapshot);
+      }
+      snapshot.runs.push({ node, nodeIndex: targetIndices.get(node), start: snapshot.text.length });
+      snapshot.text += node.nodeValue;
+    }
+    return blocks;
   }
 
   function proofreadingBlockPath(block, body) {
@@ -7201,27 +7225,15 @@
     return current;
   }
 
-  function proofreadingBlockPosition(block, offset, nodes, body) {
-    let blockOffset = 0;
-    for (let index = 0; index < nodes.length; index += 1) {
-      const node = nodes[index];
-      if (proofreadingBlockForNode(node, body) !== block) continue;
-      if (offset >= blockOffset && offset < blockOffset + node.length) {
-        return { node: node, nodeIndex: index, offset: offset - blockOffset };
-      }
-      blockOffset += node.length;
-    }
-    return null;
+  function proofreadingBlockPosition(snapshot, offset) {
+    const run = snapshot.runs.find(run => offset >= run.start && offset < run.start + run.node.length);
+    if (!run || run.nodeIndex === undefined) return null;
+    return { node: run.node, nodeIndex: run.nodeIndex, offset: offset - run.start };
   }
 
-  function proofreadingBlockOffset(block, targetNode, targetOffset, nodes, body) {
-    let offset = 0;
-    for (const node of nodes) {
-      if (proofreadingBlockForNode(node, body) !== block) continue;
-      if (node === targetNode) return offset + Math.max(0, Math.min(targetOffset, node.length));
-      offset += node.length;
-    }
-    return null;
+  function proofreadingBlockOffset(snapshot, targetNode, targetOffset) {
+    const run = snapshot.runs.find(run => run.node === targetNode);
+    return run ? run.start + Math.max(0, Math.min(targetOffset, run.node.length)) : null;
   }
 
   function sentenceRangeAt(text, requestedOffset) {
@@ -7263,8 +7275,10 @@
     const nodes = proofreadingTextNodes(body);
     if (anchorNode.nodeType !== Node.TEXT_NODE || !nodes.includes(anchorNode)) return null;
     const block = proofreadingBlockForNode(anchorNode, body);
-    const blockText = proofreadingBlockText(block, nodes, body);
-    const caretOffset = proofreadingBlockOffset(block, anchorNode, selection.anchorOffset, nodes, body);
+    const snapshot = proofreadingBlocks(body, nodes).get(block);
+    if (!snapshot) return null;
+    const blockText = snapshot.text;
+    const caretOffset = proofreadingBlockOffset(snapshot, anchorNode, selection.anchorOffset);
     if (caretOffset === null) return null;
     const sentence = sentenceRangeAt(blockText, caretOffset);
     if (!sentence || sentence.text.length > 500) return null;
@@ -7332,9 +7346,8 @@
     const body = $("note-body");
     if (state.selectedRecordName === pending.recordName && body === pending.body &&
         state.preferences.checkSentenceCapitalization && body.isConnected) {
-      const currentNodes = proofreadingTextNodes(body);
       const currentBlock = proofreadingElementAtPath(body, pending.blockPath);
-      const sameCaretBlock = currentBlock && proofreadingBlockText(currentBlock, currentNodes, body) === pending.blockText;
+      const sameCaretBlock = proofreadingBlocks(body).get(currentBlock)?.text === pending.blockText;
       if (sameCaretBlock) {
         const result = message.result || {};
         const suggestions = result.status === "suggestions" && Array.isArray(result.suggestions) ? result.suggestions
@@ -7423,17 +7436,19 @@
         if (!ignored.has(key) && !proofreadingLearningBlocks(item, item.word, key)) entries.push({ nodeIndex: nodeIndex, source: source, item: item, key: key });
       });
     });
+    const blocks = proofreadingBlocks(pending.body, nodes);
     Array.from(state.capitalizationContextCache.entries()).forEach(function (pair) {
       const cacheKey = pair[0];
       const cached = pair[1];
       if (cached.recordName !== pending.recordName || !state.preferences.checkSentenceCapitalization) return;
       const block = proofreadingElementAtPath(pending.body, cached.blockPath);
-      if (!block || proofreadingBlockText(block, nodes, pending.body) !== cached.blockText) {
+      const snapshot = blocks.get(block);
+      if (!snapshot || snapshot.text !== cached.blockText) {
         state.capitalizationContextCache.delete(cacheKey);
         return;
       }
       cached.items.forEach(function (suggestion) {
-        const position = proofreadingBlockPosition(block, suggestion.blockOffset, nodes, pending.body);
+        const position = proofreadingBlockPosition(snapshot, suggestion.blockOffset);
         if (!position || position.node.nodeValue.slice(position.offset, position.offset + suggestion.word.length) !== suggestion.word) return;
         const item = {
           start: position.offset,
@@ -7451,12 +7466,12 @@
         if (!ignored.has(key)) entries.push({ nodeIndex: position.nodeIndex, source: position.node.nodeValue, item: item, key: key });
       });
     });
-    appendCascadeEntries(entries, nodes, pending.body, pending.recordName);
+    appendCascadeEntries(entries, blocks, pending.body, pending.recordName);
     entries.sort(function (left, right) { return left.nodeIndex - right.nodeIndex || right.item.start - left.item.start || right.item.end - left.item.end; });
-    withProofreadingDom(function () { paintProofreadingMarks(entries, nodes, result, pending, savedSelection); });
+    withProofreadingDom(function () { paintProofreadingMarks(entries, nodes, blocks, result, pending, savedSelection); });
   }
 
-  function paintProofreadingMarks(entries, nodes, result, pending, savedSelection) {
+  function paintProofreadingMarks(entries, nodes, blocks, result, pending, savedSelection) {
     entries.forEach(function (entry, index) {
       const node = nodes[entry.nodeIndex];
       if (!node || !node.parentNode || entry.item.start < 0 || entry.item.end > node.length || entry.item.start > entry.item.end || (entry.item.start === entry.item.end && !entry.item.insertionKey)) return;
@@ -7480,7 +7495,14 @@
       mark.setAttribute("aria-label", suggestionLabel + ": " + (entry.item.insertionKey ? entry.item.options[0].label : entry.item.word) + ". Press " + modifier + " and Down Arrow, Enter, or Space for suggestions.");
       matchNode.replaceWith(mark);
       mark.appendChild(matchNode);
+      const word = entry.item.word;
+      const changesCase = entry.item.options?.some(function (option) {
+        return typeof option.replacement === "string" && option.replacement !== word &&
+          option.replacement.toLocaleLowerCase() === word.toLocaleLowerCase();
+      });
+      const block = changesCase ? proofreadingBlockForNode(node, pending.body) : null;
       state.proofreadingCorrections.set(id, {
+        capitalizationContext: block ? { block, text: blocks.get(block)?.text } : null,
         id: id, marker: mark, recordName: pending.recordName, kind: entry.item.kind, insertionKey: entry.item.insertionKey,
         word: entry.item.word, message: entry.item.message, options: entry.item.options || [], occurrenceKey: entry.key,
         transformClass: entry.item.transformClass || entry.item.kind,

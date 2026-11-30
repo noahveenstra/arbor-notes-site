@@ -31,6 +31,10 @@
   const frame = $("app-frame");
   const defaultLayout = { sidebarWidth: 195, listWidth: 340, sidebarCollapsed: false };
   const overlayNavigation = window.matchMedia("(max-width: 899px)");
+  const ARBORS_BETA_PREFIX = "arbor.web.arbors-beta.v1.";
+  let arborsBeta;
+  let arborsBetaModule;
+  let arborsOptInScope = "";
   const state = {
     container: null,
     arborCloudKitTransport: null,
@@ -344,7 +348,7 @@
     if (!accountCacheModulePromise) {
       const script = document.querySelector("script[src*='app.js']");
       const base = script && script.src ? script.src : window.location.href;
-      accountCacheModulePromise = import(new URL("./account-cache.js?v=arb-190-instant-launch-20261125-a", base).href);
+      accountCacheModulePromise = import(new URL("./account-cache.js?v=arb-178-beta", base).href);
     }
     return accountCacheModulePromise;
   }
@@ -523,6 +527,8 @@
   }
 
   function discardInMemoryLibrary() {
+    arborsOptInScope = "";
+    arborsBeta?.reset();
     clearCapture();
     window.clearInterval(state.realtimeSyncTimer);
     state.realtimeSyncTimer = null;
@@ -1126,6 +1132,7 @@
       current.preview = previewText(parts.body); current.previewUnavailable = false;
     }
     if (current) refreshLexicalNote(current);
+    if (arborsBeta && isActiveArborNote(recordName)) arborsBeta.libraryChanged();
     if (background) return;
     if (state.searchPage || ($("search-dialog") && $("search-dialog").open)) rerenderActiveSearch();
     if (!state.cacheKey) return;
@@ -2014,6 +2021,7 @@
         return note;
       });
       refreshLexicalIndex(changedNoteID);
+      arborsBeta?.libraryChanged();
       return;
     }
     const noteRecords = [];
@@ -2041,6 +2049,7 @@
       return a.path.localeCompare(b.path, undefined, { sensitivity: "base" });
     });
     refreshLexicalIndex(changedNoteID);
+    arborsBeta?.libraryChanged();
   }
 
   const noteListDateFormats = {
@@ -2833,6 +2842,7 @@
   function renderAll() {
     if (!$("settings-modal").hidden) renderRecoveredEdits();
     scheduleSemanticPreparation();
+    syncArborsBetaUI();
     updateArborName();
     renderFolderTree();
     renderNotes();
@@ -8440,6 +8450,8 @@
     const request = ++noteOpenRequest;
     const tabIntent = options && options.tabIntent === "new" ? "new" : "replace";
     const session = state.accountSession;
+    const eligible = options?.eligible;
+    if (eligible && !eligible()) return false;
     state.restoreHiddenNoteName = "";
     state.listCursor = recordName;
     if (state.selectedRecordName === recordName) {
@@ -8452,6 +8464,7 @@
       if (!(await prepareEditorNavigation())) return false;
       const hasSavedLibrary = state.paintedFromCache && state.cacheKey;
       if (request !== noteOpenRequest || session !== state.accountSession || state.accountCacheSuspended || (!state.database && !hasSavedLibrary)) return false;
+      if (eligible && !eligible()) return false;
       const note = state.notes.find(function (item) { return item.recordName === recordName; });
       if (!note) return false;
       prepareNoteTabOpen(recordName, tabIntent);
@@ -8787,6 +8800,7 @@
         safety += 1;
       }
       if (!accountSessionCurrent(session)) return;
+      if (changedNames.size || deletedNames.size) arborsBeta?.libraryChanged();
       const selectedName = state.selectedRecordName;
       const selectedChanged = selectedName &&
         !deletedNames.has(selectedName) && (changedNames.has(selectedName) || state.pendingRemoteRecords.has(selectedName)) &&
@@ -12891,6 +12905,7 @@
     if (!operation) return;
     if (operation.optimisticArchive) {
       state.pendingArchiveIDs = new Set(recordNames);
+      arborsBeta?.libraryChanged();
       state.skipNextListTransition = true;
       renderNotes();
     }
@@ -12973,7 +12988,10 @@
       }
     } finally {
       const restoreArchiveRows = operation.optimisticArchive && noteSelectionOperation === operation;
-      if (restoreArchiveRows) state.pendingArchiveIDs.clear();
+      if (restoreArchiveRows) {
+        state.pendingArchiveIDs.clear();
+        arborsBeta?.libraryChanged();
+      }
       operationStillCurrent = finishNoteSelectionOperation(operation, batch, exitSelection);
       if (restoreArchiveRows) {
         state.skipNextListTransition = true;
@@ -13837,6 +13855,7 @@
   }
 
   function openSettings() {
+    syncArborsBetaUI();
     const modal = $("settings-modal");
     if (!modal.hidden) { focusSettingsStart(); return; }
     $("export-note-markdown").disabled = !state.selectedRecordName || state.searchPage;
@@ -15036,6 +15055,25 @@
       setMobileNavigationOpen(!frame.classList.contains("sidebar-open"));
     });
     $("mobile-sidebar-scrim").addEventListener("click", closeMobileNavigation);
+    $("arbors-beta-launch").addEventListener("click", openArborsBeta);
+    $("settings-arbors-beta").addEventListener("change", function () {
+      const scope = arborsBetaScope();
+      if (scope) {
+        arborsOptInScope = this.checked ? scope : "";
+        try {
+          const key = ARBORS_BETA_PREFIX + encodeURIComponent(scope);
+          if (this.checked) localStorage.setItem(key, "enabled");
+          else localStorage.removeItem(key);
+        } catch (_) {}
+      }
+      syncArborsBetaUI();
+    });
+    window.addEventListener("storage", function (event) {
+      const scope = arborsBetaScope();
+      if (event.key !== null && event.key !== ARBORS_BETA_PREFIX + encodeURIComponent(scope)) return;
+      arborsOptInScope = "";
+      syncArborsBetaUI();
+    });
     if (overlayNavigation.addEventListener) overlayNavigation.addEventListener("change", synchronizeMobileNavigationBreakpoint);
     else if (overlayNavigation.addListener) overlayNavigation.addListener(synchronizeMobileNavigationBreakpoint);
     synchronizeMobileNavigationBreakpoint();
@@ -15489,6 +15527,113 @@
       scheduleSemanticSearch(input.value);
     }
     requestSemanticPreparation();
+  }
+
+  function arborsBetaScope() {
+    if (state.demo) return "sample";
+    return state.accountCacheSuspended ? "" : state.cacheKey || "";
+  }
+
+  function arborsBetaEnabled() {
+    const scope = arborsBetaScope();
+    if (!scope) return false;
+    if (arborsOptInScope === scope) return true;
+    try { return localStorage.getItem(ARBORS_BETA_PREFIX + encodeURIComponent(scope)) === "enabled"; }
+    catch (_) { return false; }
+  }
+
+  function syncArborsBetaUI() {
+    const enabled = arborsBetaEnabled();
+    $("arbors-beta-launch").hidden = !enabled;
+    $("settings-arbors-beta").checked = enabled;
+    if (enabled) arborsBeta?.syncSourceReturn();
+    else arborsBeta?.reset();
+  }
+
+  function isActiveArborNote(recordName) {
+    // Scope at the record boundary, before reading titles or text. This also
+    // covers an archive that has been confirmed locally and is awaiting iCloud.
+    const record = state.records.get(recordName);
+    if (!record || record.deleted || isArchived(record) || state.pendingArchiveIDs.has(recordName)) return false;
+    if (!state.pendingRemoteRecords.has(recordName)) return true;
+    const incoming = state.pendingRemoteRecords.get(recordName);
+    return Boolean(incoming && !incoming.deleted && !isArchived(incoming));
+  }
+
+  function readArborNote(note) {
+    if (!note || !isActiveArborNote(note.recordName) || !noteBodyLoaded(note)) return null;
+    const editing = note.recordName === state.selectedRecordName && state.dirty;
+    return {
+      noteId: note.recordName,
+      title: editing ? $("note-title").value || note.title : note.title,
+      body: editing ? currentEditorBodyMarkdown() : note.editorBody,
+      createdAt: note.createdAt
+    };
+  }
+
+  function readArborLibrary() {
+    const notes = [];
+    let total = 0;
+    if (!arborsBetaEnabled()) return { notes, total };
+    for (const note of state.notes) {
+      if (!isActiveArborNote(note.recordName)) continue;
+      total += 1;
+      const source = readArborNote(note);
+      if (source) notes.push(source);
+    }
+    return { notes, total };
+  }
+
+  function readArborSource(recordName) {
+    if (!arborsBetaEnabled() || !isActiveArborNote(recordName)) return null;
+    return readArborNote(state.notes.find(note => note.recordName === recordName));
+  }
+
+  async function openArborSource(anchor, current) {
+    if (!current()) return false;
+    const session = state.accountSession;
+    const eligible = () => session === state.accountSession && current();
+    const index = window.ArborPassageAnchor;
+    const source = readArborSource(anchor.noteId);
+    if (!source) return false;
+    const verified = await index.resolvePassageAnchor(anchor, { exists: true, noteId: anchor.noteId, body: source.body });
+    if (!eligible() || verified.resolutionStatus !== "resolved") return false;
+    if (state.searchPage) closeExpandedSearch();
+    state.showingArchive = false;
+    state.selectedFolder = "";
+    if (!await openNote(anchor.noteId, { eligible }) || !eligible()) return false;
+    renderAll();
+    const body = currentEditorBodyMarkdown();
+    const resolved = body === source.body ? verified
+      : await index.resolvePassageAnchor(anchor, { exists: true, noteId: anchor.noteId, body });
+    if (!eligible() || state.selectedRecordName !== anchor.noteId || currentEditorBodyMarkdown() !== body) return false;
+    return resolved.resolutionStatus === "resolved" && selectSearchPassage(resolved);
+  }
+
+  async function openArborsBeta() {
+    if (!arborsBetaEnabled()) return;
+    const session = state.accountSession;
+    try {
+      arborsBetaModule ||= import("./arbors-beta.mjs");
+      const { mountArborsBeta } = await arborsBetaModule;
+      if (session !== state.accountSession || !arborsBetaEnabled()) return;
+      arborsBeta ||= mountArborsBeta({
+        dialog: $("arbors-beta-dialog"),
+        launch: $("arbors-beta-launch"),
+        returnButton: $("arbors-beta-return"),
+        isEnabled: arborsBetaEnabled,
+        readLibrary: readArborLibrary,
+        readSource: readArborSource,
+        isActive: isActiveArborNote,
+        selectedNote: () => state.selectedRecordName,
+        openSource: openArborSource
+      });
+      closeMobileNavigation();
+      arborsBeta.open();
+    } catch (_) {
+      arborsBetaModule = null;
+      showToast("Arbors couldn’t open. Try again.", true);
+    }
   }
 
   function getArborContext() {

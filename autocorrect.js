@@ -7,6 +7,7 @@
   const CONTRACTIONS = Object.freeze({
     im: "I'm",
     imm: "I'm",
+    ive: "I've",
     dont: "don't",
     doesnt: "doesn't",
     didnt: "didn't",
@@ -14,10 +15,26 @@
     arent: "aren't",
     wasnt: "wasn't",
     werent: "weren't",
+    hasnt: "hasn't",
+    havent: "haven't",
+    hadnt: "hadn't",
     couldnt: "couldn't",
     shouldnt: "shouldn't",
     wouldnt: "wouldn't",
-    mustnt: "mustn't"
+    mustnt: "mustn't",
+    neednt: "needn't",
+    youre: "you're",
+    youve: "you've",
+    youll: "you'll",
+    theyre: "they're",
+    theyve: "they've",
+    theyll: "they'll",
+    weve: "we've",
+    couldve: "could've",
+    shouldve: "should've",
+    wouldve: "would've",
+    mightve: "might've",
+    mustve: "must've"
   });
   const CONTEXTUAL_CORRECTIONS = Object.freeze({
     cant: "can't",
@@ -106,6 +123,50 @@
     });
   }
 
+  function startsSentence(contextBefore) {
+    const prefix = contextBefore.replace(/[ \t\u00a0"'“‘([{]+$/u, "");
+    if (!prefix || /[\r\n]$/u.test(prefix)) return true;
+    if (prefix === contextBefore) return false;
+    const sentence = prefix.replace(/["”')\]}’]+$/u, "").trimEnd();
+    if (/[!?…]$/u.test(sentence)) return true;
+    if (!sentence.endsWith(".")) return false;
+    // Titles, initials, dotted abbreviations, and numeric labels are not
+    // reliable sentence boundaries when only the preceding text is available.
+    return !/(?:\b(?:mr|mrs|ms|mx|dr|prof|sr|jr|st|mt|vs|etc|approx|fig|no|[a-z])|\d)\.$/iu.test(sentence);
+  }
+
+  function knownTypingSpelling(word, before) {
+    const contraction = knownContraction(word);
+    if (contraction) return { replacement: contraction, rule: "common-contraction" };
+    if (Object.hasOwn(CONTEXTUAL_CORRECTIONS, word) && SUBJECTS.test(before)) {
+      return { replacement: CONTEXTUAL_CORRECTIONS[word], rule: word === "maen" ? "subject-context" : "contextual-contraction" };
+    }
+    const typo = knownTypo(word);
+    return typo ? { replacement: typo, rule: "common-typo" } : null;
+  }
+
+  function safeTypingPrefix(before) {
+    return !/[\p{L}\p{N}_@#./-]$/u.test(before) && !/(?:^|\s)(?:[a-z]+:\/\/|www\.)\S*$/iu.test(before);
+  }
+
+  function typingCorrection(word, before, options) {
+    if (!/^[\p{L}]+(?:['’][\p{L}]+)*$/u.test(word) || /^(?:https?|www)$/iu.test(word) ||
+        !safeTypingPrefix(before) || isPersonalWord(word, options.personalWords)) return null;
+    const sentenceStart = startsSentence(before);
+    const lower = normalized(word);
+    const initiallyCapitalized = /^[A-Z]/u.test(word);
+    const initialOnly = word.slice(1) === word.slice(1).toLowerCase();
+    const spelling = options.spelling && initialOnly && (!initiallyCapitalized || sentenceStart)
+      ? knownTypingSpelling(lower, before) : null;
+    let replacement = spelling?.replacement || word;
+    const pronoun = /^i(?:['’](?:m|d|ll|ve))?$/u.test(replacement);
+    if ((options.capitalization && (pronoun || (sentenceStart && initialOnly))) || (spelling && initiallyCapitalized)) {
+      replacement = replacement.replace(/^[a-z]/u, letter => letter.toUpperCase());
+    }
+    if (replacement === word) return null;
+    return { original: word, replacement: replacement, rule: spelling?.rule || "typing-capitalization" };
+  }
+
   function contextCandidateCorrection(wordValue, options, result, selectionStart, selectionEnd, personalWords) {
     const word = String(wordValue || "");
     const lower = normalized(word);
@@ -139,17 +200,10 @@
 
     let replacement = null;
     let rule = "";
-    const contraction = knownContraction(lower);
-    const typo = knownTypo(lower);
-    if (contraction) {
-      replacement = contraction;
-      rule = "common-contraction";
-    } else if (Object.prototype.hasOwnProperty.call(CONTEXTUAL_CORRECTIONS, lower) && SUBJECTS.test(before)) {
-      replacement = CONTEXTUAL_CORRECTIONS[lower];
-      rule = lower === "maen" ? "subject-context" : "contextual-contraction";
-    } else if (typo) {
-      replacement = typo;
-      rule = "common-typo";
+    const known = knownTypingSpelling(lower, before);
+    if (known) {
+      replacement = known.replacement;
+      rule = known.rule;
     } else if (Array.from(lower).length >= 5 && !spell.correct(word) && !spell.correct(lower)) {
       const closeCandidates = spell.suggest(word).filter(function (candidate) {
         return candidate === candidate.toLocaleLowerCase() && spell.correct(candidate) && distanceAtMostOne(word, candidate);
@@ -173,6 +227,8 @@
 
   return Object.freeze({
     highConfidenceCorrection: highConfidenceCorrection,
+    typingCorrection: typingCorrection,
+    safeTypingPrefix: safeTypingPrefix,
     contextCandidateCorrection: contextCandidateCorrection,
     knownContraction: knownContraction,
     knownTypo: knownTypo,

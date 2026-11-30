@@ -47,7 +47,7 @@
   <script src="./proofreading-dictionary-sync.js?v=arb-212-startup-20261126-a" defer></script>
   <script src="./keyboard-shortcut-preferences.js?v=arb-179-shortcut-preferences-20261124-a" data-required-global="ArborKeyboardShortcutPreferences" defer></script>
   <script src="./keyboard-shortcut-sync.js?v=arb-179-shortcut-sync-20261124-a" data-required-global="ArborKeyboardShortcutSync" defer></script>
-  <script src="./autocorrect.js?v=arb-260-coverage" defer></script>
+  <script src="./autocorrect.js?v=arb-275-auto-case" defer></script>
   <script src="./proofreading.js?v=arb-273-proofreading" defer></script>
   <script src="./paragraph-proofreader.js?v=arb-115-selection-review-20261120-b" defer></script>
   <script src="./note-history.js?v=arb-136-restore-20261123-a" data-required-global="ArborNoteHistory" defer></script>
@@ -57,7 +57,7 @@
   <script src="./search-logic.js?v=arb-related-margin-20261125-a" data-required-global="ArborSearchLogic" defer></script>
   <script src="./note-sync.js?v=arb-214-remote-deletions-20261126-a" data-required-global="ArborNoteSync" defer></script>
   <script src="./launch-library.js?v=arb-214-save-conflict-20261126-a" data-required-global="ArborLaunchLibrary" defer></script>
-  <script src="./app-bootstrap.js?v=arb-274-hover-corridor" defer></script>
+  <script src="./app-bootstrap.js?v=arb-275-auto-case" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -724,8 +724,8 @@
           <div class="settings-group">
             <h3>Typing</h3>
             <div class="settings-card">
-              <label class="settings-setting-row settings-toggle-row" for="proofreading-autocorrect" data-setting-label="Auto-correct spelling" data-setting-search="autocorrect spelling correct typos as you type"><span class="settings-setting-copy"><strong id="proofreading-autocorrect-label">Auto-correct high-confidence spelling</strong><small id="proofreading-autocorrect-help">Correct likely typing mistakes when a word is complete.</small></span><input id="proofreading-autocorrect" type="checkbox" aria-labelledby="proofreading-autocorrect-label" aria-describedby="proofreading-autocorrect-help" checked></label>
-              <label class="settings-setting-row settings-toggle-row" for="proofreading-sentence-capitalization" data-setting-label="Capitalization suggestions" data-setting-search="capitalize names first word sentence proper nouns i"><span class="settings-setting-copy"><strong id="proofreading-sentence-capitalization-label">Capitalize sentences and the word I</strong><small id="proofreading-sentence-capitalization-help">On by default. Arbor underlines lowercase sentence starts and a lowercase i. The choice stays in this browser. Name checks, when this is on, load an Arbor model (about 97 MB) on this device; the note is not sent anywhere.</small></span><input id="proofreading-sentence-capitalization" type="checkbox" aria-labelledby="proofreading-sentence-capitalization-label" aria-describedby="proofreading-sentence-capitalization-help" checked></label>
+              <label class="settings-setting-row settings-toggle-row" for="proofreading-autocorrect" data-setting-label="Auto-correct spelling" data-setting-search="autocorrect spelling correct typos as you type"><span class="settings-setting-copy"><strong id="proofreading-autocorrect-label">Auto-correct high-confidence spelling</strong><small id="proofreading-autocorrect-help">Fix likely typos and missing apostrophes in common contractions when you finish a word.</small></span><input id="proofreading-autocorrect" type="checkbox" aria-labelledby="proofreading-autocorrect-label" aria-describedby="proofreading-autocorrect-help" checked></label>
+              <label class="settings-setting-row settings-toggle-row" for="proofreading-sentence-capitalization" data-setting-label="Capitalization suggestions" data-setting-search="capitalize names first word sentence proper nouns i"><span class="settings-setting-copy"><strong id="proofreading-sentence-capitalization-label">Capitalize sentences and the word I</strong><small id="proofreading-sentence-capitalization-help">Automatically capitalize sentence starts and the pronoun I when you finish a word. Name suggestions use a local model (about 97 MB).</small></span><input id="proofreading-sentence-capitalization" type="checkbox" aria-labelledby="proofreading-sentence-capitalization-label" aria-describedby="proofreading-sentence-capitalization-help" checked></label>
               <label class="settings-setting-row settings-toggle-row" for="proofreading-grammar-suggestions" data-setting-label="Grammar and phrasing suggestions" data-setting-search="grammar check grammar as i write suggestions clarity wording style"><span class="settings-setting-copy"><strong id="proofreading-grammar-suggestions-label">Check grammar as I write</strong><small id="proofreading-grammar-suggestions-help">Underlines update as you write. Dashed underlines suggest optional wording changes. Select a suggestion to apply it. The first check downloads about 137 MB onto this device from Arbor (about 21 MB for Harper and about 116 MB for a grammar model). If the writing model is not already on this device, that is about 97 MB more. The note stays in this browser and is not sent anywhere.</small></span><input id="proofreading-grammar-suggestions" type="checkbox" aria-labelledby="proofreading-grammar-suggestions-label" aria-describedby="proofreading-grammar-suggestions-help" checked></label>
             </div>
           </div>

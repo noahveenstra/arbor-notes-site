@@ -6161,7 +6161,16 @@
       const returnBoundary = state.autoCorrectionReturnBoundary;
       state.autoCorrectionReturnBoundary = null;
       const trigger = autoCorrection ? null : (autoCorrectionTrigger(body, event) || autoCorrectionReturnTrigger(body, event, returnBoundary));
-      scheduleProofreading(body, trigger ? 0 : undefined, trigger);
+      if (trigger) {
+        const correction = window.ArborAutocorrect.typingCorrection(trigger.word, trigger.before, {
+          capitalization: state.preferences.checkSentenceCapitalization,
+          spelling: state.preferences.autoCorrectHighConfidence,
+          personalWords: dictionaryTerms()
+        });
+        if (correction && applyAutomaticCorrection(body, resolveAutoCorrectionTarget(body, trigger), correction)) return;
+      }
+      const spellingTrigger = state.preferences.autoCorrectHighConfidence ? trigger : null;
+      scheduleProofreading(body, spellingTrigger ? 0 : undefined, spellingTrigger);
       scheduleCascadeProofreading(body, cascadeDelay(event));
       if (event.isComposing) window.clearTimeout(state.capitalizationContextTimer);
       else scheduleCapitalizationContextCheck(body);
@@ -6170,6 +6179,10 @@
     body.addEventListener("input", onInput);
     body.addEventListener("change", function (event) { if (event.target.matches('input[type="checkbox"]')) scheduleSave(); });
     body.addEventListener("beforeinput", function (event) {
+      if (!state.autoCorrectionReturnBoundary && !event.isComposing &&
+          (event.inputType === "insertParagraph" || event.inputType === "insertLineBreak")) {
+        state.autoCorrectionReturnBoundary = autoCorrectionBoundaryBeforeReturn(body);
+      }
       const typedPairText = event.inputType === "deleteContentBackward" ? clearTypedPairCaret(body, true) : null;
       resetConsumedInlineFormats(body, event, typedPairText);
     });
@@ -6243,7 +6256,7 @@
     if (state.proofreadingWorker) return state.proofreadingWorker;
     if (typeof Worker !== "function") return null;
     try {
-      const worker = new Worker("./proofreading-worker.js?v=arb-273-proofreading", { name: "arbor-local-proofreading" });
+      const worker = new Worker("./proofreading-worker.js?v=arb-275-auto-case", { name: "arbor-local-proofreading" });
       worker.addEventListener("message", onProofreadingMessage);
       worker.addEventListener("error", function (event) {
         console.warn("Local writing suggestions could not start.", event.message || "Worker error");
@@ -6486,16 +6499,24 @@
     return [item.kind, String(item.word).toLocaleLowerCase(), before, after].join("\u001f");
   }
 
+  function automaticTypingEnabled() {
+    return window.ArborAutocorrect && (state.preferences.autoCorrectHighConfidence || state.preferences.checkSentenceCapitalization);
+  }
+
   function autoCorrectionTrigger(body, event) {
-    if (!window.ArborAutocorrect || !state.preferences.autoCorrectHighConfidence || !event || event.isComposing || event.inputType !== "insertText" ||
+    if (!automaticTypingEnabled() || !event || event.isComposing || event.inputType !== "insertText" ||
         typeof event.data !== "string" || !/^[\p{White_Space}\p{P}]$/u.test(event.data) || /^['’]$/u.test(event.data)) return null;
     const context = editorCaretContext(body);
-    if (!context) return null;
+    // A delimiter beside an existing one is a spacing edit, not a newly
+    // completed word. Leave the surrounding text alone.
+    if (!context || /^[ \t\u00a0\p{P}]/u.test(context.after)) return null;
     const match = context.before.match(/([\p{L}]+(?:['’][\p{L}]+)*)([\p{White_Space}\p{P}])$/u);
     if (!match) return null;
     if (/^['’]$/u.test(match[2])) return null;
     const selection = context.selection;
     const wordStart = context.before.length - match[1].length - match[2].length;
+    const before = context.before.slice(0, wordStart);
+    if (!window.ArborAutocorrect.safeTypingPrefix(before)) return null;
     const blockText = textWithLineBreaks(context.block);
     if (blockText.slice(wordStart, wordStart + match[1].length + match[2].length) !== match[1] + match[2]) return null;
     const wordPoint = editorPointAtTextWithBreaks(context.block, wordStart, "forward");
@@ -6506,7 +6527,7 @@
     if (parent && parent.closest("a, code, pre, [data-proofreading-ignore]")) return null;
     return {
       word: match[1],
-      before: context.before.slice(0, context.before.length - match[1].length - match[2].length),
+      before: before,
       fullBefore: context.before,
       block: context.block,
       wordStart: wordStart,
@@ -6519,12 +6540,14 @@
   }
 
   function autoCorrectionBoundaryBeforeReturn(body) {
-    if (!state.preferences.autoCorrectHighConfidence) return null;
+    if (!automaticTypingEnabled()) return null;
     const context = editorCaretContext(body);
     if (!context || context.before.includes("\n")) return null;
     const match = context.before.match(/([\p{L}]+(?:['’][\p{L}]+)*)$/u);
     if (!match) return null;
     const wordStart = context.before.length - match[1].length;
+    const before = context.before.slice(0, wordStart);
+    if (!window.ArborAutocorrect.safeTypingPrefix(before)) return null;
     const wordPoint = editorPointAtTextWithBreaks(context.block, wordStart, "forward");
     const wordEndPoint = editorPointAtTextWithBreaks(context.block, wordStart + match[1].length);
     if (!wordPoint || !wordEndPoint || wordPoint.node !== wordEndPoint.node || wordPoint.node.nodeType !== Node.TEXT_NODE
@@ -6533,7 +6556,7 @@
     if (parent && parent.closest("a, code, pre, [data-proofreading-ignore]")) return null;
     return {
       word: match[1],
-      before: context.before.slice(0, context.before.length - match[1].length),
+      before: before,
       fullBefore: context.before,
       block: context.block,
       wordStart: wordStart,
@@ -6734,7 +6757,9 @@
   }
 
   function applyAutomaticCorrection(body, target, correction) {
-    if (!state.preferences.autoCorrectHighConfidence || !target || !correction || correction.original !== target.word || !correction.replacement || correction.replacement === target.word ||
+    const enabled = correction?.rule === "typing-capitalization"
+      ? state.preferences.checkSentenceCapitalization : state.preferences.autoCorrectHighConfidence;
+    if (!enabled || !target || !correction || correction.original !== target.word || !correction.replacement || correction.replacement === target.word ||
         proofreadingDictionary.hasDictionaryEntry(dictionaryTerms(), target.word)) return false;
     const node = target.node;
     const selection = window.getSelection();

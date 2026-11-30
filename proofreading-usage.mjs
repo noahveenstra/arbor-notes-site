@@ -277,7 +277,7 @@ function ofPhraseSpans(text, ranges, lexicon) {
       const map = { are: "is", were: "was", have: "has", do: "does" };
       if (map[verb.lower]) push(verb, map[verb.lower], token.lower + " of " + verb.lower);
     }
-    if (/^(?:each|every|neither|either|one)$/u.test(token.lower)) {
+    if (/^(?:each|every|one)$/u.test(token.lower)) {
       const map = { are: "is", were: "was", have: "has", do: "does" };
       if (map[verb.lower]) push(verb, map[verb.lower], token.lower + " of " + verb.lower);
       else if (thirdOfBase(verb.lower) && !baseOfThird(verb.lower)) push(verb, thirdOfBase(verb.lower), token.lower + " of " + verb.lower);

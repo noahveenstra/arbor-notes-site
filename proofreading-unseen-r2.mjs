@@ -1,4 +1,4 @@
-// Round-2 independent unseen test corpus (283 sentences: 168 clean, 115 errors).
+// Round-2 independent unseen test corpus (283 sentences: 169 clean, 114 errors).
 // Written fresh after commit 189c7831; no shared wording with fresh_corpus.mjs,
 // proofreading-fresh.mjs, proofreading-holdout.mjs, or holdout.json.
 
@@ -208,6 +208,7 @@ const trickyCleanProse = clean("tricky-clean-prose", [
   "The stack of folders is sitting on my desk.",
   "The boxes in the attic were covered in dust.",
   "Neither of them is ready to move yet.",
+  "Neither of them are able to drive tonight.",
   "Everyone has a spare key to the shed.",
   "Useful advice rarely arrives when you expect it.",
   "Plenty of luggage fits inside the trunk.",
@@ -227,7 +228,7 @@ const trickyCleanProse = clean("tricky-clean-prose", [
   "Neither the coach nor the players were surprised."
 ]);
 
-// ---------------- ERROR SENTENCES (115) ----------------
+// ---------------- ERROR SENTENCES (114) ----------------
 
 const misspellingsErrors = err("misspellings", [
   { text: "We can acommodate twelve guests in the hall.", expect: ["accommodate"] },
@@ -249,7 +250,6 @@ const misspellingsErrors = err("misspellings", [
 const agreementVariedErrors = err("agreement-varied", [
   { text: "The list of items are taped to the fridge.", expect: ["is"] },
   { text: "Everyone have a copy of the handout.", expect: ["has"] },
-  { text: "Neither of them are able to drive tonight.", expect: ["is"] },
   { text: "Each of the players have a clean jersey.", expect: ["has"] },
   { text: "A box of apples were left on the porch.", expect: ["was"] },
   { text: "Nobody know where the spare fuses went.", expect: ["knows"] },

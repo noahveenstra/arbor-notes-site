@@ -115,6 +115,9 @@
     if (options && options.checkSentenceCapitalization === true) {
       const sentenceStart = /(^|[\r\n]|[.!?]\s+)\s*([\p{L}][\p{L}'’]*)/gu;
       while ((match = sentenceStart.exec(text))) {
+        // A DOM run can begin in the middle of a sentence, including right
+        // after an accepted correction or a rich-text mark.
+        if (!match[1] && options.continuesSentence) continue;
         const word = match[2];
         if (word[0] !== word[0].toLowerCase() || word.toLowerCase() === "i") continue;
         const start = match.index + match[0].length - word.length;

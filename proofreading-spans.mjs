@@ -1,6 +1,8 @@
 // Span diff, confidence filter, protected-span guard, and cascade merge
 // for always-on proofreading. Edits stay suggestions until the user accepts one.
 
+import { thirdOfBase } from "./proofreading-agreement.mjs";
+
 const CONFIDENCE_THRESHOLD = 0.8;
 const TOKEN_PATTERN = /[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*|[^\s\p{L}\p{N}]/gu;
 const WORD_PATTERN = /[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu;
@@ -413,6 +415,20 @@ function capitalizesOrdinaryMidSentence(text, span, options) {
   return false;
 }
 
+// Both numbers occur with either/neither of a plural group. Preserve that
+// choice through model layers as well as the deterministic usage rules.
+const PARTITIVE_CLAUSE_WORDS = new Set("and or nor but if because when while where who whom which that as he she it we they i is are was were have has had do does did be been being can could will would shall should may might must".split(" "));
+function changesFlexiblePartitiveAgreement(text, span, original, replacement) {
+  const from = original.toLocaleLowerCase();
+  const to = replacement.toLocaleLowerCase();
+  const prefix = text.slice(Math.max(0, span.start - 160), span.start);
+  const subject = /\b(?:either|neither)[ \t]+of[ \t]+((?:[\p{L}\p{M}'’-]+[ \t]+){1,7})$/iu.exec(prefix);
+  if (!subject) return false;
+  if (thirdOfBase(from) !== to && thirdOfBase(to) !== from &&
+      !/^(?:is are|are is|was were|were was|has have|have has|does do|do does)$/u.test(from + " " + to)) return false;
+  return !wordTokens(subject[1]).slice(1).some(word => PARTITIVE_CLAUSE_WORDS.has(word.toLocaleLowerCase()));
+}
+
 function guardSpans(text, spans, options) {
   const source = String(text || "");
   const ranges = protectedRanges(source, options);
@@ -424,7 +440,7 @@ function guardSpans(text, spans, options) {
     const addsCommas = span.trusted === true && span.preservesPunctuationLiterals === true && replacement.replace(/,/gu, "") === original;
     if (changesProtectedText(source, span, ranges, original, replacement, trustedPhrasing || addsCommas)) return false;
     if (span.detectOnly || span.replacement == null) return true;
-    if (original === replacement) return false;
+    if (original === replacement || changesFlexiblePartitiveAgreement(source, span, original, replacement)) return false;
     if (negationKey(original) !== negationKey(replacement) && span.ruleId !== "usage-double-negative") return false;
     if (numberKey(original) !== numberKey(replacement)) return false;
     if (trustedPhrasing) return !/[\r\n]/u.test(original + replacement);

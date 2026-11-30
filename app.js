@@ -6246,7 +6246,7 @@
     if (state.proofreadingWorker) return state.proofreadingWorker;
     if (typeof Worker !== "function") return null;
     try {
-      const worker = new Worker("./proofreading-worker.js?v=arb-266-proofreading-marks", { name: "arbor-local-proofreading" });
+      const worker = new Worker("./proofreading-worker.js?v=arb-273-proofreading", { name: "arbor-local-proofreading" });
       worker.addEventListener("message", onProofreadingMessage);
       worker.addEventListener("error", function (event) {
         console.warn("Local writing suggestions could not start.", event.message || "Worker error");
@@ -6279,7 +6279,15 @@
         continue;
       }
       const parent = node.parentElement;
-      if (!node.nodeValue || !node.nodeValue.trim() || (parent && parent.closest("code, pre, script, style, [data-proofreading-ignore]"))) continue;
+      if (!node.nodeValue || !node.nodeValue.trim()) continue;
+      if (parent?.closest("code, pre, script, style, [data-proofreading-ignore]")) {
+        // The corrected text is still visible, even while its animation
+        // excludes it from the spelling pass.
+        if (includeContinuations && parent.closest(".correction-applied-highlight")) {
+          continuesSentence = window.ArborProofreading.spellingSentenceContinues(node.nodeValue, continuesSentence);
+        }
+        continue;
+      }
       nodes.push(node);
       if (includeContinuations) {
         spellingContinuations.push(continuesSentence);
@@ -6411,6 +6419,8 @@
   }
 
   function unwrapProofreadingMarks(body, marks = body.querySelectorAll("[data-correction-id]")) {
+    const active = state.proofreadingActive;
+    if (active && Array.prototype.includes.call(marks, active.marker)) closeCorrectionPopover(false);
     withProofreadingDom(function () { unwrapProofreadingMarksNow(body, marks); });
   }
 
@@ -6702,9 +6712,8 @@
     return true;
   }
 
-  function finishCorrectionHighlight(body, wrapper, options) {
+  function finishCorrectionHighlight(body, wrapper) {
     if (!wrapper || !wrapper.isConnected) return;
-    const opts = options || {};
     const correction = automaticCorrectionHighlights.get(wrapper);
     const beginFade = function () {
       if (!wrapper.isConnected) return;
@@ -6714,16 +6723,11 @@
         const saved = captureCorrectionSelection(body);
         const parent = wrapper.parentNode;
         withProofreadingDom(function () {
-          const proofreadingContext = opts.proofreadingContextWrapper;
-          if (proofreadingContext && proofreadingContext.isConnected) {
-            proofreadingContext.replaceWith.apply(proofreadingContext, Array.from(proofreadingContext.childNodes));
-          }
           wrapper.replaceWith.apply(wrapper, Array.from(wrapper.childNodes));
           if (parent) parent.normalize();
           if (saved) restoreCorrectionSelection(body, saved);
         });
         automaticCorrectionHighlights.delete(wrapper);
-        if (opts.recheckProofreading) scheduleProofreading(body, 0);
       };
       const removeTimer = window.setTimeout(removeHighlight, CORRECTION_HIGHLIGHT_FADE_MS);
       if (correction) correction.removeTimer = removeTimer;
@@ -6804,7 +6808,7 @@
     if (state.cascadeWorker) return state.cascadeWorker;
     if (typeof Worker !== "function") return null;
     try {
-      const worker = new Worker("./proofreading-cascade-worker.js?v=arb-262-function-words", {
+      const worker = new Worker("./proofreading-cascade-worker.js?v=arb-273-proofreading", {
         type: "module",
         name: "arbor-always-on-proofreading"
       });
@@ -7496,6 +7500,12 @@
     restoreProofreadingSelection(pending.body, savedSelection);
   }
 
+  function currentCorrectionEntry(mark) {
+    if (!mark?.isConnected) return null;
+    const entry = state.proofreadingCorrections.get(mark.dataset.correctionId);
+    return entry?.marker === mark && entry.recordName === state.selectedRecordName && entry.word === mark.textContent ? entry : null;
+  }
+
   function correctionMarkFromEvent(event) {
     const target = event.target && event.target.closest ? event.target.closest("[data-correction-id]") : null;
     return target && $("note-body") && $("note-body").contains(target) ? target : null;
@@ -7525,7 +7535,7 @@
       return;
     }
     const mark = correctionMarkFromEvent(event);
-    const entry = mark && state.proofreadingCorrections && state.proofreadingCorrections.get(mark.dataset.correctionId);
+    const entry = currentCorrectionEntry(mark);
     const pointerType = event.pointerType || state.proofreadingLastPointerType;
     if (entry && entry.kind === "capitalization" && event.detail > 0 && pointerType === "mouse") {
       event.preventDefault();
@@ -7833,12 +7843,13 @@
 
   function openCorrectionPopover(mark, focusFirst, rankWithContext) {
     const popover = $("correction-popover");
-    const entry = mark && state.proofreadingCorrections && state.proofreadingCorrections.get(mark.dataset.correctionId);
-    if (!popover || !entry || !mark.isConnected) return;
+    const entry = currentCorrectionEntry(mark);
+    if (!popover || !entry) return;
     window.clearTimeout(state.proofreadingCloseTimer);
     const opening = state.proofreadingActive !== entry || popover.hidden || popover.getAttribute("aria-hidden") === "true";
     if (!opening && !focusFirst && !rankWithContext) return;
     if (opening) {
+      state.proofreadingActive?.marker.setAttribute("aria-expanded", "false");
       state.proofreadingPopoverSessionId += 1;
       entry.contextRankInteracted = false;
     }
@@ -7877,7 +7888,9 @@
     popover.setAttribute("aria-hidden", "false");
     popover.classList.remove("is-open");
     positionCorrectionPopover(entry, popover);
-    window.requestAnimationFrame(function () { popover.classList.add("is-open"); });
+    window.requestAnimationFrame(function () {
+      if (state.proofreadingActive === entry && currentCorrectionEntry(mark)) popover.classList.add("is-open");
+    });
     if (focusFirst) {
       const first = popover.querySelector('[data-correction-option="0"]') || ignore;
       if (first && !first.hidden) first.focus({ preventScroll: true });
@@ -7935,7 +7948,7 @@
 
   function applyCorrectionOption(optionIndex, selectedEntry) {
     const entry = selectedEntry || state.proofreadingActive;
-    if (!entry || entry.recordName !== state.selectedRecordName || !entry.marker.isConnected) return;
+    if (!entry || currentCorrectionEntry(entry.marker) !== entry) return;
     const option = entry.options[optionIndex];
     if (!option) return;
     const marker = entry.marker;
@@ -7958,17 +7971,6 @@
     } else {
       const replacementText = String(option.replacement == null ? option.label : option.replacement);
       highlight = createCorrectionHighlight(replacementText);
-      if (entry.kind === "capitalization") {
-        const following = marker.nextSibling;
-        if (following && following.nodeType === Node.TEXT_NODE && following.nodeValue.trim()) {
-          const contextWrapper = document.createElement("span");
-          contextWrapper.setAttribute("data-proofreading-ignore", "");
-          following.replaceWith(contextWrapper);
-          contextWrapper.appendChild(following);
-          highlight.proofreadingContextWrapper = contextWrapper;
-          highlight.recheckProofreading = true;
-        }
-      }
       marker.replaceWith(highlight);
       const range = document.createRange(); range.selectNodeContents(highlight); range.collapse(false);
       const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
@@ -7988,10 +7990,7 @@
       inputType: option.action === "remove-duplicate" ? "deleteContentBackward" : "insertReplacementText",
       data: option.action === "remove-duplicate" ? null : String(option.replacement == null ? option.label : option.replacement)
     }));
-    if (highlight) finishCorrectionHighlight(body, highlight, {
-      proofreadingContextWrapper: highlight.proofreadingContextWrapper,
-      recheckProofreading: highlight.recheckProofreading
-    });
+    if (highlight) finishCorrectionHighlight(body, highlight);
     scheduleProofreading(body, highlight ? 280 : 0);
   }
 
@@ -8128,7 +8127,7 @@
     document.addEventListener("pointerdown", function (event) {
       state.proofreadingLastPointerType = event.pointerType || "";
       const mark = correctionMarkFromEvent(event);
-      const entry = mark && state.proofreadingCorrections && state.proofreadingCorrections.get(mark.dataset.correctionId);
+      const entry = currentCorrectionEntry(mark);
       if (entry && entry.kind === "capitalization" && event.pointerType === "touch") {
         event.preventDefault();
         openCorrectionPopover(mark, false);

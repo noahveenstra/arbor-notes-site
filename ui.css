@@ -203,11 +203,12 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
    selection that starts in a mark. Paint the underline without a text style. */
 .correction-mark { color: inherit; cursor: default; }
 .correction-mark:not([data-correction-insertion]) {
-  --correction-underline: color-mix(in srgb, var(--secondary-label) 84%, transparent);
-  background: linear-gradient(var(--correction-underline), var(--correction-underline)) no-repeat left bottom / 100% 1px;
+  --correction-underline: var(--secondary-label);
+  background: linear-gradient(var(--correction-underline), var(--correction-underline)) no-repeat left bottom / 100% calc(1.5px / var(--app-scale));
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }
+.correction-mark[aria-expanded="true"]:not([data-correction-insertion]) { --correction-underline: var(--label); }
 .correction-mark[data-correction-kind="style"]:not([data-correction-insertion]) {
   background-image: repeating-linear-gradient(90deg, var(--system-blue) 0 4px, transparent 4px 7px);
 }

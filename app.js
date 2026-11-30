@@ -159,7 +159,7 @@
     accountSession: 0,
     accountCacheSuspended: false,
     layout: loadPreference("arbor.web.layout.v1", defaultLayout),
-    appearance: loadPreference("arbor.web.appearance.v1", { bodyWidth: 70, bodySize: 18, theme: "system", font: "sans", headerFont: "sans", bodyFont: "sans", textSize: "small", margins: "compact" }),
+    appearance: loadPreference("arbor.web.appearance.v1", { uiScale: "100", bodyWidth: 70, bodySize: 18, theme: "system", font: "sans", headerFont: "sans", bodyFont: "sans", textSize: "small", margins: "compact" }),
     preferences: loadPreference("arbor.web.preferences.v1", { tabsEnabled: false, confirmFolderArchive: true, checkGrammarSuggestions: true, checkSentenceCapitalization: true, autoCorrectHighConfidence: true, noteSortOrder: "created-newest" }),
     accountSettings: loadPreference("arbor.web.account.v1", { name: "" }),
     searchItems: [],
@@ -402,6 +402,7 @@
     if (!has("bodyFont") || !Object.prototype.hasOwnProperty.call(FONT_OPTIONS, appearance.bodyFont)) appearance.bodyFont = appearance.font;
     appearance.font = appearance.bodyFont;
     if (!["system", "dark", "light"].includes(appearance.theme)) appearance.theme = "system";
+    if (!["90", "100", "110", "125"].includes(appearance.uiScale)) appearance.uiScale = "100";
     appearance.bodyWidth = MARGIN_OPTIONS[appearance.margins];
     appearance.bodySize = TEXT_SIZE_OPTIONS[appearance.textSize];
     state.preferences.tabsEnabled = Boolean(state.preferences.tabsEnabled);
@@ -2947,6 +2948,8 @@
   function applyAppearance() {
     const theme = appearanceTheme();
     state.appearance.theme = theme;
+    const scaleChanged = document.documentElement.dataset.uiScale !== state.appearance.uiScale;
+    document.documentElement.dataset.uiScale = state.appearance.uiScale;
     document.documentElement.style.setProperty("--note-body-width", state.appearance.bodyWidth + "%");
     document.documentElement.style.setProperty("--note-body-size", state.appearance.bodySize + "px");
     document.documentElement.style.setProperty("--note-header-font-default", FONT_OPTIONS[state.appearance.headerFont] || FONT_OPTIONS.sans);
@@ -2960,6 +2963,7 @@
     else document.documentElement.setAttribute("data-theme", theme);
     applyThemeColor(theme);
     syncSettingsControls();
+    if (scaleChanged && state.editor) fitTitle();
   }
 
   function noteFontValue(record, kind) {
@@ -3267,6 +3271,7 @@
   }
 
   function selectedSettingsValue(group) {
+    if (group === "uiScale") return state.appearance.uiScale;
     if (group === "theme") return appearanceTheme();
     if (group === "headerFont") return state.appearance.headerFont;
     if (group === "bodyFont") return state.appearance.bodyFont;
@@ -3287,7 +3292,7 @@
   }
 
   function syncSettingsControls() {
-    ["theme", "headerFont", "bodyFont", "textSize", "margins", "tabs"].forEach(syncSettingGroup);
+    ["theme", "uiScale", "headerFont", "bodyFont", "textSize", "margins", "tabs"].forEach(syncSettingGroup);
     const noteSortOrder = $("note-sort-order");
     if (noteSortOrder) noteSortOrder.value = state.preferences.noteSortOrder;
     const name = $("settings-display-name");
@@ -3488,12 +3493,14 @@
     event.preventDefault();
     const before = capturePreferences();
     const startX = event.clientX;
-    const initial = name === "sidebar" ? state.layout.sidebarWidth : state.layout.listWidth;
+    const zoom = Number.parseFloat(getComputedStyle(document.body).zoom) || 1;
+    const rail = $(name === "sidebar" ? "sidebar" : "list-panel");
+    const initial = rail.getBoundingClientRect().width / zoom;
     const defaultWidth = defaultLayout[name + "Width"];
     document.body.classList.add("is-resizing-pane");
     const move = function (moveEvent) {
       if (moveEvent.pointerId !== event.pointerId) return;
-      const width = initial + moveEvent.clientX - startX;
+      const width = initial + (moveEvent.clientX - startX) / zoom;
       resizePane(name, Math.abs(width - defaultWidth) <= 4 ? defaultWidth : width, false);
     };
     const finish = function (upEvent) {
@@ -15302,6 +15309,7 @@
         if (selectedSettingsValue(group) === value) { syncSettingGroup(group); return; }
         const before = capturePreferences();
         if (group === "theme") state.appearance.theme = value;
+        else if (group === "uiScale") state.appearance.uiScale = value;
         else if (group === "headerFont") state.appearance.headerFont = value;
         else if (group === "bodyFont") { state.appearance.bodyFont = value; state.appearance.font = value; }
         else if (group === "textSize") {
@@ -15319,7 +15327,7 @@
         if (group === "theme") applyAppearanceWithMotion();
         else applyAppearance();
         syncSettingsControls();
-        const labels = { theme: "Change color theme", headerFont: "Change header font", bodyFont: "Change body font", textSize: "Change note text size", margins: "Change note margins", tabs: "Change note tabs preference" };
+        const labels = { theme: "Change color theme", uiScale: "Change UI scale", headerFont: "Change header font", bodyFont: "Change body font", textSize: "Change note text size", margins: "Change note margins", tabs: "Change note tabs preference" };
         recordPreferenceChange(before, labels[group], "settings-" + group);
       });
       button.addEventListener("keydown", function (event) {

@@ -8,8 +8,6 @@
   padding: clamp(var(--space-3), 3vw, var(--space-8));
   background: var(--scrim);
   backdrop-filter: blur(8px);
-  /* Keep Settings controls at their intended size inside the scaled note workspace. */
-  zoom: calc(1 / var(--app-scale));
 }
 
 .settings-backdrop[hidden], .settings-window [hidden] { display: none; }
@@ -534,11 +532,13 @@ body.settings-open { overflow: hidden; }
 .settings-shortcut-footer { margin-block-start: var(--space-3); }
 
 @media (pointer: coarse) {
-  .settings-window { --settings-control-height: var(--hit-touch); }
-  .settings-window .settings-segment button { min-block-size: var(--hit-touch); }
-  .settings-window .settings-search-shell input { font-size: var(--text-callout-size); }
-  .settings-toggle-row { min-block-size: var(--hit-touch); }
-  .settings-data-disclosure summary { min-block-size: var(--hit-touch); }
+  .settings-window { --settings-control-height: calc(var(--hit-touch) / var(--app-scale)); }
+  .settings-window .settings-segment button { min-block-size: var(--settings-control-height); }
+  .settings-window :is(.settings-search-shell input, .settings-shortcut-list input[type="search"], input[type="text"], select) {
+    font-size: max(var(--text-callout-size), calc(16px / var(--app-scale)));
+  }
+  .settings-toggle-row { min-block-size: var(--settings-control-height); }
+  .settings-data-disclosure summary { min-block-size: var(--settings-control-height); }
 }
 
 @media (max-width: 760px) {
@@ -551,21 +551,21 @@ body.settings-open { overflow: hidden; }
     border-radius: 0;
   }
   .settings-navigation {
-    max-block-size: 52dvh;
-    padding-block-start: max(var(--space-2), var(--safe-top));
-    padding-inline: max(var(--space-4), var(--safe-left)) max(var(--space-4), var(--safe-right));
+    max-block-size: calc(52dvh / var(--app-scale));
+    padding-block-start: max(var(--space-2), calc(var(--safe-top) / var(--app-scale)));
+    padding-inline: max(var(--space-4), calc(var(--safe-left) / var(--app-scale))) max(var(--space-4), calc(var(--safe-right) / var(--app-scale)));
     padding-block-end: var(--space-2);
     border-inline-end: 0;
     border-block-end: 1px solid var(--separator);
   }
   .settings-heading-row { margin-block-end: var(--space-2); }
   .settings-search-shell { margin-block-end: var(--space-2); }
-  .settings-search-results { max-block-size: 30dvh; }
+  .settings-search-results { max-block-size: calc(30dvh / var(--app-scale)); }
   .settings-sections { display: flex; flex-wrap: wrap; }
   .settings-sections button svg { display: none; }
   .settings-content {
-    padding-block: var(--space-5) max(var(--space-5), var(--safe-bottom));
-    padding-inline: max(var(--space-4), var(--safe-left)) max(var(--space-4), var(--safe-right));
+    padding-block: var(--space-5) max(var(--space-5), calc(var(--safe-bottom) / var(--app-scale)));
+    padding-inline: max(var(--space-4), calc(var(--safe-left) / var(--app-scale))) max(var(--space-4), calc(var(--safe-right) / var(--app-scale)));
   }
   .settings-page-heading { margin-block-end: var(--space-5); }
 }

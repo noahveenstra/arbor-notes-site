@@ -1,4 +1,4 @@
-/* Installed-app chrome. Self-contained: no styles.css tokens, so a visual
+/* Installed-app chrome. Colors and geometry have local fallbacks so a visual
    restore can replace the page styles without restyling this file.
    Colors are the 18 Nov 2026 dark mockup: shell #141414, card #1c1c1c,
    mark teal #00c0e8. Labels use Geist Mono. */
@@ -57,18 +57,18 @@ body {
   overscroll-behavior: none;
 }
 
-/* Fixed notices use the viewport, but their offsets scale with the .75 body zoom. */
+/* Fixed notices use the viewport, but their offsets scale with the workspace zoom. */
 .toast {
-  right: max(25px, calc(env(safe-area-inset-right, 0px) / .75));
-  bottom: max(24px, calc(env(safe-area-inset-bottom, 0px) / .75));
+  right: max(25px, calc(env(safe-area-inset-right, 0px) / var(--app-scale, .75)));
+  bottom: max(24px, calc(env(safe-area-inset-bottom, 0px) / var(--app-scale, .75)));
 }
 
 .pwa-notice {
   position: fixed;
   z-index: 35;
-  left: max(16px, calc(env(safe-area-inset-left, 0px) / .75));
-  right: max(16px, calc(env(safe-area-inset-right, 0px) / .75));
-  bottom: max(72px, calc(56px + env(safe-area-inset-bottom, 0px) / .75));
+  left: max(16px, calc(env(safe-area-inset-left, 0px) / var(--app-scale, .75)));
+  right: max(16px, calc(env(safe-area-inset-right, 0px) / var(--app-scale, .75)));
+  bottom: max(72px, calc(56px + env(safe-area-inset-bottom, 0px) / var(--app-scale, .75)));
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -111,7 +111,7 @@ body {
 }
 
 .pwa-update {
-  top: max(16px, calc(env(safe-area-inset-top, 0px) / .75));
+  top: max(16px, calc(env(safe-area-inset-top, 0px) / var(--app-scale, .75)));
   bottom: auto;
 }
 

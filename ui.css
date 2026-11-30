@@ -1,21 +1,25 @@
 /* Layout variables. Color, type, and material tokens live in styles.css. */
 :root {
-  --app-scale: .75;
+  --app-scale: calc(.75 * var(--ui-scale, 1));
   --note-body-width: 70%;
   --note-body-size: 18px;
 }
+
+:root[data-ui-scale="90"] { --ui-scale: .9; }
+:root[data-ui-scale="110"] { --ui-scale: 1.1; }
+:root[data-ui-scale="125"] { --ui-scale: 1.25; }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 dialog:not([open]) { display: none; }
 html, body { width: 100%; height: 100%; margin: 0; }
-body { width: 133.333vw; height: 133.333vh; overflow: hidden; color: var(--ink); background: var(--surface-canvas); zoom: var(--app-scale); }
+body { overflow: hidden; color: var(--ink); background: var(--surface-canvas); zoom: var(--app-scale); }
 button, input, select, textarea { font: inherit; }
 button { color: inherit; }
 .app-shell {
   position: relative;
   display: grid;
-  grid-template-columns: var(--sidebar-width, 195px) 4px var(--list-width, 340px) 4px minmax(0, 1fr);
+  grid-template-columns: min(var(--sidebar-width, 195px), 28%) 4px min(var(--list-width, 340px), 42%) 4px minmax(0, 1fr);
   /* The root in pwa.css handles safe areas. This margin is the design inset. */
   width: calc(100% - 37.333px);
   height: calc(100% - 37.333px);
@@ -26,7 +30,7 @@ button { color: inherit; }
   border-radius: 18px;
   background: var(--list);
 }
-.app-shell.is-sidebar-collapsed { grid-template-columns: 56px 0 var(--list-width, 340px) 4px minmax(0,1fr); }
+.app-shell.is-sidebar-collapsed { grid-template-columns: 56px 0 min(var(--list-width, 340px), 42%) 4px minmax(0,1fr); }
 .app-shell.is-sidebar-collapsed .sidebar-resizer { width: 0; min-width: 0; pointer-events: none; }
 .pane-resizer { position: relative; z-index: 2; width: 4px; min-width: 4px; cursor: col-resize; touch-action: none; outline: 0; }
 .pane-resizer::after { position: absolute; top: 0; bottom: 0; left: 1px; width: 2px; content: ""; background: transparent; transition: background var(--motion-fade-duration) ease; }
@@ -302,8 +306,8 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 @media (any-pointer: coarse), (min-width: 768px) and (max-width: 1200px) {
   #note-context-menu { --context-group-padding: var(--space-2); }
   #note-context-menu, #note-folder-submenu {
-    width: min(24rem, calc((100vw - 24px) / .75));
-    max-height: min(38rem, calc((100dvh - 24px) / .75));
+    width: min(24rem, calc((100vw - 24px) / var(--app-scale)));
+    max-height: min(38rem, calc((100dvh - 24px) / var(--app-scale)));
     padding: var(--space-3);
     border-radius: var(--radius-xl);
     overscroll-behavior: contain;
@@ -311,7 +315,7 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
   #note-context-menu .context-menu-item,
   #note-folder-submenu .context-menu-item,
   #note-folder-submenu .note-folder-item {
-    min-height: calc(var(--hit-touch) / .75);
+    min-height: calc(var(--hit-touch) / var(--app-scale));
     padding: var(--space-2) var(--space-3);
     border-radius: var(--radius-md);
     font-size: 1.25rem;
@@ -597,8 +601,8 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; } }
 
 /* CloudKit client markup aliases for the shared web workspace layout. */
-.app-frame { grid-template-columns: var(--sidebar-width, 195px) 4px var(--list-width, 340px) 4px minmax(0,1fr); }
-.app-frame.is-sidebar-collapsed { grid-template-columns: 56px 0 var(--list-width, 340px) 4px minmax(0,1fr); }
+.app-frame { grid-template-columns: min(var(--sidebar-width, 195px), 28%) 4px min(var(--list-width, 340px), 42%) 4px minmax(0,1fr); }
+.app-frame.is-sidebar-collapsed { grid-template-columns: 56px 0 min(var(--list-width, 340px), 42%) 4px minmax(0,1fr); }
 .app-frame.is-sidebar-collapsed .sidebar-resizer { width: 0; min-width: 0; pointer-events: none; }
 .section-label-row { display: flex; align-items: center; justify-content: space-between; height: 33px; margin: 3px 9px 0 12px; color: var(--secondary-label); font: 600 15px/1.2 var(--font-sans); }
 .all-notes { display: flex; align-items: center; gap: 11px; height: 39px; padding-left: 12px; color: var(--label); font-size: 16px; }
@@ -913,13 +917,13 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 }
 
 @media (pointer: coarse) {
-  /* The app shell is scaled to 75%, so compensate for interactive sizes. */
-  .folders-heading { min-height: calc(var(--hit-touch) / .75); }
+  /* Keep these touch targets at their physical size as the workspace scales. */
+  .folders-heading { min-height: calc(var(--hit-touch) / var(--app-scale)); }
   .folders-heading #new-folder-button, .folder-create-actions button,
   .folder-create-dialog input:not([type="checkbox"]) {
-    min-height: calc(var(--hit-touch) / .75);
+    min-height: calc(var(--hit-touch) / var(--app-scale));
   }
-  .folders-heading #new-folder-button { min-width: calc(var(--hit-touch) / .75); }
+  .folders-heading #new-folder-button { min-width: calc(var(--hit-touch) / var(--app-scale)); }
   .all-notes, .all-notes-link, .folder-row, .settings-link, .sidebar-brand, .sidebar-collapse-button, .icon-button, .folders-heading button {
     min-height: var(--hit-touch);
     height: auto;
@@ -1087,7 +1091,7 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 .about-formatting-options button:disabled .about-formatting-swatch { opacity: .4; }
 .about-formatting .about-formatting-clear { width: 100%; margin-top: 10px; }
 @media (pointer: coarse) {
-  .about-note-tabs button, .about-formatting button { min-height: calc(var(--hit-touch) / .75); }
+  .about-note-tabs button, .about-formatting button { min-height: calc(var(--hit-touch) / var(--app-scale)); }
 }
 .about-note-metrics { display: grid; gap: 15px; margin: 0; }
 .about-note-metrics > div { display: grid; gap: 3px; }
@@ -1384,7 +1388,7 @@ html[data-theme="light"] .sidebar-brand img { filter: none; }
 }
 .arbors-beta-return { position: absolute; inset-inline-start: 16px; }
 @media (pointer: coarse) {
-  .arbors-beta button, .arbors-beta-return { min-height: calc(var(--hit-touch) / .75); }
+  .arbors-beta button, .arbors-beta-return { min-height: calc(var(--hit-touch) / var(--app-scale)); }
 }
 @media (max-width: 760px) {
   .arbors-beta-header { padding-inline: 16px; }

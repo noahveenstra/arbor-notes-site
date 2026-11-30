@@ -5418,17 +5418,27 @@
     const block = editorBlockForNode(body, selection.anchorNode);
     const bullet = block.tagName === "LI" && block.parentElement.tagName === "UL" && block.parentElement.parentElement === body;
     if (!bullet && (!["P", "DIV"].includes(block.tagName) || (block !== body && block.parentElement !== body))) return null;
-    // Replacing a marker must never consume adjacent structure, inline styles,
-    // media, widgets, or a second empty line. Browsers may retain one final BR.
-    if (Array.from(block.childNodes).some(function (child) {
-      return child.nodeType !== Node.TEXT_NODE && !(child.nodeName === "BR" && child === block.lastChild);
-    })) return null;
     const literal = block.textContent.replace(/\u00a0/g, " ");
-    if (/[\r\n]/.test(literal) || editorTextOffset(block, selection.anchorNode, selection.anchorOffset) !== literal.length) return null;
-    if (!literal.endsWith(" ")) return null;
-    const marker = literal.slice(0, -1);
+    const caretOffset = editorTextOffset(block, selection.anchorNode, selection.anchorOffset);
+    if (caretOffset === null || /[\r\n]/.test(literal)) return null;
+    const prefix = literal.slice(0, caretOffset);
+    if (!prefix.endsWith(" ")) return null;
+    const marker = prefix.slice(0, -1);
     const matched = matchTypedPrefix(marker);
     if (!matched || !typed.endsWith(marker.slice(matched.indentation.length) + " ")) return null;
+
+    const heading = /^#{1,3}$/.test(matched.marker);
+    const headingWithText = heading && caretOffset < literal.length;
+    if (caretOffset < literal.length && !headingWithText) return null;
+    const anchor = selection.anchorNode.nodeType === Node.ELEMENT_NODE ? selection.anchorNode : selection.anchorNode.parentElement;
+    if (headingWithText && anchor?.closest("a, code, pre, [contenteditable=false]")) return null;
+    // A heading can keep the paragraph's inline content. Other prefixes
+    // still require an empty marker block, apart from a final browser BR.
+    const contentNodes = headingWithText ? block.querySelectorAll("*") : block.childNodes;
+    if (Array.from(contentNodes).some(function (child) {
+      return child.nodeType !== Node.TEXT_NODE && !(child.tagName === "BR" && child === block.lastChild) &&
+        !(headingWithText && /^(A|B|CODE|DEL|EM|I|MARK|S|SPAN|STRIKE|STRONG|U)$/.test(child.tagName));
+    })) return null;
 
     const task = matched.id === "checkOpen" || matched.id === "checkDone";
     if (bullet && !task) return null;
@@ -5441,6 +5451,16 @@
       if (candidate < part.start || candidate >= part.end ||
           candidate !== parts.noteText.lastIndexOf(marker.trim(), part.end - marker.trim().length)) return null;
       before = typedLiteralSnapshot(parts, candidate, candidate + marker.trim().length, literal, true);
+    } else if (headingWithText) {
+      const source = inlineMarkdownWithOffsets(block, "");
+      // Empty text nodes can remain before the first styled run.
+      const first = editorPointAtTextOffset(block, 1);
+      const start = source.offsets.get(first.node)?.[first.offset - 1];
+      const end = source.offsets.get(selection.anchorNode)?.[selection.anchorOffset];
+      const blockMarkdown = parts.noteText.slice(part.start, part.end);
+      if (end - start !== prefix.length || source.markdown.slice(start, end) !== prefix) return null;
+      if (source.markdown !== blockMarkdown && source.markdown.trimEnd() !== blockMarkdown) return null;
+      before = typedLiteralSnapshot(parts, part.start + start, part.start + end, prefix, true);
     } else before = typedLiteralSnapshot(parts, part.start, part.end, literal, false);
     if (!before) return null;
 
@@ -5449,12 +5469,17 @@
       return { label: "Format task", groupKey: null, literalBefore: before };
     }
 
-    const heading = /^#{1,3}$/.test(matched.marker);
     if (heading || matched.marker === ">") {
       if (matched.indentation) return null;
       const blockTag = heading ? "h" + matched.marker.length : "blockquote";
       const formatted = document.createElement(blockTag);
-      formatted.appendChild(document.createElement("br"));
+      if (headingWithText) {
+        const markerRange = document.createRange();
+        markerRange.selectNodeContents(block);
+        markerRange.setEnd(selection.anchorNode, selection.anchorOffset);
+        markerRange.deleteContents();
+        while (block.firstChild) formatted.appendChild(block.firstChild);
+      } else formatted.appendChild(document.createElement("br"));
       if (block === body) body.replaceChildren(formatted); else block.replaceWith(formatted);
       selection.collapse(formatted, 0);
       return { label: heading ? "Format heading" : "Format quote", groupKey: null, literalBefore: before };

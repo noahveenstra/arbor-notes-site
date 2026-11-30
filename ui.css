@@ -58,7 +58,6 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 .folders-heading button:hover { color: var(--label); background: var(--surface-control); }
 .folder-list { display: flex; flex-direction: column; gap: 0; }
 .folder-row { gap: 14px; height: 38px; padding-left: 12px; font-size: 16px; }
-.folder-row img { display: block; width: 20px; height: 15px; flex: 0 0 auto; object-fit: contain; }
 .folder-row.is-active { color: var(--label); }
 .folder-row:focus { outline: none; }
 .folder-row:focus-visible:not(.is-pointer-focus),
@@ -890,6 +889,18 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
   background: var(--surface-editor);
   color: var(--label);
   box-shadow: none;
+}
+:root[data-accent]:not([data-accent="teal"]) :is(
+  #sidebar :is(.nav-row, .folder-row)[aria-current="page"],
+  #note-list .note-row.is-selected
+) {
+  box-shadow: inset 2px 0 var(--workspace-accent);
+}
+:root[data-accent]:not([data-accent="teal"]) :is(
+  #note-list .note-row-folder svg,
+  #note-tab-strip .note-tab[aria-selected="true"]
+) {
+  color: var(--workspace-accent);
 }
 .search-page-form input,
 .app-frame .search-page-form input {

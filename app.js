@@ -2319,11 +2319,10 @@
     return "Earlier";
   }
 
-  function folderIcon(filled) {
-    const icon = document.createElement("img");
-    icon.src = filled ? "./icons/folder-fill.svg" : "./icons/folder-stroke.svg";
-    icon.alt = "";
+  function folderIcon() {
+    const icon = document.createElement("span");
     icon.className = "folder-glyph";
+    icon.setAttribute("aria-hidden", "true");
     return icon;
   }
 
@@ -2360,7 +2359,7 @@
       row.setAttribute("aria-haspopup", "menu");
       row.setAttribute("aria-controls", "folder-context-menu");
       if (state.selectedFolder === folder.path) row.setAttribute("aria-current", "page");
-      row.appendChild(folderIcon(true));
+      row.appendChild(folderIcon());
       const name = document.createElement("span");
       name.className = "folder-row-label";
       name.textContent = label;

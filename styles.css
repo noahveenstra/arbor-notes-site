@@ -682,55 +682,7 @@ html[data-theme="light"] .welcome-mark { filter: none; }
 
 .editor-load-state { min-height: 110px; padding: 12px 0; }
 
-.settings-backdrop {
-  position: fixed; z-index: 50; inset: 0; display: grid; place-items: center; padding: 32px;
-  background: var(--scrim); -webkit-backdrop-filter: blur(9px); backdrop-filter: blur(9px);
-}
-.settings-backdrop[hidden] { display: none; }
-.settings-window {
-  display: grid; width: min(1120px, 100%); height: min(760px, calc(100vh - 64px));
-  grid-template-columns: 260px minmax(0, 1fr); overflow: hidden;
-  border: 1px solid var(--separator); border-radius: 22px;
-  background: var(--material-chrome); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px);
-  box-shadow: 0 30px 100px rgba(0, 0, 0, .48);
-}
-.settings-navigation { padding: 23px 20px; border-right: 1px solid var(--separator); background: var(--scrim); }
-.settings-heading-row { display: flex; align-items: center; justify-content: space-between; margin: 0 0 23px; }
-.settings-heading-row h2 { margin: 0; color: var(--label); font: 600 25px/1.2 var(--font-mono); }
-.settings-close { display: none; width: 30px; height: 30px; border: 0; border-radius: 8px; color: var(--secondary-label); background: transparent; cursor: pointer; font-size: 24px; }
-.settings-sections { display: grid; gap: 4px; }
-.settings-sections button {
-  min-height: 38px; padding: 7px 9px; border: 0; border-radius: 8px; color: var(--secondary-label);
-  background: transparent; cursor: pointer; text-align: left; font-size: 15px;
-}
-.settings-sections button:hover { color: var(--label); background: var(--surface-control); }
-.settings-sections button.is-selected { color: var(--label); background: var(--surface-control); }
-.settings-content { overflow: auto; padding: 72px clamp(30px, 5vw, 70px); }
-.settings-content section { max-width: 620px; }
-.settings-content section[hidden] { display: none; }
-
-.settings-field-label { display: block; margin: 0 0 8px; color: var(--secondary-label); font-size: 13px; }
-
-.settings-description { margin: 0 0 10px; color: var(--secondary-label); font-size: 14px; line-height: 1.55; }
-
 .auth-buttons[hidden] { display: none; }
-body.settings-open { overflow: hidden; }
-@media (max-width: 720px) {
-  .settings-backdrop { padding: 12px; }
-  .settings-window { height: min(680px, calc(100dvh - 24px)); grid-template-columns: 150px minmax(0, 1fr); border-radius: 18px; }
-  .settings-navigation { padding: 18px 12px; }
-  .settings-heading-row h2 { font-size: 18px; }
-  .settings-close { display: inline-grid; place-items: center; }
-  .settings-content { padding: 50px 18px; }
-}
-@media (max-width: 480px) {
-  .settings-window { display: flex; flex-direction: column; }
-  .settings-navigation { border-right: 0; border-bottom: 1px solid var(--separator); }
-  .settings-heading-row { margin-bottom: 12px; }
-  .settings-sections { display: flex; overflow-x: auto; }
-  .settings-sections button { flex: 0 0 auto; }
-  .settings-content { padding: 22px 17px; }
-}
 
 .note-workspace.note-entering { animation: note-enter .12s ease-out both; }
 @keyframes note-enter { from { opacity: .65; } to { opacity: 1; } }

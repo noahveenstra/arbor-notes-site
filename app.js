@@ -13835,9 +13835,9 @@
   }
 
   function focusableIn(container) {
-    return Array.from(container.querySelectorAll("button, [href], input, select, textarea, [tabindex]")).filter(function (el) {
+    return Array.from(container.querySelectorAll("button, [href], input, select, textarea, summary, [tabindex]")).filter(function (el) {
       if (el.disabled || el.tabIndex < 0) return false;
-      if (el.closest("[hidden]")) return false;
+      if (el.closest("[hidden], [inert]") || !el.getClientRects().length) return false;
       const style = window.getComputedStyle(el);
       return style.display !== "none" && style.visibility !== "hidden";
     });
@@ -13853,6 +13853,14 @@
     const outside = !container.contains(active);
     if (event.shiftKey && (active === first || outside)) { event.preventDefault(); last.focus(); }
     else if (!event.shiftKey && (active === last || outside)) { event.preventDefault(); first.focus(); }
+  }
+
+  function clearSettingsSearch() {
+    $("settings-search").value = "";
+    const results = $("settings-search-results");
+    results.replaceChildren();
+    results.hidden = true;
+    $("settings-modal").querySelector(".settings-sections").hidden = false;
   }
 
   function focusSettingsStart() {
@@ -13881,6 +13889,7 @@
     state.shortcutRecordingId = "";
     document.body.classList.remove("settings-open");
     setMotionVisibility(modal, false, function () {
+      clearSettingsSearch();
       frame.inert = false;
       popFocus($("settings-open"));
     });
@@ -15148,18 +15157,32 @@
         item.setAttribute("aria-selected", String(selected));
         item.tabIndex = selected ? 0 : -1;
       });
-      document.querySelectorAll("[data-settings-page]").forEach(function (page) {
-        setMotionVisibility(page, page.dataset.settingsPage === section);
-      });
+      const activePage = $("settings-page-" + section);
+      if (activePage.hidden) {
+        document.querySelectorAll("[data-settings-page]").forEach(function (page) {
+          page.hidden = page !== activePage;
+        });
+        $("settings-content").scrollTop = 0;
+      }
       clearSettingsSearch();
     }
     const settingsTabs = Array.from(document.querySelectorAll("[data-settings-section]"));
+    const settingsSectionsNav = document.querySelector(".settings-sections");
+    const compactSettings = window.matchMedia("(max-width: 760px)");
+    function syncSettingsTabOrientation() {
+      settingsSectionsNav.setAttribute("aria-orientation", compactSettings.matches ? "horizontal" : "vertical");
+    }
+    syncSettingsTabOrientation();
+    compactSettings.addEventListener("change", syncSettingsTabOrientation);
     settingsTabs.forEach(function (button, index) {
       button.addEventListener("click", function () { activateSettingsSection(button); });
       button.addEventListener("keydown", function (event) {
         let nextIndex = index;
-        if (event.key === "ArrowDown" || event.key === "ArrowRight") nextIndex = (index + 1) % settingsTabs.length;
-        else if (event.key === "ArrowUp" || event.key === "ArrowLeft") nextIndex = (index - 1 + settingsTabs.length) % settingsTabs.length;
+        const rtl = compactSettings.matches && getComputedStyle(settingsSectionsNav).direction === "rtl";
+        const forward = compactSettings.matches ? (rtl ? "ArrowLeft" : "ArrowRight") : "ArrowDown";
+        const backward = compactSettings.matches ? (rtl ? "ArrowRight" : "ArrowLeft") : "ArrowUp";
+        if (event.key === forward) nextIndex = (index + 1) % settingsTabs.length;
+        else if (event.key === backward) nextIndex = (index - 1 + settingsTabs.length) % settingsTabs.length;
         else if (event.key === "Home") nextIndex = 0;
         else if (event.key === "End") nextIndex = settingsTabs.length - 1;
         else return;
@@ -15170,18 +15193,10 @@
     });
     const settingsSearch = $("settings-search");
     const settingsSearchResults = $("settings-search-results");
-    const settingsSectionsNav = document.querySelector(".settings-sections");
-    function clearSettingsSearch() {
-      if (!settingsSearch || !settingsSearchResults) return;
-      settingsSearch.value = "";
-      settingsSearchResults.replaceChildren();
-      settingsSearchResults.hidden = true;
-      if (settingsSectionsNav) settingsSectionsNav.hidden = false;
-    }
     function focusSettingTarget(target) {
       if (!target) return;
       target.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-      const focusable = target.querySelector('[aria-checked="true"], input, select, summary, button');
+      const focusable = focusableIn(target)[0];
       if (focusable) focusable.focus({ preventScroll: true });
       else {
         target.tabIndex = -1;
@@ -15224,7 +15239,6 @@
         result.addEventListener("click", function () {
           const tab = settingsTabs.find(function (button) { return button.dataset.settingsSection === match.section; });
           if (tab) activateSettingsSection(tab);
-          clearSettingsSearch();
           window.requestAnimationFrame(function () { focusSettingTarget(match.item); });
         });
         settingsSearchResults.appendChild(result);
@@ -15239,6 +15253,21 @@
       } else if (event.key === "Enter") {
         const results = settingsSearchResults.querySelectorAll(".settings-search-result");
         if (results.length === 1) { event.preventDefault(); results[0].click(); }
+      }
+    });
+    settingsSearchResults.addEventListener("keydown", function (event) {
+      const result = event.target.closest(".settings-search-result");
+      if (!result) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        clearSettingsSearch();
+        settingsSearch.focus();
+      } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const next = event.key === "ArrowDown" ? result.nextElementSibling : result.previousElementSibling;
+        if (next) next.focus();
+        else if (event.key === "ArrowUp") settingsSearch.focus();
       }
     });
     $("settings-shortcut-search").addEventListener("input", renderSettingsShortcuts);

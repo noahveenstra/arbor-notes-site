@@ -33,9 +33,10 @@
   </style>
   <link rel="preload" href="./vendor/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./fonts.css?v=arb-21-109-geist-fonts-20261120-a">
-  <link rel="stylesheet" href="./styles.css?v=arb-215-popup-20261128-b">
-  <link rel="stylesheet" href="./ui.css?v=arb-267-workspace">
+  <link rel="stylesheet" href="./styles.css?v=arb-268-settings">
+  <link rel="stylesheet" href="./ui.css?v=arb-268-settings">
   <link rel="stylesheet" href="./arbor-view.css">
+  <link rel="stylesheet" href="./settings.css">
   <link rel="stylesheet" href="./pwa.css?v=arb-94-update-action-20261119-a">
   <link rel="stylesheet" href="./shortcuts.css?v=arb-62-transparency-20261126-a">
   <script src="./cloudkit-config.js?v=arb-215-popup-20261128-b" data-required-global="ARBOR_CLOUDKIT_CONFIG"></script>
@@ -56,7 +57,7 @@
   <script src="./search-logic.js?v=arb-related-margin-20261125-a" data-required-global="ArborSearchLogic" defer></script>
   <script src="./note-sync.js?v=arb-214-remote-deletions-20261126-a" data-required-global="ArborNoteSync" defer></script>
   <script src="./launch-library.js?v=arb-214-save-conflict-20261126-a" data-required-global="ArborLaunchLibrary" defer></script>
-  <script src="./app-bootstrap.js?v=arb-267-workspace" defer></script>
+  <script src="./app-bootstrap.js?v=arb-268-settings" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -441,7 +442,7 @@ Try replacing this example with something you want to remember.</textarea>
       <aside class="settings-navigation">
         <div class="settings-heading-row">
           <h2 id="settings-title">Settings</h2>
-          <button class="settings-close" id="settings-close" type="button" aria-label="Close settings">×</button>
+          <button class="settings-close" id="settings-close" type="button" aria-label="Close settings"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button>
         </div>
         <div class="settings-search-shell">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.6"></circle><path d="m16 16 4.3 4.3"></path></svg>
@@ -478,13 +479,13 @@ Try replacing this example with something you want to remember.</textarea>
           <div class="settings-group">
             <h3>Window</h3>
             <div class="settings-card">
-              <fieldset class="settings-setting-row settings-choice-field" data-setting-label="Tabs" data-setting-search="tabs open notes in tabs keep multiple notes open">
-                <legend><span>Tabs</span><small>Keep more than one note open at a time.</small></legend>
-                <div class="settings-segment" role="radiogroup" aria-label="Tabs">
+              <div class="settings-setting-row" data-setting-label="Tabs" data-setting-search="tabs open notes in tabs keep multiple notes open">
+                <div class="settings-setting-copy"><span id="settings-label-tabs">Tabs</span><small id="settings-help-tabs">Keep more than one note open at a time.</small></div>
+                <div class="settings-segment" role="radiogroup" aria-labelledby="settings-label-tabs" aria-describedby="settings-help-tabs">
                   <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="tabs" data-setting-value="enabled">Enabled</button>
                   <button type="button" role="radio" aria-checked="true" tabindex="0" data-setting-group="tabs" data-setting-value="disabled">Disabled</button>
                 </div>
-              </fieldset>
+              </div>
             </div>
           </div>
           <div class="settings-group">
@@ -506,8 +507,8 @@ Try replacing this example with something you want to remember.</textarea>
           <div class="settings-group">
             <h3>Arbors</h3>
             <div class="settings-card">
-              <label class="settings-toggle-row" data-setting-label="Arbors Beta" data-setting-search="arbors beta topics active notes" for="settings-arbors-beta">
-                <span><strong>Arbors Beta</strong><small id="settings-arbors-beta-description">Find themes in your active notes and save passages to Arbors. Archived notes are always excluded.</small></span>
+              <label class="settings-setting-row settings-toggle-row" data-setting-label="Arbors Beta" data-setting-search="arbors beta topics active notes" for="settings-arbors-beta">
+                <span class="settings-setting-copy"><strong>Arbors Beta</strong><small id="settings-arbors-beta-description">Find themes in your active notes and save passages to Arbors. Archived notes are always excluded.</small></span>
                 <input id="settings-arbors-beta" type="checkbox" aria-label="Arbors Beta" aria-describedby="settings-arbors-beta-description">
               </label>
             </div>
@@ -516,7 +517,7 @@ Try replacing this example with something you want to remember.</textarea>
             <h3>Markdown files</h3>
             <div class="settings-card">
               <div class="settings-setting-row" data-setting-label="Import Markdown" data-setting-search="files choose markdown import">
-                <div class="settings-setting-copy"><div class="settings-field-label">Import Markdown</div><small>Each UTF-8 .md or .markdown file becomes a note in the selected folder. Its filename supplies the title.</small></div>
+                <div class="settings-setting-copy"><span>Import Markdown</span><small>Each UTF-8 .md or .markdown file becomes a note in the selected folder. Its filename supplies the title.</small></div>
                 <button type="button" id="import-markdown">Choose files…</button>
                 <input type="file" id="import-markdown-files" accept=".md,.markdown" multiple hidden>
               </div>
@@ -526,17 +527,17 @@ Try replacing this example with something you want to remember.</textarea>
                 <input type="file" id="import-notes-exporter-files" webkitdirectory directory multiple hidden>
               </div>
               <div class="settings-setting-row" data-setting-label="Export open note" data-setting-search="markdown file download">
-                <div class="settings-setting-copy"><div class="settings-field-label">Export open note</div><small>Download the note body as a Markdown file.</small></div>
+                <div class="settings-setting-copy"><span>Export open note</span><small>Download the note body as a Markdown file.</small></div>
                 <button type="button" id="export-note-markdown">Download .md</button>
               </div>
               <div class="settings-setting-row" data-setting-label="Export selected folder" data-setting-search="markdown files zip download">
-                <div class="settings-setting-copy"><div class="settings-field-label">Export selected folder</div><small>Download this folder and its subfolders as a ZIP of Markdown files.</small></div>
+                <div class="settings-setting-copy"><span>Export selected folder</span><small>Download this folder and its subfolders as a ZIP of Markdown files.</small></div>
                 <button type="button" id="export-folder-markdown">Download ZIP</button>
               </div>
             </div>
           </div>
           <div class="settings-card settings-setting-row settings-install-row" id="pwa-settings-field" data-setting-label="Install Arbor" data-setting-search="install app dock home screen progressive web app" hidden>
-            <div class="settings-setting-copy"><div class="settings-field-label">Install Arbor</div><small id="pwa-settings-copy"></small></div>
+            <div class="settings-setting-copy"><span>Install Arbor</span><small id="pwa-settings-copy"></small></div>
             <button type="button" id="pwa-settings-install">Install</button>
           </div>
         </section>
@@ -546,48 +547,48 @@ Try replacing this example with something you want to remember.</textarea>
           <div class="settings-group">
             <h3>Light and dark</h3>
             <div class="settings-card">
-              <fieldset class="settings-theme-row settings-choice-field" data-setting-label="Color theme" data-setting-search="appearance light dark system automatic theme">
-                <legend><span>Appearance</span><small>Choose a look or follow your device.</small></legend>
-                <div class="settings-theme-options settings-segment" role="radiogroup" aria-label="Color Theme">
+              <div class="settings-setting-row settings-theme-row" data-setting-label="Color theme" data-setting-search="appearance light dark system automatic theme">
+                <div class="settings-setting-copy"><span id="settings-label-theme">Appearance</span><small id="settings-help-theme">Choose a look or follow your device.</small></div>
+                <div class="settings-theme-options settings-segment" role="radiogroup" aria-labelledby="settings-label-theme" aria-describedby="settings-help-theme">
                   <button type="button" role="radio" aria-checked="true" tabindex="0" data-setting-group="theme" data-setting-value="system"><span class="theme-preview theme-preview-system" aria-hidden="true"><i></i><b></b></span><span>System</span></button>
                   <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="theme" data-setting-value="dark"><span class="theme-preview theme-preview-dark" aria-hidden="true"><i></i><b></b></span><span>Dark</span></button>
                   <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="theme" data-setting-value="light"><span class="theme-preview theme-preview-light" aria-hidden="true"><i></i><b></b></span><span>Light</span></button>
                 </div>
-              </fieldset>
+              </div>
             </div>
           </div>
           <div class="settings-group">
             <h3>Reading</h3>
             <div class="settings-card">
-              <fieldset class="settings-setting-row settings-choice-field" data-setting-label="Header font" data-setting-search="header title typeface sans serif mono pixel font">
-                <legend><span>Header font</span><small>Used for note titles.</small></legend>
-                <div class="settings-segment" role="radiogroup" aria-label="Header Font">
+              <div class="settings-setting-row" data-setting-label="Header font" data-setting-search="header title typeface sans serif mono pixel font">
+                <div class="settings-setting-copy"><span id="settings-label-headerFont">Header font</span><small id="settings-help-headerFont">Used for note titles.</small></div>
+                <div class="settings-segment" role="radiogroup" aria-labelledby="settings-label-headerFont" aria-describedby="settings-help-headerFont">
                   <button type="button" role="radio" aria-checked="true" tabindex="0" data-setting-group="headerFont" data-setting-value="sans">Sans</button><button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="headerFont" data-setting-value="serif">Serif</button><button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="headerFont" data-setting-value="mono">Mono</button><button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="headerFont" data-setting-value="pixel">Pixel</button>
                 </div>
-              </fieldset>
-              <fieldset class="settings-setting-row settings-choice-field" data-setting-label="Body font" data-setting-search="body text typeface sans serif mono pixel font">
-                <legend><span>Body font</span><small>Used for note text.</small></legend>
-                <div class="settings-segment" role="radiogroup" aria-label="Body Font">
+              </div>
+              <div class="settings-setting-row" data-setting-label="Body font" data-setting-search="body text typeface sans serif mono pixel font">
+                <div class="settings-setting-copy"><span id="settings-label-bodyFont">Body font</span><small id="settings-help-bodyFont">Used for note text.</small></div>
+                <div class="settings-segment" role="radiogroup" aria-labelledby="settings-label-bodyFont" aria-describedby="settings-help-bodyFont">
                   <button type="button" role="radio" aria-checked="true" tabindex="0" data-setting-group="bodyFont" data-setting-value="sans">Sans</button><button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="bodyFont" data-setting-value="serif">Serif</button><button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="bodyFont" data-setting-value="mono">Mono</button><button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="bodyFont" data-setting-value="pixel">Pixel</button>
                 </div>
-              </fieldset>
-              <fieldset class="settings-setting-row settings-choice-field" data-setting-label="Note text size" data-setting-search="font size text size smaller larger">
-                <legend><span>Note text size</span><small>Adjust note text size.</small></legend>
-                <div class="settings-segment settings-size-segment" role="radiogroup" aria-label="Note Text Size">
+              </div>
+              <div class="settings-setting-row" data-setting-label="Note text size" data-setting-search="font size text size smaller larger">
+                <div class="settings-setting-copy"><span id="settings-label-textSize">Note text size</span><small id="settings-help-textSize">Adjust note text size.</small></div>
+                <div class="settings-segment" role="radiogroup" aria-labelledby="settings-label-textSize" aria-describedby="settings-help-textSize">
                   <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="textSize" data-setting-value="xsmall" aria-label="Extra small">XS</button><button type="button" role="radio" aria-checked="true" tabindex="0" data-setting-group="textSize" data-setting-value="small" aria-label="Small">S</button><button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="textSize" data-setting-value="medium" aria-label="Medium">M</button><button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="textSize" data-setting-value="large" aria-label="Large">L</button><button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="textSize" data-setting-value="xlarge" aria-label="Extra large">XL</button>
                 </div>
-              </fieldset>
-              <fieldset class="settings-setting-row settings-choice-field" data-setting-label="Margins" data-setting-search="margins page width line length condensed compact roomy spacious">
-                <legend><span>Margins</span><small>Set the width of your note.</small></legend>
-                <div class="settings-segment settings-margin-segment" role="radiogroup" aria-label="Margins">
+              </div>
+              <div class="settings-setting-row" data-setting-label="Margins" data-setting-search="margins page width line length condensed compact roomy spacious">
+                <div class="settings-setting-copy"><span id="settings-label-margins">Margins</span><small id="settings-help-margins">Set the width of your note.</small></div>
+                <div class="settings-segment settings-margin-segment" role="radiogroup" aria-labelledby="settings-label-margins" aria-describedby="settings-help-margins">
                   <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="margins" data-setting-value="condensed">Condensed</button><button type="button" role="radio" aria-checked="true" tabindex="0" data-setting-group="margins" data-setting-value="compact">Compact</button><button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="margins" data-setting-value="normal">Normal</button><button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="margins" data-setting-value="roomy">Roomy</button><button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="margins" data-setting-value="spacious">Spacious</button>
                 </div>
-              </fieldset>
+              </div>
             </div>
           </div>
           <div class="settings-group">
             <h3>Preview</h3>
-            <div class="settings-note-preview" id="settings-note-preview" aria-label="Note appearance preview"><h2>Title</h2><p>The quick brown fox jumps over the lazy dog and runs away.</p></div>
+            <div class="settings-card settings-note-preview" id="settings-note-preview" aria-label="Note appearance preview"><h2>Weekend notes</h2><p>Take the long way home. Stop at the bookshop and make time to read something new.</p></div>
           </div>
         </section>
 
@@ -596,9 +597,9 @@ Try replacing this example with something you want to remember.</textarea>
           <div class="settings-group">
             <h3>Typing</h3>
             <div class="settings-card">
-              <label class="settings-toggle-row" for="proofreading-autocorrect" data-setting-label="Auto-correct spelling" data-setting-search="autocorrect spelling correct typos as you type"><span><strong>Auto-correct high-confidence spelling</strong><small>Correct likely typing mistakes when a word is complete.</small></span><input id="proofreading-autocorrect" type="checkbox" checked></label>
-              <label class="settings-toggle-row" for="proofreading-sentence-capitalization" data-setting-label="Capitalization suggestions" data-setting-search="capitalize names first word sentence proper nouns i"><span><strong>Capitalize sentences and the word I</strong><small>On by default. Arbor underlines lowercase sentence starts and a lowercase i. The choice stays in this browser. Name checks, when this is on, load an Arbor model (about 97 MB) on this device; the note is not sent anywhere.</small></span><input id="proofreading-sentence-capitalization" type="checkbox" checked></label>
-              <label class="settings-toggle-row" for="proofreading-grammar-suggestions" data-setting-label="Grammar and phrasing suggestions" data-setting-search="grammar check grammar as i write suggestions clarity wording style"><span><strong>Check grammar as I write</strong><small>Underlines update as you write. Dashed underlines suggest optional wording changes. Select a suggestion to apply it. The first check downloads about 137 MB onto this device from Arbor (about 21 MB for Harper and about 116 MB for a grammar model). If the writing model is not already on this device, that is about 97 MB more. The note stays in this browser and is not sent anywhere.</small></span><input id="proofreading-grammar-suggestions" type="checkbox" checked></label>
+              <label class="settings-setting-row settings-toggle-row" for="proofreading-autocorrect" data-setting-label="Auto-correct spelling" data-setting-search="autocorrect spelling correct typos as you type"><span class="settings-setting-copy"><strong id="proofreading-autocorrect-label">Auto-correct high-confidence spelling</strong><small id="proofreading-autocorrect-help">Correct likely typing mistakes when a word is complete.</small></span><input id="proofreading-autocorrect" type="checkbox" aria-labelledby="proofreading-autocorrect-label" aria-describedby="proofreading-autocorrect-help" checked></label>
+              <label class="settings-setting-row settings-toggle-row" for="proofreading-sentence-capitalization" data-setting-label="Capitalization suggestions" data-setting-search="capitalize names first word sentence proper nouns i"><span class="settings-setting-copy"><strong id="proofreading-sentence-capitalization-label">Capitalize sentences and the word I</strong><small id="proofreading-sentence-capitalization-help">On by default. Arbor underlines lowercase sentence starts and a lowercase i. The choice stays in this browser. Name checks, when this is on, load an Arbor model (about 97 MB) on this device; the note is not sent anywhere.</small></span><input id="proofreading-sentence-capitalization" type="checkbox" aria-labelledby="proofreading-sentence-capitalization-label" aria-describedby="proofreading-sentence-capitalization-help" checked></label>
+              <label class="settings-setting-row settings-toggle-row" for="proofreading-grammar-suggestions" data-setting-label="Grammar and phrasing suggestions" data-setting-search="grammar check grammar as i write suggestions clarity wording style"><span class="settings-setting-copy"><strong id="proofreading-grammar-suggestions-label">Check grammar as I write</strong><small id="proofreading-grammar-suggestions-help">Underlines update as you write. Dashed underlines suggest optional wording changes. Select a suggestion to apply it. The first check downloads about 137 MB onto this device from Arbor (about 21 MB for Harper and about 116 MB for a grammar model). If the writing model is not already on this device, that is about 97 MB more. The note stays in this browser and is not sent anywhere.</small></span><input id="proofreading-grammar-suggestions" type="checkbox" aria-labelledby="proofreading-grammar-suggestions-label" aria-describedby="proofreading-grammar-suggestions-help" checked></label>
             </div>
           </div>
           <div class="settings-group" data-setting-label="Markdown typing shortcuts" data-setting-search="markdown typing triggers lists bullets numbers headings quotes bold italic inline code strikethrough underline highlights checklist reset">
@@ -613,9 +614,9 @@ Try replacing this example with something you want to remember.</textarea>
                 <div class="settings-setting-copy"><label for="markdown-typing-trigger">Typing trigger</label><small id="markdown-typing-hint"></small></div>
                 <input id="markdown-typing-trigger" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="markdown-typing-hint">
               </div>
-              <label class="settings-toggle-row" for="markdown-typing-enabled"><strong>Enable shortcut</strong><input id="markdown-typing-enabled" type="checkbox"></label>
-              <div class="settings-setting-row">
-                <button id="markdown-typing-apply" type="submit">Apply</button>
+              <label class="settings-setting-row settings-toggle-row" for="markdown-typing-enabled"><strong class="settings-setting-copy">Enable shortcut</strong><input id="markdown-typing-enabled" type="checkbox"></label>
+              <div class="settings-actions settings-setting-row">
+                <button class="settings-primary-action" id="markdown-typing-apply" type="submit">Apply</button>
                 <button id="markdown-typing-reset" type="button">Reset shortcut</button>
                 <button id="markdown-typing-reset-all" type="button">Reset all typing shortcuts</button>
               </div>
@@ -646,8 +647,8 @@ Try replacing this example with something you want to remember.</textarea>
           <div class="settings-group">
             <h3>Profile</h3>
             <div class="settings-card">
-              <div class="settings-setting-row" data-setting-label="Name" data-setting-search="name profile display name"><div class="settings-setting-copy"><label for="settings-display-name">Name</label><small id="settings-display-name-note">Shown in greetings and in this browser’s note revision history. The name stays on this device. Each word is added to your personal dictionary, which syncs with your Apple Account.</small></div><input id="settings-display-name" type="text" value="Noah" autocomplete="name" maxlength="80"></div>
-              <div class="settings-setting-row" data-setting-label="Apple account" data-setting-search="apple account sign in sign out icloud connected sync"><div class="settings-setting-copy"><span>Apple account</span><small class="connection-line" id="settings-connection-line"><span class="connection-dot"></span><span id="settings-connection-label" aria-live="polite">Not connected</span></small></div><div class="auth-buttons"><div id="apple-sign-out-button"></div></div></div>
+              <div class="settings-setting-row" data-setting-label="Name" data-setting-search="name profile display name"><div class="settings-setting-copy"><label for="settings-display-name">Name</label><small id="settings-display-name-note">Shown in greetings and in this browser’s note revision history. The name stays on this device. Each word is added to your personal dictionary, which syncs with your Apple Account.</small></div><input id="settings-display-name" type="text" value="Noah" autocomplete="name" maxlength="80" aria-describedby="settings-display-name-note"></div>
+              <div class="settings-setting-row" data-setting-label="Apple account" data-setting-search="apple account sign in sign out icloud connected sync"><div class="settings-setting-copy"><span>Apple account</span><small class="connection-line" id="settings-connection-line"><span class="connection-dot" aria-hidden="true"></span><span id="settings-connection-label" aria-live="polite">Not connected</span></small></div><div class="auth-buttons"><div id="apple-sign-out-button"></div></div></div>
             </div>
           </div>
           <div class="settings-group" id="recovered-edits" hidden>
@@ -657,7 +658,7 @@ Try replacing this example with something you want to remember.</textarea>
           </div>
           <div class="settings-group">
             <h3>Plan</h3>
-            <div class="settings-card"><div class="settings-setting-row" data-setting-label="Billing" data-setting-search="billing plan upgrade subscription"><div class="settings-setting-copy"><span>Plan</span><small>Billing is not available in the web client yet.</small></div><p class="settings-billing-copy"><span class="settings-plan">Free</span><span class="settings-inline-link" aria-disabled="true" title="Billing is not available in the web client yet.">Upgrade</span></p></div></div>
+            <div class="settings-card"><div class="settings-setting-row" data-setting-label="Billing" data-setting-search="billing plan upgrade subscription"><div class="settings-setting-copy"><span>Plan</span><small>Billing is not available in the web client yet.</small></div><span class="settings-plan">Free</span></div></div>
           </div>
           <div class="settings-group">
             <h3>Data &amp; privacy</h3>
@@ -683,7 +684,8 @@ Try replacing this example with something you want to remember.</textarea>
               <input id="settings-shortcut-search" type="search" placeholder="Search commands or keys" autocomplete="off">
               <div class="settings-shortcut-rows" id="settings-shortcut-rows" aria-live="polite"></div>
             </div>
-            <div class="settings-shortcut-footer"><p class="settings-description settings-shortcut-note" id="settings-shortcut-status" role="status" aria-live="polite">Sign in to sync shortcuts with your Apple Account.</p><button id="shortcut-help-open" type="button">Keyboard shortcut guide</button><button class="settings-reset-shortcuts" id="settings-shortcut-reset" type="button">Reset to defaults</button></div>
+            <p class="settings-description settings-shortcut-note" id="settings-shortcut-status" role="status">Sign in to sync shortcuts with your Apple Account.</p>
+            <div class="settings-actions settings-shortcut-footer"><button id="shortcut-help-open" type="button">Keyboard shortcut guide</button><button id="settings-shortcut-reset" type="button">Reset to defaults</button></div>
             <p class="settings-description settings-shortcut-note">Only Arbor commands appear here. Browser and system shortcuts stay under their control.</p>
           </div>
         </section>

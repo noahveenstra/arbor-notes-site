@@ -1253,7 +1253,7 @@ export function mountArborView(options) {
       const noteId = button.dataset.note;
       const item = moduleState.items.find(entry => entry.citation.id === button.dataset.citation && entry.citation.noteId === noteId);
       if (item?.anchor && settings.api.isActive(noteId)) {
-        settings.openPassage(item.anchor, { ...moduleState.route, snapshotId: moduleState.selectedSnapshotId });
+        settings.openPassage(item.anchor);
       }
     }
   }

@@ -33,7 +33,7 @@ export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, re
     panel: savedPanel,
     api: savedAPI,
     navigate: location => go({ view: "saved", location }),
-    openPassage: (anchor, location) => go({ view: "source", anchor, returnRoute: { view: "saved", location } })
+    openPassage: anchor => go({ view: "source", anchor })
   });
   const visits = new Map();
   let route = null;
@@ -119,7 +119,7 @@ export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, re
       if (!item || !isActive(item.source.noteId)) continue;
       const { source, anchor } = item;
       const card = element("li", "arbors-beta-card");
-      const link = action("Open passage", "", () => go({ view: "source", returnRoute: { view: "topic", topicId: topic.id }, anchor }));
+      const link = action("Open passage", "", () => go({ view: "source", anchor }));
       link.setAttribute("aria-label", "Open passage in " + source.title);
       card.append(element("h2", "", source.title));
       if (source.createdAt) card.append(element("p", "arbors-beta-date", dates.format(source.createdAt)));
@@ -235,7 +235,7 @@ export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, re
   discover.addEventListener("click", () => go({ view: "topics" }));
   saved.addEventListener("click", () => go({ view: "saved", location: { type: "library" } }));
   returnButton.addEventListener("click", () => {
-    if (route?.view === "source") go(route.returnRoute);
+    if (route?.view === "source") history.back();
   });
   window.addEventListener("popstate", event => {
     const next = !event.state?.arborSearchVisit && visits.get(event.state?.arborsBetaVisit);

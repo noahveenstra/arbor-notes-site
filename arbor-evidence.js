@@ -3,7 +3,7 @@
 // Note bodies are read only to resolve anchors; they are never copied into the
 // result. This module does not generate or persist observations.
 
-import { PASSAGE_ANCHOR_VERSION, PASSAGE_OFFSET_UNIT, resolvePassageAnchor } from "./passage-anchor.js";
+import { PASSAGE_ANCHOR_VERSION, PASSAGE_OFFSET_UNIT, resolvePassageAnchor } from "./passage-anchor.js?v=arb-161-verify-1";
 
 export const ARBOR_EVIDENCE_PACKET_VERSION = 1;
 

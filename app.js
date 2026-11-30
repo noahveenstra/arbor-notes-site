@@ -82,7 +82,7 @@
     noteHistoryAccountKey: "",
     skipNextListTransition: false,
     editor: null,
-    saveTimer: null,
+    saveTimer: undefined,
     realtimeSyncTimer: null,
     realtimeSyncPromise: null,
     realtimeNotificationListenerAdded: false,
@@ -516,7 +516,7 @@
     window.clearTimeout(state.cacheWriteTimer);
     state.cacheWriteTimer = null;
     window.clearTimeout(state.saveTimer);
-    state.saveTimer = null;
+    state.saveTimer = undefined;
     try { await libraryWriteChain; } catch (_) {}
     await closeLibraryCacheDB();
     try { if (state.proofreadingLearningStore) await state.proofreadingLearningStore.close(); } catch (_) {}
@@ -535,7 +535,7 @@
     state.realtimeSyncTimer = null;
     state.realtimeSyncPromise = null;
     window.clearTimeout(state.saveTimer);
-    state.saveTimer = null;
+    state.saveTimer = undefined;
     state.dirty = false;
     state.loadingRecords = false;
     state.libraryLoadSlow = false;
@@ -753,6 +753,7 @@
           } else {
             state.nativeZoneExists = Boolean(state.nativeZoneID);
           }
+          restorePendingNoteCreations();
           state.loadingRecords = true;
           renderPersonalDictionarySettings();
           resolve(state.records.size > 0 || state.bodyCache.size > 0 || state.dictionaryEntries.length > 0 || state.dictionaryPending.length > 0);
@@ -1498,6 +1499,7 @@
   function showSaveProblem(message, recordName) {
     state.saveProblemRecordName = recordName || state.selectedRecordName || "";
     showToast(message, true, true);
+    renderEditorSyncStatus();
   }
 
   function clearSaveProblem(recordName) {
@@ -1505,6 +1507,7 @@
     const toast = $("toast");
     const message = state.saveProblemMessage;
     state.saveProblemRecordName = "";
+    renderEditorSyncStatus();
     if (!message) return;
     state.saveProblemMessage = "";
     if (!toast || toast.textContent !== message) return;
@@ -1516,6 +1519,7 @@
     const banner = $("draft-banner");
     if (banner) banner.hidden = false;
     $("draft-review").hidden = !state.recoveredEditNames.has(state.selectedRecordName);
+    renderEditorSyncStatus();
   }
 
   function hideDraftBanner() {
@@ -2296,10 +2300,23 @@
 
   function renderNoteDate(note) {
     const element = $("modified-at");
-    element.innerHTML = '<span class="editor-date-modified"></span><span class="editor-date-created"></span>';
+    element.innerHTML = '<span class="editor-date-modified"></span><span class="editor-date-created"></span><span id="editor-sync-status" class="editor-sync-status" hidden></span>';
     element.querySelector(".editor-date-modified").textContent = editorDate(note.modifiedAt);
     element.querySelector(".editor-date-created").textContent = "Created on: " + editorDate(note.createdAt);
     element.setAttribute("aria-label", "Modified " + editorDate(note.modifiedAt) + ". Created on " + editorDate(note.createdAt) + ". Hover or focus to show the creation date.");
+    renderEditorSyncStatus();
+  }
+
+  function renderEditorSyncStatus() {
+    const label = $("editor-sync-status");
+    const name = state.selectedRecordName;
+    if (!label) return;
+    const review = state.recoveredEditNames.has(name);
+    const waiting = name && (!state.database || browserOffline() || state.saveProblemRecordName === name);
+    const localCopy = !state.demo && (review || waiting) &&
+      state.saveProblemMessage !== LOCAL_EDIT_SAVE_FAILURE && draftFor(name);
+    label.hidden = !localCopy;
+    label.textContent = localCopy ? (review ? "Edit on this browser" : "On this browser · Waiting for iCloud") : "";
   }
 
   function dateGroup(date) {
@@ -8401,7 +8418,9 @@
       !noteBodyLoaded(note);
     const needsBody = nativeNeedsBody || legacyNeedsBody;
     $("note-title").readOnly = needsBody;
-    if (needsBody && (!state.database || browserOffline())) {
+    if (needsBody && draftFor(note.recordName) && revealRecoveredDraft(note, false)) {
+      $("note-title").readOnly = false;
+    } else if (needsBody && (!state.database || browserOffline())) {
       renderUnavailableNoteBody(note.recordName);
     } else if (needsBody) {
       const recordName = note.recordName;
@@ -9506,6 +9525,10 @@
       selectLoadedLibraryNote();
       scheduleLibraryCacheWrite(0);
     }
+    if (restorePendingNoteCreations()) {
+      syncDerivedCollections();
+      renderAll();
+    }
     state.previewHydrationReady = true;
     queueLibraryTextFill(session);
     queueNativePreview();
@@ -10278,6 +10301,14 @@
   }
 
   const DRAFT_STORAGE_KEY = "arbor.web.drafts.v1";
+  const LOCAL_EDIT_SAVE_FAILURE = "This browser couldn’t store your latest edit. Keep this note open until it saves to iCloud.";
+  const EDIT_WRITER = crypto.randomUUID();
+  const editWriterLock = writer => "arbor.note-edit-writer." + writer;
+  let editWriterLockHeld = false;
+  let editRevision = 0;
+  let editRetryTimer;
+  let editRetryDelay = 1000;
+  const reviewOnlyEditVersions = new Set();
 
   function normalizedTitle(value) {
     const text = String(value || "").trim();
@@ -10403,6 +10434,8 @@
   }
 
   function hasStoredDrafts() {
+    try { if (Object.keys(localStorage).some(key => key.startsWith(launchLibrary.EDIT_JOURNAL_PREFIX))) return true; }
+    catch (_) {}
     const store = readDraftStore();
     return Object.keys(store).some(function (key) {
       const bucket = store[key];
@@ -10433,26 +10466,27 @@
   }
 
   function persistCurrentDraft() {
-    if (!state.dirty || !state.selectedRecordName) return;
+    if (!state.dirty || !state.selectedRecordName) return true;
+    const recordName = state.selectedRecordName;
     const parts = editorDraftParts();
     const previous = state.draftBaseline?.recovered;
-    if (state.recoveredEditNames.has(state.selectedRecordName) && previous) {
-      if (!browserLibraryOwner()) return;
-      if (sameSyncDocument(parts, previous)) return;
-      if (!sameSyncDocument(recoveredDraftFor(state.selectedRecordName), previous)) {
-        showSaveProblem("The recovered copy changed in another tab. Keep this tab open to copy your latest words.", state.selectedRecordName);
-        return;
+    if (state.recoveredEditNames.has(recordName) && previous) {
+      if (!browserLibraryOwner()) return false;
+      if (sameSyncDocument(parts, previous)) return true;
+      if (!sameSyncDocument(recoveredDraftFor(recordName), previous)) {
+        showSaveProblem("The recovered copy changed in another tab. Keep this tab open to copy your latest words.", recordName);
+        return false;
       }
-      const saved = persistRecoveredPendingEdit(state.selectedRecordName, parts, previous);
+      const saved = persistRecoveredPendingEdit(recordName, parts, previous);
       if (saved) state.draftBaseline.recovered = parts;
       if (!$("settings-modal").hidden) renderRecoveredEdits();
-      return;
+      return saved;
     }
-    writeDraft(state.selectedRecordName, parts);
+    return rememberPendingEdit(recordName, saveBodyForDocument(parts, state.selectedRecord));
   }
 
   function persistDraftSnapshot(recordName, parts) {
-    if (!recordName || !parts) return;
+    if (!recordName || !parts || pendingEditFor(recordName)?.revision) return;
     if (state.selectedRecordName === recordName && state.dirty) return;
     writeDraft(recordName, parts);
   }
@@ -10460,10 +10494,11 @@
   function draftFor(recordName) {
     const account = draftAccountKey();
     if (!account || !recordName) return null;
-    const bucket = readDraftStore()[account];
-    const draft = bucket && bucket[recordName];
-    if (!draft || typeof draft.body !== "string") return null;
-    return draft;
+    const entry = pendingEditFor(recordName);
+    const persisted = entry?.revision && storedJournalEdit(account, entry);
+    if (persisted) return recoveredEditDocument(persisted);
+    const draft = readDraftStore()[account]?.[recordName];
+    return typeof draft?.body === "string" ? draft : null;
   }
 
   function clearDraft(recordName) {
@@ -10483,17 +10518,54 @@
     return launchLibrary.editQueueKey(draftAccountKey());
   }
 
-  function readEditQueue() {
+  function storedJournalEdit(account, edit) {
+    try {
+      const stored = JSON.parse(localStorage.getItem(launchLibrary.journalKey(account, edit)));
+      return stored?.revision === edit.revision ? stored : null;
+    } catch (_) { return null; }
+  }
+
+  function readLegacyEditQueue() {
     try {
       return launchLibrary.normalizeEditQueue(JSON.parse(localStorage.getItem(editQueueStorageKey()) || "null"));
     } catch (_) { return []; }
   }
 
+  function readJournal() {
+    try { return launchLibrary.readJournal(localStorage, draftAccountKey()); }
+    catch (_) { return []; }
+  }
+
+  function readEditQueue() {
+    const journal = readJournal().sort((left, right) => left.updatedAt - right.updatedAt);
+    const own = journal.filter(edit => edit.writer === EDIT_WRITER);
+    return launchLibrary.normalizeEditQueue([...readLegacyEditQueue(), ...journal, ...own]);
+  }
+
   function loadEditQueue() {
-    state.editQueue = readEditQueue();
+    const unsaved = state.editQueue.filter(edit => state.editsStartedHere.has(edit.recordName));
+    state.editQueue = launchLibrary.normalizeEditQueue([...readEditQueue(), ...unsaved]);
     const drafts = readDraftStore()[draftAccountKey()] || {};
     const names = [...Object.keys(drafts), ...state.editQueue.map(edit => edit.recordName)];
     state.recoveredEditNames = new Set(names.filter(name => !state.editsStartedHere.has(name)));
+  }
+
+  function restorePendingNoteCreations() {
+    let added = false;
+    for (const edit of state.editQueue) {
+      const record = edit.creation;
+      if (!record || state.records.has(edit.recordName) || record.recordName !== edit.recordName ||
+          record.recordType !== (state.nativeSchema ? "CD_CapturedNote" : "ArborNote")) continue;
+      const document = recoveredEditDocument(edit);
+      if (!document) continue;
+      state.records.set(edit.recordName, cloneRecord(record));
+      state.pendingNewNoteRecords.add(edit.recordName);
+      // Render the draft text from the journal. The original record remains
+      // available as the create template with its stable identity and folder.
+      state.bodyCache.set(edit.recordName, state.nativeSchema ? document.body : edit.body);
+      added = true;
+    }
+    return added;
   }
 
   function recoveredEditDocument(edit) {
@@ -10507,7 +10579,9 @@
 
   function recoveredDraftFor(recordName, edit) {
     const draft = draftFor(recordName);
-    const queued = recoveredEditDocument(edit || pendingEditFor(recordName));
+    const entry = edit || pendingEditFor(recordName);
+    const queued = recoveredEditDocument(entry?.revision && state.recoveredEditNames.has(recordName)
+      ? storedJournalEdit(draftAccountKey(), entry) : entry);
     if (!draft) return queued;
     if (!queued || sameSyncDocument(draft, queued)) return draft;
     return Number(queued.updatedAt) > Number(draft.updatedAt) ? queued : draft;
@@ -10532,8 +10606,19 @@
       });
       state.editQueue = launchLibrary.normalizeEditQueue(queue.map(edit =>
         edit.recordName === recordName ? revised : edit));
-      storeEditQueue(recordName);
-      const stored = readEditQueue().find(edit => edit.recordName === recordName);
+      if (pending.revision) {
+        const revision = newJournalEdit(revised);
+        state.editQueue = launchLibrary.upsertPendingEdit(state.editQueue, revision);
+        if (!storeEditQueue(recordName)) {
+          state.editQueue = queue;
+          return false;
+        }
+        if (pending.writer !== revision.writer) removeStoredJournalEdit(pending);
+        reviewOnlyEditVersions.add(revision.revision);
+        return true;
+      }
+      storeLegacyEditQueue(recordName);
+      const stored = readLegacyEditQueue().find(edit => edit.recordName === recordName);
       if (stored && stored.updatedAt === updatedAt &&
           JSON.stringify(stored.base) === JSON.stringify(base) &&
           sameSyncDocument(recoveredEditDocument(stored), parts)) {
@@ -10553,10 +10638,15 @@
     const owner = browserLibraryOwner();
     if (owner) {
       const queue = readEditQueue();
-      for (const name of state.recoveredEditNames) {
+      const journal = readJournal();
+      const versions = Array.from(state.recoveredEditNames).flatMap(name => {
         const edit = queue.find(item => item.recordName === name);
+        const others = journal.filter(item => item.recordName === name && item.revision !== edit?.revision);
+        return [{ name, edit, primary: true }, ...others.map(edit => ({ name, edit, primary: false }))];
+      });
+      for (const { name, edit, primary } of versions) {
         const queued = recoveredEditDocument(edit);
-        const draft = recoveredDraftFor(name, edit) || queued;
+        const draft = primary ? recoveredDraftFor(name, edit) || queued : queued;
         if (!draft) continue;
         const row = document.createElement("div");
         row.className = "settings-setting-row";
@@ -10574,8 +10664,8 @@
           } catch (error) { showToast(readableError(error), true); }
         };
         row.append(label, download);
-        if (edit?.base?.recordChangeTag && sameSyncDocument(draft, queued) && state.records.has(name) &&
-            state.nativeZoneExists && state.database && navigator.locks) {
+        if (primary && (edit?.creation || (edit?.base?.recordChangeTag && state.records.has(name))) &&
+            sameSyncDocument(draft, queued) && state.nativeZoneExists && state.database && navigator.locks) {
           const sync = document.createElement("button");
           sync.type = "button";
           sync.textContent = "Check and sync";
@@ -10595,12 +10685,12 @@
     return typeof body === "string" ? recoveredEditDocument({ body }) : null;
   }
 
-  async function syncRecoveredEdit(owner, edit, draft) {
+  async function syncRecoveredEdit(owner, edit, draft, automatically = false) {
     const name = edit.recordName;
     const session = state.accountSession;
     const database = state.database;
     function checkRecovery() {
-      const pending = readEditQueue().find(item => item.recordName === name);
+      const pending = edit.revision ? storedJournalEdit(owner, edit) : readLegacyEditQueue().find(item => item.recordName === name);
       if (browserOffline() || browserLibraryOwner() !== owner || !accountSessionCurrent(session) || state.database !== database ||
           !state.recoveredEditNames.has(name) || !pending || pending.updatedAt !== edit.updatedAt ||
           JSON.stringify(pending.base) !== JSON.stringify(edit.base) ||
@@ -10610,66 +10700,129 @@
         throw new Error("This edit changed. Review the current copy before syncing.");
       }
     }
+    function parkEdit(message) {
+      if (edit.revision) reviewOnlyEditVersions.add(edit.revision);
+      throw new Error(message);
+    }
     try {
-      await navigator.locks.request("arbor.recover-edit." + JSON.stringify([owner, name]), { ifAvailable: true }, async function (lock) {
+      return await navigator.locks.request("arbor.recover-edit." + JSON.stringify([owner, name]), { ifAvailable: true }, async function (lock) {
         if (!lock) return;
         checkRecovery();
-        const record = await fetchCurrentNoteRecord(edit);
-        checkRecovery();
-        const native = isNativeModelRecord(record, "CapturedNote");
-        if (!record.recordChangeTag || isArchived(record) ||
-            (state.nativeSchema ? !native : record.recordType !== "ArborNote") ||
-            native !== (typeof edit.body === "object")) {
-          throw new Error("The original note could not be verified. Download your Markdown to keep a copy.");
+        let record;
+        if (edit.creation) {
+          try { record = await fetchCurrentRecordAfterCreateConflict(name); }
+          catch (error) {
+            if (![error?.serverErrorCode, error?.code, error?.errorCode].includes("UNKNOWN_ITEM")) throw error;
+          }
+          checkRecovery();
+        } else {
+          record = await fetchCurrentNoteRecord(edit);
+          checkRecovery();
         }
-        const current = await recoveryDocument(record);
+        const template = record || edit.creation;
+        const native = isNativeModelRecord(template, "CapturedNote");
+        if (!template || isArchived(template) || (state.nativeSchema ? !native : template.recordType !== "ArborNote") ||
+            native !== (typeof edit.body === "object") ||
+            (record && (!record.recordChangeTag || (edit.creation && noteUUID(record) !== noteUUID(edit.creation))))) {
+          parkEdit("The original note could not be verified. Download your Markdown to keep a copy.");
+        }
+
+        const current = record && await recoveryDocument(record);
         checkRecovery();
         let saved = record;
+        let document = draft;
         if (!sameSyncDocument(current, draft)) {
-          if (record.recordChangeTag !== edit.base.recordChangeTag || !sameSyncDocument(current, edit.base)) {
-            throw new Error("The iCloud note changed. Download your Markdown to compare the two versions.");
+          if (record && (record.recordChangeTag !== edit.base?.recordChangeTag || !sameSyncDocument(current, edit.base))) {
+            // Only automatic replay can merge disjoint edits. An explicit
+            // legacy recovery still requires an exact verified base.
+            const merged = automatically && edit.base?.recordChangeTag && noteSync.mergeDocument(edit.base, draft, current);
+            if (!merged || merged.conflict) {
+              parkEdit("The iCloud note changed. Download your Markdown to compare the two versions.");
+            }
+            document = merged.merged;
           }
-          await saveRecord(record, edit.body, { checkRecovery });
-          checkRecovery();
-          saved = await fetchCurrentNoteRecord(edit);
-          checkRecovery();
-          const confirmed = await recoveryDocument(saved);
-          checkRecovery();
-          if (saved.recordType !== record.recordType || !saved.recordChangeTag || !sameSyncDocument(confirmed, draft)) {
-            throw new Error("iCloud has not confirmed the recovered text. Your Markdown is still here.");
+          if (!sameSyncDocument(current, document)) {
+            const write = await saveRecord(template, saveBodyForDocument(document, template), {
+              checkRecovery, createOnly: !record, authoredAt: edit.revision ? edit.updatedAt : undefined
+            });
+            checkRecovery();
+            saved = automatically ? write : await fetchCurrentNoteRecord(edit);
+            checkRecovery();
+            const confirmed = await recoveryDocument(saved);
+            checkRecovery();
+            if (saved.recordType !== template.recordType || !saved.recordChangeTag || !sameSyncDocument(confirmed, document)) {
+              throw new Error("iCloud has not confirmed the recovered text. Your Markdown is still here.");
+            }
           }
         }
+
+        const entry = pendingEditFor(name);
+        if (!entry || entry.revision !== edit.revision || entry.updatedAt !== edit.updatedAt) {
+          // Another tab already used this revision or a new edit replaced it.
+          if (edit.revision) removeStoredJournalEdit(edit);
+          return;
+        }
         state.records.set(name, saved);
-        rememberSyncBaseline(name, draft);
-        rememberRecordBody(name, native ? draft.body : edit.body, session);
-        dropPendingEdit(name);
+        state.pendingNewNoteRecords.delete(name);
+        rememberSyncBaseline(name, document);
+        rememberRecordBody(name, native ? document.body : saveBodyForDocument(document, template), session);
+        dropPendingEdit(name, edit);
         clearDraft(name);
         state.recoveredEditNames.delete(name);
         if (state.selectedRecordName === name) {
           state.dirty = false;
           state.bodyDirty = false;
-          applyRemoteDocumentToActiveEditor(saved, draft);
+          applyRemoteDocumentToActiveEditor(saved, document);
+          hideDraftBanner();
+          clearSaveProblem(name);
         }
+        syncDerivedCollections(name);
         scheduleLibraryCacheWrite();
-        showToast("Your recovered edit is in iCloud.");
+        if (!automatically) showToast("Your recovered edit is in iCloud.");
+        return true;
       });
     } catch (error) {
-      if (owner === browserLibraryOwner()) showToast(readableError(error), true);
+      if (!automatically && owner === browserLibraryOwner()) showToast(readableError(error), true);
+      if (automatically && accountSessionCurrent(session) && retryableEditFailure(error)) scheduleEditRetry();
+      return false;
     } finally {
-      renderRecoveredEdits();
+      if (!$("settings-modal").hidden) renderRecoveredEdits();
     }
   }
 
-  function storeEditQueue(recordName) {
-    if (!launchLibrary) return;
+  function storeLegacyEditQueue(recordName, entry = pendingEditFor(recordName)) {
     try {
       const key = editQueueStorageKey();
-      const entry = pendingEditFor(recordName);
-      const others = readEditQueue().filter(edit => edit.recordName !== recordName);
-      state.editQueue = launchLibrary.normalizeEditQueue(entry ? others.concat(entry) : others);
-      if (!state.editQueue.length) localStorage.removeItem(key);
-      else localStorage.setItem(key, JSON.stringify(state.editQueue));
+      const others = readLegacyEditQueue().filter(edit => edit.recordName !== recordName);
+      const queue = entry ? others.concat(entry) : others;
+      if (queue.length) localStorage.setItem(key, JSON.stringify(queue));
+      else localStorage.removeItem(key);
     } catch (_) {}
+  }
+
+  function newJournalEdit(entry) {
+    if (!editWriterLockHeld && navigator.locks) {
+      editWriterLockHeld = true;
+      // The browser releases this lock if the document closes or crashes.
+      navigator.locks.request(editWriterLock(EDIT_WRITER), () => new Promise(() => {})).catch(() => {});
+    }
+    return Object.assign({}, entry, { writer: EDIT_WRITER, revision: EDIT_WRITER + ":" + ++editRevision });
+  }
+
+  function storeEditQueue(recordName) {
+    const entry = pendingEditFor(recordName);
+    if (!entry?.revision) return false;
+    const account = draftAccountKey();
+    try {
+      if (!account || (!state.demo && browserLibraryOwner() !== account)) return false;
+      localStorage.setItem(launchLibrary.journalKey(account, entry), JSON.stringify(entry));
+      return true;
+    } catch (_) { return false; }
+  }
+
+  function removeStoredJournalEdit(edit) {
+    try { return launchLibrary.removeJournalVersion(localStorage, draftAccountKey(), edit); }
+    catch (_) { return false; }
   }
 
   function jsonSafeModifiedAt(value) {
@@ -10708,35 +10861,26 @@
   }
 
   function rememberPendingEdit(recordName, body) {
-    if (!launchLibrary || !recordName || body == null || state.recoveredEditNames.has(recordName)) return;
+    if (!launchLibrary || !recordName || body == null || state.recoveredEditNames.has(recordName)) return false;
     state.editsStartedHere.add(recordName);
-    const scope = draftAccountKey();
-    const documentValue = documentForSaveBody(body, state.records.get(recordName) || state.selectedRecord);
-    const existing = state.editQueue.find(function (edit) { return edit.recordName === recordName; });
-    const base = existing && existing.base ? existing.base : captureEditBase(recordName);
-    state.editQueue = launchLibrary.upsertPendingEdit(state.editQueue, {
+    const record = state.records.get(recordName) || state.selectedRecord;
+    const documentValue = documentForSaveBody(body, record);
+    const existing = pendingEditFor(recordName);
+    if (existing?.revision && sameSyncDocument(recoveredEditDocument(existing), documentValue)) {
+      return Boolean(storedJournalEdit(draftAccountKey(), existing)) || storeEditQueue(recordName);
+    }
+    const creation = existing?.creation || (state.pendingNewNoteRecords.has(recordName) && !record?.recordChangeTag
+      ? cloneRecord(record) : null);
+    const edit = newJournalEdit({
       recordName: recordName,
       title: documentValue.title,
       body: body,
-      updatedAt: Date.now(),
-      base: base
+      updatedAt: Math.max(Date.now(), (existing?.updatedAt || 0) + 1),
+      base: existing?.base || captureEditBase(recordName),
+      creation
     });
-    storeEditQueue(recordName);
-    if (!base.contentFingerprint && (base.title || base.body)) {
-      const stamp = base.recordChangeTag + "\n" + base.modifiedAt;
-      fingerprint(base.title + "\n" + base.body).then(function (hash) {
-        if (scope !== draftAccountKey() || !state.editsStartedHere.has(recordName)) return;
-        let changed = false;
-        state.editQueue = state.editQueue.map(function (edit) {
-          if (edit.recordName !== recordName || !edit.base) return edit;
-          if (edit.base.contentFingerprint) return edit;
-          if ((edit.base.recordChangeTag + "\n" + edit.base.modifiedAt) !== stamp) return edit;
-          changed = true;
-          return Object.assign({}, edit, { base: Object.assign({}, edit.base, { contentFingerprint: hash }) });
-        });
-        if (changed) storeEditQueue(recordName);
-      }).catch(function () {});
-    }
+    state.editQueue = launchLibrary.upsertPendingEdit(state.editQueue, edit);
+    return storeEditQueue(recordName);
   }
 
   function pendingEditFor(recordName) {
@@ -10751,7 +10895,8 @@
 
   function adoptSavedPendingBase(recordName, saved, savedDocument) {
     if (!launchLibrary || !recordName || !saved || !saved.recordChangeTag || !savedDocument) return;
-    if (!pendingEditFor(recordName)) return;
+    const pending = pendingEditFor(recordName);
+    if (!pending || (pending.writer && pending.writer !== EDIT_WRITER)) return;
     state.editQueue = launchLibrary.rebasePendingEdit(state.editQueue, recordName, {
       recordChangeTag: String(saved.recordChangeTag),
       modifiedAt: jsonSafeModifiedAt(fieldValue(saved, "modifiedAt")),
@@ -10759,6 +10904,8 @@
       title: savedDocument.title,
       body: savedDocument.body
     });
+    const rebased = pendingEditFor(recordName);
+    if (rebased?.creation) delete rebased.creation;
     storeEditQueue(recordName);
   }
 
@@ -10775,11 +10922,14 @@
     return copy;
   }
 
-  function dropPendingEdit(recordName) {
-    if (!launchLibrary || !recordName) return;
+  function dropPendingEdit(recordName, expected = pendingEditFor(recordName)) {
+    if (!launchLibrary || !recordName || !expected) return;
+    const current = pendingEditFor(recordName);
+    if (!current || current.revision !== expected.revision || current.updatedAt !== expected.updatedAt) return;
+    if (expected.revision) removeStoredJournalEdit(expected);
+    else storeLegacyEditQueue(recordName, null);
     state.editsStartedHere.delete(recordName);
     state.editQueue = launchLibrary.removePendingEdit(state.editQueue, recordName);
-    storeEditQueue(recordName);
   }
 
   function browserOffline() {
@@ -10791,8 +10941,18 @@
     state.editsStartedHere.clear();
     state.recoveredEditNames.clear();
     state.editQueue = [];
-    try { localStorage.removeItem(editQueueStorageKey()); } catch (_) {}
+    try {
+      localStorage.removeItem(editQueueStorageKey());
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith(launchLibrary.EDIT_JOURNAL_PREFIX)) localStorage.removeItem(key);
+      }
+    } catch (_) {}
+    reviewOnlyEditVersions.clear();
+    window.clearTimeout(editRetryTimer);
+    editRetryTimer = undefined;
+    editRetryDelay = 1000;
     window.clearTimeout(state.saveTimer);
+    state.saveTimer = undefined;
     state.saveGeneration += 1;
     state.dirty = false;
     state.bodyDirty = false;
@@ -10805,7 +10965,7 @@
       String(draft.body || "") !== String(note.editorBody || "");
   }
 
-  function revealRecoveredDraft(note) {
+  function revealRecoveredDraft(note, originalBodyLoaded = true) {
     hideDraftBanner();
     const draft = recoveredDraftFor(note.recordName);
     if (!draft) return false;
@@ -10820,6 +10980,7 @@
       title: note.title,
       body: note.body,
       editorBody: note.editorBody || "",
+      originalBodyLoaded,
       recovered: { title: draft.title, body: draft.body }
     };
     const title = normalizedTitle(draft.title);
@@ -10838,6 +10999,7 @@
     if (browserOffline()) showSaveProblem(OFFLINE_UNSAVED_MESSAGE, note.recordName);
     showDraftBanner();
     window.clearTimeout(state.saveTimer);
+    state.saveTimer = undefined;
     return true;
   }
 
@@ -10845,12 +11007,13 @@
     const recordName = state.selectedRecordName;
     const baseline = state.draftBaseline;
     if (state.recoveredEditNames.has(recordName) &&
-        (!browserLibraryOwner() || !sameSyncDocument(draftFor(recordName), baseline?.recovered))) {
+        (!browserLibraryOwner() || !sameSyncDocument(recoveredDraftFor(recordName), baseline?.recovered))) {
       showToast("The recovered edit changed in another tab. Reopen it before discarding.", true);
       return;
     }
     const discardedDraft = captureEditorHistorySnapshot();
     window.clearTimeout(state.saveTimer);
+    state.saveTimer = undefined;
     state.saveGeneration += 1;
     state.dirty = false;
     state.bodyDirty = false;
@@ -10872,6 +11035,11 @@
       note.editorBody = baseline.editorBody;
       note.preview = previewText(baseline.editorBody);
       advanceSemanticRevision(note);
+    }
+    if (baseline.originalBodyLoaded === false && note) {
+      selectNote(note);
+      clearSaveProblem(recordName);
+      return;
     }
     const title = normalizedTitle(baseline.title);
     $("note-title").value = title === "Untitled" ? "" : baseline.title;
@@ -10948,11 +11116,14 @@
       note.preview = previewText(note.body);
       advanceSemanticRevision(note);
     }
-    persistCurrentDraft();
-    rememberPendingEdit(recordName, currentMarkdown());
-    if (browserOffline()) showSaveProblem(OFFLINE_UNSAVED_MESSAGE, recordName);
-    window.clearTimeout(state.saveTimer);
-    state.saveTimer = window.setTimeout(function () { flushSave().catch(function () {}); }, 350);
+    const durable = persistCurrentDraft();
+    if (!durable) showSaveProblem(LOCAL_EDIT_SAVE_FAILURE, recordName);
+    else if (browserOffline()) showSaveProblem(OFFLINE_UNSAVED_MESSAGE, recordName);
+    // Anchor the timer on the first keystroke in a burst. Continuous typing
+    // should keep uploading snapshots while every newer edit stays local.
+    if (state.saveTimer === undefined) {
+      state.saveTimer = window.setTimeout(function () { flushSave().catch(function () {}); }, 350);
+    }
     if (pendingCreation && note) {
       const row = document.getElementById("note-row-" + recordName.replace(/[^A-Za-z0-9_-]/g, ""));
       if (Boolean(row) !== noteVisible(note)) {
@@ -11128,7 +11299,9 @@
   async function submitNoteVersion(record, historyContext, options, isCurrent, operationContext) {
     if (!isCurrent()) throw new Error("The account changed before this edit could save.");
     if (options.checkRecovery) options.checkRecovery();
-    const response = await saveToDatabase(record, historyContext, operationContext);
+    const response = options.createOnly
+      ? await createOnlyToDatabase(record)
+      : await saveToDatabase(record, historyContext, operationContext);
     if (response?.errors?.length) throw response.errors[0];
     if (options.checkRecovery) options.checkRecovery();
     const records = Array.isArray(response?.records) ? response.records : [];
@@ -11159,7 +11332,7 @@
     if (!isCurrent()) throw new Error("The account or source collection changed before the note could be saved.");
     const next = cloneRecord(record);
     if (isNativeModelRecord(record, "CapturedNote")) {
-      const now = new Date();
+      const now = new Date(opts.authoredAt || Date.now());
       const draft = body && typeof body === "object" ? body : splitDocument(body);
       const title = String(draft.title || "Untitled");
       const noteBody = String(draft.body || "");
@@ -11189,7 +11362,7 @@
     const nextFingerprint = await fingerprint(body);
     const bodyChanged = oldBodyFingerprint !== nextFingerprint;
     const oldVersion = Number(fieldValue(record, "contentVersion") || 1);
-    const now = new Date();
+    const now = new Date(opts.authoredAt || Date.now());
     const split = splitDocument(body);
     const oldPath = recordPath(record);
     const nextPath = opts.relativePath || currentPathForTitle(split.title, record.recordName, oldPath);
@@ -11232,13 +11405,49 @@
     return saved;
   }
 
+  function retryableEditFailure(error) {
+    return launchLibrary.isNetworkSaveFailure(error) ||
+      /did not confirm|has not confirmed|SERVICE_UNAVAILABLE|TRY_AGAIN_LATER|THROTTL|timed? ?out/i.test(
+        [error?.message, error?.reason, error?.serverErrorCode].filter(Boolean).join(" "));
+  }
+
+  function scheduleEditRetry() {
+    if (editRetryTimer !== undefined || browserOffline() || !state.database || !browserLibraryOwner()) return;
+    editRetryTimer = window.setTimeout(() => {
+      editRetryTimer = undefined;
+      flushPendingEdits().catch(() => {});
+    }, editRetryDelay);
+    editRetryDelay = Math.min(editRetryDelay * 2, 30000);
+  }
+
+  async function replayRecoveredEdits(session) {
+    const owner = browserLibraryOwner();
+    if (!navigator.locks || !owner) return;
+    const journal = readJournal();
+    const countByNote = new Map();
+    for (const edit of journal) countByNote.set(edit.recordName, (countByNote.get(edit.recordName) || 0) + 1);
+    for (const edit of state.editQueue.slice()) {
+      if (!accountSessionCurrent(session) || browserOffline()) return;
+      if (!edit.revision || reviewOnlyEditVersions.has(edit.revision) || edit.writer === EDIT_WRITER ||
+          !state.recoveredEditNames.has(edit.recordName) || countByNote.get(edit.recordName) !== 1 ||
+          (!edit.creation && (!edit.base?.recordChangeTag || !state.records.has(edit.recordName)))) continue;
+      try {
+        await navigator.locks.request(editWriterLock(edit.writer), { ifAvailable: true }, async lock => {
+          if (lock && accountSessionCurrent(session) && !browserOffline()) {
+            await syncRecoveredEdit(owner, edit, recoveredEditDocument(edit), true);
+          }
+        });
+      } catch (_) {}
+    }
+  }
+
   async function flushPendingEdits() {
-    if (browserOffline() || !state.database || !state.editQueue.length) return;
+    if (browserOffline() || !state.database || !state.nativeZoneExists || !state.editQueue.length) return;
     const session = state.accountSession;
     if (state.pendingEditFlush?.session === session) return state.pendingEditFlush.promise;
     const flight = { session };
     state.pendingEditFlush = flight;
-    flight.promise = sendPendingEdits(session).finally(function () {
+    flight.promise = sendPendingEdits(session).then(() => replayRecoveredEdits(session)).finally(function () {
       if (state.pendingEditFlush === flight) state.pendingEditFlush = null;
     });
     return flight.promise;
@@ -11249,10 +11458,10 @@
     for (let index = 0; index < pending.length; index += 1) {
       if (!accountSessionCurrent(session) || browserOffline()) return;
       const edit = pending[index];
-      if (pendingEditFor(edit.recordName)?.updatedAt !== edit.updatedAt) continue;
+      if (pendingEditFor(edit.recordName)?.revision !== edit.revision || reviewOnlyEditVersions.has(edit.revision)) continue;
       if (!state.editsStartedHere.has(edit.recordName) || state.recoveredEditNames.has(edit.recordName)) continue;
       if (state.selectedRecordName === edit.recordName && state.dirty) {
-        await flushSave();
+        await flushSave().catch(() => {});
         continue;
       }
       if (state.noteSaveFlights.has(edit.recordName)) continue;
@@ -11268,42 +11477,55 @@
       try {
         rememberPendingEditBaseline(edit);
         state.pendingEditFlush.recordName = edit.recordName;
-        await saveRecord(based, edit.body);
+        const recordSaved = await saveRecord(based, edit.body, { authoredAt: edit.updatedAt });
         if (!accountSessionCurrent(session)) return;
-        const submitted = recoveredEditDocument(edit);
-        const latest = pendingEditFor(edit.recordName);
-        if (!latest || latest.updatedAt !== edit.updatedAt || !sameSyncDocument(recoveredEditDocument(latest), submitted)) continue;
-        const stored = draftFor(edit.recordName);
-        if (stored && !sameSyncDocument(stored, submitted)) continue;
         const saved = state.syncBaselines.get(edit.recordName);
-        dropPendingEdit(edit.recordName);
+        const latest = pendingEditFor(edit.recordName);
+        if (!latest || latest.revision !== edit.revision) {
+          if (sameSyncDocument(saved, recoveredEditDocument(edit))) adoptSavedPendingBase(edit.recordName, recordSaved, saved);
+          continue;
+        }
+        state.pendingNewNoteRecords.delete(edit.recordName);
+        state.pendingNewNoteNavigation.delete(edit.recordName);
+        dropPendingEdit(edit.recordName, edit);
         clearDraft(edit.recordName);
         if (saved) rememberRecordBody(edit.recordName, state.nativeSchema ? saved.body : saved.title + "\n\n" + saved.body, session);
         if (state.selectedRecordName === edit.recordName && !state.dirty) clearSaveProblem(edit.recordName);
       } catch (error) {
         if (!accountSessionCurrent(session)) return;
-        if (launchLibrary && launchLibrary.isNetworkSaveFailure(error) || browserOffline()) {
+        if (retryableEditFailure(error) || browserOffline()) {
+          scheduleEditRetry();
           if (state.selectedRecordName === edit.recordName) showSaveProblem(saveProblemMessage(error), edit.recordName);
           return;
         }
         if (error && error.arborPreservedDraft || isCloudKitRecordConflict(error)) {
+          reviewOnlyEditVersions.add(edit.revision);
           showSaveProblem(saveProblemMessage(error), edit.recordName);
           continue;
         }
         showSaveProblem(saveProblemMessage(error), edit.recordName);
       } finally {
-        if (state.pendingEditFlush?.session === session) state.pendingEditFlush.recordName = null;
+        if (state.pendingEditFlush?.session === session) {
+          state.pendingEditFlush.recordName = null;
+          if (state.selectedRecordName === edit.recordName && state.dirty && state.saveTimer === undefined &&
+              pendingEditFor(edit.recordName)?.revision !== edit.revision) {
+            state.saveTimer = window.setTimeout(() => flushSave().catch(() => {}), 350);
+          }
+        }
       }
     }
   }
 
   async function flushSave(operationContext) {
     window.clearTimeout(state.saveTimer);
-    if (state.recoveredEditNames.has(state.selectedRecordName)) return;
+    state.saveTimer = undefined;
+    if (state.recoveredEditNames.has(state.selectedRecordName) ||
+        (state.pendingEditFlush?.recordName && state.pendingEditFlush.recordName === state.selectedRecordName)) return;
     if (operationContext && !noteSelectionBatchContextCurrent(operationContext)) return state.savePromise.catch(function () {});
     if (browserOffline()) {
-      if (state.dirty && state.selectedRecordName) rememberPendingEdit(state.selectedRecordName, currentMarkdown());
-      if (state.dirty || state.editQueue.length) showSaveProblem(OFFLINE_UNSAVED_MESSAGE, state.selectedRecordName);
+      const durable = persistCurrentDraft();
+      if (!durable) showSaveProblem(LOCAL_EDIT_SAVE_FAILURE, state.selectedRecordName);
+      else if (state.dirty || state.editQueue.length) showSaveProblem(OFFLINE_UNSAVED_MESSAGE, state.selectedRecordName);
       return state.savePromise.catch(function () {});
     }
     if (!state.dirty || !state.selectedRecord || !state.database) return state.savePromise.catch(function () {});
@@ -11332,9 +11554,11 @@
       // Keep the newest editor snapshot if the previous one has yet to start.
       previous.title = parts.title;
       previous.body = parts.body;
+      previous.edit = queuedEdit;
       return state.savePromise;
     }
     parts.generation = generation;
+    parts.edit = queuedEdit;
     parts.operationContext = operationContext;
     flights.push(parts);
     noteSaveFlights.set(recordName, flights);
@@ -11376,7 +11600,7 @@
         else rememberPendingEditBaseline(pendingNow);
         const body = saveBodyForDocument(documentToSave, latest);
         const submittedDocument = documentForSaveBody(body, latest);
-        const saved = await saveRecord(latest, body, undefined, null, undefined, operationContext);
+        const saved = await saveRecord(latest, body, { authoredAt: parts.edit?.updatedAt }, null, undefined, operationContext);
         if (superseded()) return;
         const savedDocument = state.syncBaselines.get(recordName) || submittedDocument;
         parts.savedRecord = saved;
@@ -11385,9 +11609,10 @@
         rememberRecordBody(recordName, savedMarkdown, session);
         const active = state.selectedRecordName === recordName;
         const storedDraft = draftFor(recordName);
-        const pendingDocument = recoveredEditDocument(pendingEditFor(recordName));
+        const pendingEdit = pendingEditFor(recordName);
         const newerDraft = (storedDraft && !sameSyncDocument(storedDraft, parts)) ||
-          (pendingDocument && !sameSyncDocument(pendingDocument, parts));
+          (pendingEdit && (pendingEdit.revision !== parts.edit?.revision ||
+            !sameSyncDocument(recoveredEditDocument(pendingEdit), parts)));
         const documentChanged = !sameSyncDocument(parts, savedDocument);
         if (!newerDraft || !documentChanged) adoptSavedPendingBase(recordName, saved, savedDocument);
         const queuedFollowUp = flights.length > 1;
@@ -11450,7 +11675,7 @@
         }
         if (!newerEdit && !newerDraft && !queuedFollowUp) {
           clearDraft(recordName);
-          dropPendingEdit(recordName);
+          dropPendingEdit(recordName, pendingEdit);
         }
         if (state.selectedRecordName === recordName) {
           state.selectedRecord = saved;
@@ -11473,7 +11698,12 @@
         const storedDraft = draftFor(recordName);
         if (!newerEdit && (!storedDraft || sameSyncDocument(storedDraft, parts))) persistDraftSnapshot(recordName, parts);
         if (state.selectedRecordName === recordName) state.dirty = true;
-        showSaveProblem(saveProblemMessage(error), recordName);
+        if (error?.arborPreservedDraft || isCloudKitRecordConflict(error)) {
+          const edit = pendingEditFor(recordName);
+          if (edit?.revision) reviewOnlyEditVersions.add(edit.revision);
+        } else if (retryableEditFailure(error)) scheduleEditRetry();
+        showSaveProblem(storedJournalEdit(draftAccountKey(), pendingEditFor(recordName) || {}) || draftFor(recordName)
+          ? saveProblemMessage(error) : LOCAL_EDIT_SAVE_FAILURE, recordName);
         throw error;
       } finally {
         flights.shift();
@@ -11517,13 +11747,15 @@
   }
 
   async function createPendingBlankNote() {
-    if (!state.database) { showToast("Sign in with Apple before creating notes.", true); return; }
-    if (!state.demo && !state.nativeZoneExists) { showToast("Arbor is still connecting to iCloud. Try again when the library has finished loading.", true); return; }
+    const cachedOwner = state.paintedFromCache && browserLibraryOwner();
+    if (!state.database && !cachedOwner) { showToast("Sign in with Apple before creating notes.", true); return; }
+    if (!state.demo && !state.nativeZoneExists && !cachedOwner) { showToast("Arbor is still connecting to iCloud. Try again when the library has finished loading.", true); return; }
     const session = state.accountSession;
+    const current = () => accountSessionCurrent(session) ||
+      (session === state.accountSession && cachedOwner && browserLibraryOwner() === cachedOwner);
     const navigationBefore = navigationSnapshot();
     try {
-      if (!(await prepareEditorNavigation())) return;
-      if (!accountSessionCurrent(session)) return;
+      if (!(await prepareEditorNavigation()) || !current()) return;
       const id = crypto.randomUUID().toUpperCase();
       const recordName = state.nativeSchema ? "CD_CapturedNote_" + id : "Note-" + id;
       let record;
@@ -11548,7 +11780,7 @@
       syncDerivedCollections(recordName);
       state.skipNextListTransition = true;
       const opened = await openNote(recordName, { tabIntent: "new", skipHistory: true });
-      if (!opened || !accountSessionCurrent(session)) return;
+      if (!opened || !current()) return;
       const body = $("note-body");
       if (!body) return;
       body.focus({ preventScroll: true });
@@ -14967,9 +15199,13 @@
     const discardDraftButton = $("draft-discard");
     if (discardDraftButton) discardDraftButton.addEventListener("click", discardRecoveredDraft);
     window.addEventListener("beforeunload", function (event) {
-      persistCurrentDraft();
+      const durable = persistCurrentDraft();
       const unprotectedCapture = hasUnsavedCapture() && captureDraft.persistedText !== $("capture-input").value;
-      if (!state.dirty && state.saveFlightCount === 0 && !unprotectedCapture) return;
+      const unprotectedFlight = [...state.noteSaveFlights].some(([name, flights]) => {
+        const latest = flights.at(-1);
+        return latest && !sameSyncDocument(draftFor(name), latest);
+      });
+      if (durable && !unprotectedFlight && !unprotectedCapture && !(state.demo && state.dirty)) return;
       event.preventDefault();
       event.returnValue = "";
     });
@@ -14985,6 +15221,7 @@
       const query = input && input.value || state.searchQuery || "";
       if (searchIsOpen && query.trim().length >= 2 && !state.semanticWorkerUnavailable) scheduleSemanticSearch(query);
       requestSemanticPreparation();
+      flushPendingEdits().catch(() => {});
     });
     window.addEventListener("pagehide", function () {
       persistCurrentDraft();
@@ -15532,8 +15769,10 @@
   wireEvents();
   window.addEventListener("storage", function (event) {
     if (!$("settings-modal").hidden) renderRecoveredEdits();
-    if (state.recoveredEditNames.has(state.selectedRecordName) && !browserLibraryOwner()) {
+    if ((state.recoveredEditNames.has(state.selectedRecordName) || state.editQueue.length) &&
+        !state.demo && !browserLibraryOwner()) {
       window.clearTimeout(state.saveTimer);
+      state.saveTimer = undefined;
       state.dirty = false;
       selectNote(null);
     }
@@ -15546,7 +15785,12 @@
         state.database && state.nativeZoneExists && $("capture-dialog").open) commitCapture();
   }
   window.addEventListener("online", function () {
-    if (!state.accountCacheSuspended) flushPendingEdits();
+    if (!state.accountCacheSuspended) {
+      window.clearTimeout(editRetryTimer);
+      editRetryTimer = undefined;
+      editRetryDelay = 1000;
+      flushPendingEdits().catch(() => {});
+    }
   });
   async function prepareForShellUpdate() {
     const capture = $("capture-dialog");

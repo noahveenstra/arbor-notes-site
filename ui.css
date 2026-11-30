@@ -177,6 +177,7 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 .note-tab-new svg { width: 1.125rem; height: 1.125rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 .editor-date { transform: translateY(12px); color: var(--secondary-label); font-size: 14px; font-weight: 550; line-height: 1.4; text-align: center; cursor: default; }
 .editor-date .editor-date-created { display: none; }
+.editor-sync-status { position: absolute; top: calc(100% + 2px); left: 50%; transform: translateX(-50%); font-size: 0.75rem; font-weight: 400; white-space: nowrap; }
 .editor-date:hover .editor-date-modified, .editor-date:focus-visible .editor-date-modified { display: none; }
 .editor-date:hover .editor-date-created, .editor-date:focus-visible .editor-date-created { display: inline; color: var(--secondary-label); }
 .note-actions-button { position: absolute; top: 50%; right: 16px; display: grid; width: 30px; height: 30px; place-items: center; padding: 0; transform: translateY(-50%); border: 0; border-radius: 8px; color: var(--secondary-label); background: transparent; cursor: pointer; }
@@ -596,6 +597,7 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 .note-body { max-width: none; outline: 0; }
 .note-body:focus { outline: 0; }
 .editor-date .editor-date-created { display: none; }
+.editor-sync-status { position: absolute; top: calc(100% + 2px); left: 50%; transform: translateX(-50%); font-size: 0.75rem; font-weight: 400; white-space: nowrap; }
 .editor-date:hover .editor-date-modified, .editor-date:focus-visible .editor-date-modified { display: none; }
 .editor-date:hover .editor-date-created, .editor-date:focus-visible .editor-date-created { display: inline; color: var(--secondary-label); }
 

@@ -1,4 +1,4 @@
-// Instant launch cache and the short edit queue.
+// Instant launch cache and the browser edit journal.
 // Recently opened note text kept here is unencrypted in this browser.
 // Signing out deletes it. iCloud notes are a separate copy.
 
@@ -8,7 +8,7 @@
   else root.ArborLaunchLibrary = api;
 })(globalThis, function createArborLaunchLibrary() {
   const OPENED_BODY_LIMIT = 30;
-  const EDIT_QUEUE_LIMIT = 8;
+  const EDIT_JOURNAL_PREFIX = "arbor.web.draft-journal.v1.";
   const EDIT_QUEUE_KEY_PREFIX = "arbor.web.pending-edit.";
 
   function rememberOpenedBodies(entries, recordName, body, limit) {
@@ -30,6 +30,34 @@
     return EDIT_QUEUE_KEY_PREFIX + encodeURIComponent(String(accountId || ""));
   }
 
+  function journalPrefix(account) {
+    return EDIT_JOURNAL_PREFIX + encodeURIComponent(account) + ":";
+  }
+
+  function journalKey(account, edit) {
+    return journalPrefix(account) + encodeURIComponent(edit.recordName) + ":" + edit.writer;
+  }
+
+  function readJournal(storage, account) {
+    if (!account) return [];
+    const prefix = journalPrefix(account);
+    return Object.keys(storage).filter(key => key.startsWith(prefix)).flatMap(key => {
+      try {
+        const entry = JSON.parse(storage.getItem(key));
+        if (!entry?.writer || !entry.revision || journalKey(account, entry) !== key) return [];
+        return normalizeEditQueue([entry]);
+      } catch (_) { return []; }
+    });
+  }
+
+  function removeJournalVersion(storage, account, edit) {
+    const key = journalKey(account, edit);
+    const stored = JSON.parse(storage.getItem(key));
+    if (stored?.revision !== edit.revision) return false;
+    storage.removeItem(key);
+    return true;
+  }
+
   function normalizeEditQueue(value) {
     if (!Array.isArray(value)) return [];
     const byName = new Map();
@@ -42,12 +70,14 @@
         title: String(item.title || "Untitled"),
         body: typeof body === "string" ? body : { title: String(body.title || "Untitled"), body: String(body.body || "") },
         updatedAt: Number(item.updatedAt) || 0,
-        base: normalizeEditBase(item.base)
+        base: normalizeEditBase(item.base),
+        ...(item.revision && item.writer ? { revision: item.revision, writer: item.writer } : {}),
+        ...(item.creation ? { creation: item.creation } : {})
       });
     });
     return Array.from(byName.values()).sort(function (left, right) {
       return left.updatedAt - right.updatedAt;
-    }).slice(-EDIT_QUEUE_LIMIT);
+    });
   }
 
   function normalizeEditBase(base) {
@@ -61,20 +91,13 @@
     };
   }
 
-  function upsertPendingEdit(queue, edit, limit) {
-    const cap = Number.isInteger(limit) && limit > 0 ? limit : EDIT_QUEUE_LIMIT;
+  function upsertPendingEdit(queue, edit) {
     const name = edit && edit.recordName;
     if (!name) return normalizeEditQueue(queue);
-    const prior = normalizeEditQueue(queue).find(function (item) { return item.recordName === name; });
-    const next = normalizeEditQueue(queue).filter(function (item) { return item.recordName !== name; });
-    next.push({
-      recordName: name,
-      title: String(edit.title || "Untitled"),
-      body: edit.body,
-      updatedAt: Number(edit.updatedAt) || Date.now(),
-      base: prior && prior.base ? prior.base : normalizeEditBase(edit.base)
-    });
-    return normalizeEditQueue(next).slice(-cap);
+    const prior = queue.find(item => item.recordName === name);
+    const next = queue.filter(item => item.recordName !== name);
+    next.push(Object.assign({}, edit, { base: prior?.base || edit.base }));
+    return normalizeEditQueue(next);
   }
 
   function removePendingEdit(queue, recordName) {
@@ -128,7 +151,10 @@
 
   return Object.freeze({
     OPENED_BODY_LIMIT: OPENED_BODY_LIMIT,
-    EDIT_QUEUE_LIMIT: EDIT_QUEUE_LIMIT,
+    EDIT_JOURNAL_PREFIX: EDIT_JOURNAL_PREFIX,
+    journalKey: journalKey,
+    readJournal: readJournal,
+    removeJournalVersion: removeJournalVersion,
     EDIT_QUEUE_KEY_PREFIX: EDIT_QUEUE_KEY_PREFIX,
     rememberOpenedBodies: rememberOpenedBodies,
     cachedLibraryIsPaintable: cachedLibraryIsPaintable,

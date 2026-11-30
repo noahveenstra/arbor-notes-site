@@ -159,15 +159,15 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 .note-tab-track { position: relative; display: flex; min-width: 0; min-height: 3.25rem; flex: 1 1 auto; align-items: center; gap: var(--space-3); overflow-x: auto; overflow-y: hidden; padding: 0 3.5rem 0 0; scrollbar-width: none; }
 .note-tab-track::-webkit-scrollbar { display: none; }
 .note-tab-track.is-overflowing { -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 4.5rem), transparent 100%); mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 4.5rem), transparent 100%); }
-.note-tab-highlight { position: absolute; z-index: 0; top: 50%; left: 0; width: 0; height: 2.5rem; border: 1px solid var(--workspace-accent); border-radius: var(--radius-md); background: transparent; pointer-events: none; transform: translateX(var(--note-tab-highlight-x, 0px)) translateY(-50%); transition: transform 160ms cubic-bezier(.2, .8, .2, 1), width 160ms cubic-bezier(.2, .8, .2, 1); }
-.note-tab-group { position: relative; z-index: 1; display: flex; min-width: 0; width: fit-content; max-width: min(20rem, 70vw); height: 2.5rem; flex: 0 0 auto; align-items: center; overflow: hidden; border-radius: var(--radius-md); background: transparent; }
-.note-tab { display: flex; min-width: 0; height: 100%; flex: 1 1 auto; align-items: center; gap: var(--space-2); padding: 0 var(--space-4); border: 0; border-radius: var(--radius-md) 0 0 var(--radius-md); color: var(--secondary-label); background: transparent; font: 500 var(--text-body-size)/var(--text-body-line) var(--font-sans); text-align: left; white-space: nowrap; cursor: default; transition: color var(--motion-fade-duration) ease; }
+.note-tab-highlight { position: absolute; z-index: 2; top: 50%; left: 0; width: 0; height: 2.5rem; border: 1px solid var(--workspace-accent); border-radius: var(--radius-md); background: transparent; pointer-events: none; transform: translateX(var(--note-tab-highlight-x, 0px)) translateY(-50%); transition: transform 160ms cubic-bezier(.2, .8, .2, 1), width 160ms cubic-bezier(.2, .8, .2, 1); }
+.note-tab-group { position: relative; z-index: 1; display: flex; min-width: 0; width: fit-content; max-width: min(20rem, 70vw); height: 2.5rem; flex: 0 0 auto; align-items: center; overflow: hidden; border-radius: var(--radius-md); }
+.note-tab { display: flex; min-width: 0; height: 100%; flex: 1 1 auto; align-items: center; gap: var(--space-2); padding: 0 var(--space-4); border: 0; border-radius: var(--radius-md) 0 0 var(--radius-md); color: var(--glass-secondary-label); background: transparent; font: 500 var(--text-body-size)/var(--text-body-line) var(--font-sans); text-align: left; white-space: nowrap; cursor: default; transition: color var(--motion-fade-duration) ease; }
 .note-tab-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .note-tab-group:hover .note-tab, .note-tab-group:focus-within .note-tab, .note-tab[aria-selected="true"] { color: var(--label); }
 #note-tab-strip:has(.note-tab-group:hover) .note-tab-group.is-active:not(:hover) .note-tab,
-#note-tab-strip:has(.note-tab-group:focus-within) .note-tab-group.is-active:not(:focus-within) .note-tab { color: var(--secondary-label); }
+#note-tab-strip:has(.note-tab-group:focus-within) .note-tab-group.is-active:not(:focus-within) .note-tab { color: var(--glass-secondary-label); }
 .note-tab:focus-visible { outline: none; }
-.note-tab-close { display: grid; width: 2rem; min-width: 2rem; height: 2rem; flex: 0 0 auto; place-items: center; align-self: center; margin-right: var(--space-2); padding: 0; border: 0; border-radius: var(--radius-xs); color: var(--secondary-label); background: transparent; font: 400 1.125rem/1 var(--font-sans); cursor: default; opacity: 0; pointer-events: none; visibility: hidden; transition: color var(--motion-fade-duration) ease, background-color var(--motion-fade-duration) ease, opacity var(--motion-fade-duration) ease; }
+.note-tab-close { display: grid; width: 2rem; min-width: 2rem; height: 2rem; flex: 0 0 auto; place-items: center; align-self: center; margin-right: var(--space-2); padding: 0; border: 0; border-radius: var(--radius-xs); color: var(--glass-secondary-label); background: transparent; font: 400 1.125rem/1 var(--font-sans); cursor: default; opacity: 0; pointer-events: none; visibility: hidden; transition: color var(--motion-fade-duration) ease, background-color var(--motion-fade-duration) ease, opacity var(--motion-fade-duration) ease; }
 .note-tab-group.is-active .note-tab-close, .note-tab-group:hover .note-tab-close, .note-tab-group:focus-within .note-tab-close { opacity: 1; pointer-events: auto; visibility: visible; }
 #note-tab-strip:has(.note-tab-group:hover) .note-tab-group.is-active:not(:hover) .note-tab-close { opacity: 0; pointer-events: none; visibility: hidden; }
 #note-tab-strip:has(.note-tab-group:focus-within) .note-tab-group.is-active:not(:focus-within) .note-tab-close { opacity: 0; pointer-events: none; visibility: hidden; }
@@ -197,7 +197,7 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 .note-body h2:first-child, .note-body h3:first-child { margin-top: 0; }
 
 .note-body a { color: var(--label); cursor: pointer; text-underline-offset: 0.14em; }
-.note-action-menu { position: fixed; z-index: 80; top: 0; left: 0; display: flex; width: min(230px, calc(100vw - 20px)); flex-direction: column; padding: 5px; border: 1px solid var(--separator); border-radius: 10px; background: var(--surface-editor); box-shadow: 0 12px 34px #0009; }
+.note-action-menu { position: fixed; z-index: 80; top: 0; left: 0; display: flex; width: min(230px, calc(100vw - 20px)); flex-direction: column; padding: 5px; border: 1px solid var(--separator); border-radius: 10px; }
 .note-action-menu label { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 9px; color: var(--secondary-label); font-size: 12px; }
 .note-action-menu select { max-width: 125px; border: 0; color: var(--label); background: var(--surface-control); font-size: 12px; }
 .note-action-menu button { min-height: 34px; padding: 8px 9px; border: 0; border-radius: 6px; color: var(--label); background: transparent; text-align: left; font-size: 13px; cursor: pointer; }
@@ -229,13 +229,13 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
   border-bottom: 2px solid var(--secondary-label);
 }
 .correction-mark:hover, .correction-mark:focus { outline: none; }
-.correction-popover { position: fixed; z-index: 110; display: flex; width: 280px; max-width: calc(100% - 20px); flex-direction: column; align-items: stretch; overflow: auto; overscroll-behavior: contain; border: 1px solid color-mix(in srgb, var(--secondary-label) 25%, transparent); border-radius: 10px; color: var(--label); background: var(--surface-elevated); background: light-dark(var(--surface-elevated), #171717); box-shadow: 0 10px 28px rgb(0 0 0 / 34%); opacity: 0; pointer-events: none; transform: translate(-50%, -100%) translateY(-3px) scale(.985); transition: opacity 140ms ease-in, transform 140ms cubic-bezier(.4, 0, 1, 1), visibility 0s linear 140ms; }
+.correction-popover { position: fixed; z-index: 110; display: flex; width: 280px; max-width: calc(100% - 20px); flex-direction: column; align-items: stretch; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--separator); border-radius: 10px; color: var(--label); opacity: 0; pointer-events: none; transform: translate(-50%, -100%) translateY(-3px) scale(.985); transition: opacity 140ms ease-in, transform 140ms cubic-bezier(.4, 0, 1, 1), visibility 0s linear 140ms; }
 .correction-popover[data-placement="bottom"] { transform: translateX(-50%) translateY(3px) scale(.985); }
 .correction-popover.is-open { visibility: visible; opacity: 1; pointer-events: auto; transform: translate(-50%, -100%) translateY(0) scale(1); transition: opacity 180ms ease, transform 220ms cubic-bezier(.22, 1, .36, 1), visibility 0s; }
 .correction-popover[data-placement="bottom"].is-open { transform: translateX(-50%) translateY(0) scale(1); }
 .correction-popover[hidden] { display: none; }
 .correction-options, .correction-actions, .correction-message { flex: none; min-width: 0; }
-.correction-message { padding: 5px 10pt; color: var(--secondary-label); font: 13px/1.35 var(--font-sans); overflow-wrap: anywhere; }
+.correction-message { padding: 5px 10pt; color: var(--glass-secondary-label); font: 13px/1.35 var(--font-sans); overflow-wrap: anywhere; }
 .correction-options, .correction-actions { display: flex; flex-direction: column; }
 .correction-actions { padding-block: 5px; }
 .correction-options:empty { display: none; }
@@ -253,13 +253,12 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 @media (prefers-reduced-motion: reduce) {
   .correction-popover { transition: none; }
 }
-.note-context-menu, .note-folder-submenu { position: fixed; z-index: 82; display: flex; width: min(13.5rem, calc(100vw - 1rem)); max-height: min(22rem, calc(100dvh - 1rem)); flex-direction: column; gap: var(--space-1); padding: var(--space-1); border-radius: var(--radius-lg); box-shadow: 0 .5rem 1.25rem rgb(0 0 0 / 42%); }
-.note-context-menu { border: 1px solid var(--separator); background: var(--surface-editor); }
+.note-context-menu, .note-folder-submenu { position: fixed; z-index: 82; display: flex; width: min(13.5rem, calc(100vw - 1rem)); max-height: min(22rem, calc(100dvh - 1rem)); flex-direction: column; gap: var(--space-1); padding: var(--space-1); border: 1px solid var(--separator); border-radius: var(--radius-lg); }
 .note-context-menu[hidden], .note-folder-submenu[hidden] { display: none; }
 .context-menu-item, .note-folder-item { display: flex; width: 100%; min-width: 0; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: var(--row-pointer-compact); padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius-sm); color: var(--label); background: transparent; text-align: left; font: 500 var(--text-callout-size)/var(--text-callout-line) var(--font-sans); cursor: default; }
 .context-menu-item:hover, .context-menu-item:focus-visible { background: var(--surface-control); outline: none; }
 .context-menu-item svg { display: block; width: 1rem; height: 1rem; flex: 0 0 1rem; fill: none; stroke: var(--secondary-label); stroke-linecap: round; stroke-linejoin: round; stroke-width: 2; }
-.note-folder-submenu { overflow-y: auto; border: 1px solid var(--surface-editor); background: var(--surface-control); }
+.note-folder-submenu, .folder-context-menu { overflow-y: auto; }
 .note-folder-item { padding-right: var(--space-2); font-weight: 450; }
 .note-folder-item:hover, .note-folder-item:focus-visible { background: color-mix(in srgb, var(--label) 10%, var(--surface-control)); outline: none; }
 .note-folder-item-count { flex: 0 0 auto; color: var(--secondary-label); font: 500 var(--text-footnote-size)/1.2 var(--font-sans); }
@@ -278,28 +277,23 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 #context-folder-back { justify-content: flex-start; flex-shrink: 0; font-weight: 600; }
 @media (any-pointer: coarse), (min-width: 768px) and (max-width: 1200px) {
   #note-context-menu { --context-group-padding: var(--space-2); }
-  #note-context-menu, #note-folder-submenu {
+  .note-context-menu, .note-folder-submenu {
     width: min(24rem, calc((100vw - 24px) / var(--app-scale)));
     max-height: min(38rem, calc((100dvh - 24px) / var(--app-scale)));
     padding: var(--space-3);
     border-radius: var(--radius-xl);
     overscroll-behavior: contain;
   }
-  #note-context-menu .context-menu-item,
-  #note-folder-submenu .context-menu-item,
-  #note-folder-submenu .note-folder-item {
+  .note-context-menu .context-menu-item,
+  .note-folder-submenu :is(.context-menu-item, .note-folder-item) {
+    flex-shrink: 0;
     min-height: calc(var(--hit-touch) / var(--app-scale));
     padding: var(--space-2) var(--space-3);
     border-radius: var(--radius-md);
     font-size: 1.25rem;
     line-height: 1.25;
   }
-  #note-folder-submenu .note-folder-item-count { font-size: 1rem; }
-  #note-folder-submenu[data-placement="replace"] {
-    gap: var(--space-1);
-    border-color: var(--separator);
-    background: var(--surface-editor);
-  }
+  .note-folder-submenu .note-folder-item-count { font-size: 1rem; }
   #note-folder-submenu[data-placement="replace"] .note-folder-item:hover,
   #note-folder-submenu[data-placement="replace"] .note-folder-item:focus-visible { background: var(--surface-control); }
   #context-folder-back {
@@ -307,6 +301,58 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
     border-bottom: 1px solid var(--separator);
     border-radius: 0;
   }
+}
+/* Share the lit edge and accent tint. Frost only the small floating surfaces. */
+:is(.note-tab-group, .note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover) {
+  --glass-secondary-label: var(--secondary-label);
+  --glass-secondary-label: color-mix(in srgb, var(--secondary-label), var(--label) 24%);
+  --glass-sheen: rgb(255 255 255 / 13%);
+  --glass-sheen: light-dark(rgb(255 255 255 / 52%), rgb(255 255 255 / 13%));
+  --glass-rim: rgb(255 255 255 / 23%);
+  --glass-rim: light-dark(rgb(255 255 255 / 90%), rgb(255 255 255 / 23%));
+  --glass-edge: color-mix(in srgb, var(--opaque-separator), var(--workspace-accent) 26%);
+  background-color: var(--surface-elevated);
+  background-color: color-mix(in srgb, var(--glass-base, var(--surface-elevated)), var(--workspace-accent) var(--glass-tint, 12%));
+  background-image: linear-gradient(155deg, var(--glass-sheen), transparent 54%);
+  border-color: var(--glass-edge);
+  box-shadow:
+    inset 0 1px var(--glass-rim),
+    inset 0 -1px rgb(0 0 0 / 7%),
+    var(--glass-shadow, 0 0 0 0 transparent);
+}
+.note-tab-group {
+  --glass-base: var(--list);
+  --glass-tint: 7%;
+  --glass-shadow: inset 0 0 0 1px var(--glass-edge);
+}
+.note-tab-group.is-active, .note-tab-group:hover, .note-tab-group:focus-within { --glass-tint: 13%; }
+:is(.note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover) {
+  --glass-shadow: 0 10px 28px rgb(0 0 0 / 28%);
+  -webkit-backdrop-filter: var(--glass-filter, none);
+  backdrop-filter: var(--glass-filter, none);
+}
+:is(.note-context-menu, .note-folder-submenu) svg { stroke: var(--glass-secondary-label); }
+.note-folder-item-count, .note-folder-empty { color: var(--glass-secondary-label); }
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  :is(.note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover) {
+    --glass-base: color-mix(in srgb, var(--surface-elevated) var(--glass-opacity, 82%), transparent);
+    --glass-filter: blur(12px) saturate(135%);
+  }
+  .correction-popover { --glass-opacity: 94%; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :is(.note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover) {
+    --glass-base: var(--surface-elevated);
+    --glass-filter: none;
+  }
+}
+@media (forced-colors: active) {
+  :is(.note-tab-group, .note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover) {
+    background: Canvas;
+    border-color: CanvasText;
+    --glass-filter: none;
+  }
+  .note-tab-highlight { border-color: Highlight; }
 }
 .back-button { display: none; }
 
@@ -635,7 +681,7 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
   -webkit-backdrop-filter: var(--material-filter);
   backdrop-filter: var(--material-filter);
 }
-.editor-formatting-tools, .quick-dialog-bar, .search-suggestions, .note-action-menu, .folder-dialog {
+.editor-formatting-tools, .quick-dialog-bar, .search-suggestions, .folder-dialog {
   background: var(--material-chrome);
   -webkit-backdrop-filter: var(--material-filter);
   backdrop-filter: var(--material-filter);

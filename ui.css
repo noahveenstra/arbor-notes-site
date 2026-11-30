@@ -1055,7 +1055,8 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 #note-title {
   font-family: var(--note-header-font-current, var(--note-header-font-default, var(--font-sans)));
   font-style: var(--note-header-style-current, normal);
-  font-weight: var(--note-header-weight-current, 700);
+  font-weight: 700;
+  font-synthesis: weight;
 }
 #rich-editor .note-body {
   font-family: var(--note-body-font-current, var(--note-body-font-default, var(--font-sans)));
@@ -1074,7 +1075,9 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 #note-body :is(strong, b) span[data-arbor-font] { font-weight: 700; }
 #note-body span[data-arbor-font$="-italic"],
 #note-body :is(em, i) span[data-arbor-font] { font-style: italic; }
-[data-note-body-font^="averia"] #note-body :is(h2, h3) { font-family: var(--font-averia); }
+[data-note-body-font^="averia"] #note-body :is(h1, h2, h3, h4, h5, h6) { font-family: var(--font-averia); }
+#note-body :is(h1, h2, h3, h4, h5, h6),
+#note-body :is(h1, h2, h3, h4, h5, h6) span[data-arbor-font] { font-weight: 700; font-synthesis: weight; }
 :root[data-note-header-font="pixel"] #note-title,
 :root[data-note-body-font="pixel"] #rich-editor .note-body,
 :root[data-default-note-header-font="pixel"] .settings-note-preview h2,
@@ -1133,20 +1136,23 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 .about-style-field { min-width: 0; margin: 0 0 23px; padding: 0; border: 0; }
 .about-style-field legend { margin-bottom: 8px; }
 .about-formatting-font { display: block; margin: 14px 0 6px; color: var(--secondary-label); font: 500 14px/1.35 var(--font-sans); }
-.about-font-select {
-  width: 100%;
-  min-height: 40px;
-  padding: 6px 8px;
-  border: 1px solid var(--separator);
-  border-radius: 8px;
-  color: var(--label);
-  background: var(--surface-editor);
-  font: 14px/1.2 var(--font-sans);
-}
-.about-font-select:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
-.about-font-select:disabled { color: var(--tertiary-label); }
+.about-font-options { display: inline-flex; max-width: 100%; flex-wrap: wrap; align-items: center; gap: 2px; padding: 3px; border-radius: 10px; background: var(--surface-editor); }
+.about-font-options button { min-height: 36px; padding: 7px 11px; border: 0; border-radius: 7px; color: var(--label); background: transparent; font: 500 15px/1.2 var(--font-sans); cursor: default; }
+.about-font-options button[data-font="serif"] { font-family: var(--font-serif); }
+.about-font-options button[data-font="mono"] { font-family: var(--font-mono); }
+.about-font-options button[data-font="pixel"] { font-family: var(--font-pixel); font-variation-settings: "ELSH" 1; }
+.about-font-options button:hover { background: color-mix(in srgb, var(--surface-control) 62%, transparent); }
+.about-font-options button[aria-checked="true"] { background: var(--surface-control); box-shadow: 0 1px 3px rgb(0 0 0 / 20%); }
+.about-font-options button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.about-font-options.note-font-variants { display: flex; width: fit-content; margin-top: 6px; }
+.about-formatting .about-font-options button:disabled { color: var(--tertiary-label); }
+.about-formatting .about-font-options button:enabled { cursor: pointer; }
+.about-font-options button[data-font^="averia"] { font-family: var(--font-averia); }
+.about-font-options button[data-font^="averia-light"] { font-weight: 300; }
+.about-font-options button[data-font^="averia-bold"] { font-weight: 700; }
+.about-font-options button[data-font$="-italic"] { font-style: italic; }
 @media (pointer: coarse) {
-  .about-font-select { min-height: calc(var(--hit-touch) / var(--app-scale)); }
+  .about-font-options button { min-height: calc(var(--hit-touch) / var(--app-scale)); }
 }
 .about-style-actions { display: inline-flex; align-items: center; gap: 2px; margin-top: 7px; padding: 3px; border-radius: 10px; background: var(--surface-editor); }
 .about-style-actions[hidden] { display: none; }

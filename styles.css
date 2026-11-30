@@ -917,7 +917,8 @@ html[data-theme="light"] .welcome-mark { filter: none; }
 .welcome-preview-editor article { width: var(--preview-note-width, 70%); margin: 27px auto 20px; overflow-wrap: break-word; }
 .welcome-preview-editor h2 {
   margin: 0 0 9px;
-  font: var(--note-header-style-preview) var(--note-header-weight-preview) 21px/1.12 var(--note-header-font-preview);
+  font-synthesis: weight;
+  font: var(--note-header-style-preview) 700 21px/1.12 var(--note-header-font-preview);
   letter-spacing: -.035em;
 }
 .welcome-preview-editor p {

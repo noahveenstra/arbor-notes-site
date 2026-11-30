@@ -314,6 +314,8 @@ body.settings-open { overflow: hidden; }
   background: var(--surface-elevated);
 }
 
+.settings-font-picker { display: grid; min-inline-size: 0; justify-items: end; gap: 6px; }
+.settings-font-picker .note-font-variants { max-inline-size: 100%; }
 .settings-theme-row {
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
@@ -381,7 +383,8 @@ body.settings-open { overflow: hidden; }
 
 .settings-note-preview h2 {
   margin-block-end: var(--space-2);
-  font: var(--note-header-style-default, normal) var(--note-header-weight-default, 700) var(--text-title2-size)/1.25 var(--note-header-font-default, var(--font-sans));
+  font-synthesis: weight;
+  font: var(--note-header-style-default, normal) 700 var(--text-title2-size)/1.25 var(--note-header-font-default, var(--font-sans));
 }
 
 .settings-note-preview p {
@@ -587,12 +590,13 @@ body.settings-open { overflow: hidden; }
 }
 
 @container settings-content (max-width: 26rem) {
-  .settings-setting-row:has(> :is(input[type="text"], select, .settings-segment)) {
+  .settings-setting-row:has(> :is(input[type="text"], select, .settings-segment, .settings-font-picker)) {
     grid-template-columns: minmax(0, 1fr);
     justify-items: start;
     gap: var(--space-2);
   }
   .settings-setting-row > :is(input[type="text"], select) { inline-size: 100%; }
+  .settings-font-picker { justify-items: start; max-inline-size: 100%; }
   .settings-segment { justify-self: start; max-inline-size: 100%; }
 }
 

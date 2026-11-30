@@ -1671,7 +1671,7 @@
   };
   const WELCOME_PRESETS = {
     studio: { accent: "cobalt", theme: "system", uiScale: "100", headerFont: "sans", bodyFont: "sans", textSize: "small", margins: "compact", tabsEnabled: false },
-    paper: { accent: "sienna", theme: "light", uiScale: "100", headerFont: "averia-italic", bodyFont: "averia", textSize: "medium", margins: "roomy", tabsEnabled: false },
+    paper: { accent: "sienna", theme: "light", uiScale: "100", headerFont: "averia-bold-italic", bodyFont: "averia", textSize: "medium", margins: "roomy", tabsEnabled: false },
     night: { accent: "purple", theme: "dark", uiScale: "110", headerFont: "sans", bodyFont: "sans", textSize: "medium", margins: "compact", tabsEnabled: true }
   };
   const PREVIEW_NOTES = {
@@ -1739,6 +1739,7 @@
       if (!welcomeDraft) {
         welcomeDraft = {
           ...state.appearance,
+          headerFont: boldHeaderFont(state.appearance.headerFont),
           accent: welcomeRevisit ? state.appearance.accent : "cobalt",
           tabsEnabled: state.preferences.tabsEnabled
         };
@@ -1961,7 +1962,7 @@
     $("welcome-import-folder").addEventListener("click", () => $("welcome-exporter-files").click());
     $("welcome-markdown-files").addEventListener("change", event => importWelcomeFiles(event.currentTarget, false));
     $("welcome-exporter-files").addEventListener("change", event => importWelcomeFiles(event.currentTarget, true));
-    for (const kind of ["header", "body"]) populateNoteFontSelect($("welcome-" + kind + "-font"), true);
+    for (const kind of ["header", "body"]) populateWelcomeFontSelect($("welcome-" + kind + "-font"), kind);
     $("welcome-preferences").addEventListener("submit", event => event.preventDefault());
     $("welcome-preferences").addEventListener("change", function (event) {
       const input = event.target;
@@ -3197,10 +3198,10 @@
   function applyFontVariables(kind, scope, font, target = document.documentElement) {
     const style = target.style;
     const isAveria = Object.hasOwn(AVERIA_FONT_VARIANTS, font);
-    const weight = isAveria ? (font.startsWith("averia-light") ? 300 : font.startsWith("averia-bold") ? 700 : 400)
-      : kind === "header" ? 700 : 400;
+    const weight = isAveria && font.startsWith("averia-light") ? 300
+      : isAveria && font.startsWith("averia-bold") ? 700 : 400;
     style.setProperty("--note-" + kind + "-font-" + scope, FONT_OPTIONS[font] || FONT_OPTIONS.sans);
-    style.setProperty("--note-" + kind + "-weight-" + scope, weight);
+    if (kind === "body") style.setProperty("--note-body-weight-" + scope, weight);
     style.setProperty("--note-" + kind + "-style-" + scope, isAveria && font.endsWith("-italic") ? "italic" : "normal");
   }
 
@@ -3218,42 +3219,108 @@
     if (headerChanged && state.editor) fitTitle();
   }
 
-  function populateNoteFontSelect(select, includeBaseFonts) {
-    if (includeBaseFonts) {
-      for (const [font, label] of Object.entries(FONT_LABELS)) select.add(new Option(label, font));
-    }
+  function boldHeaderFont(font) {
+    if (!Object.hasOwn(AVERIA_FONT_VARIANTS, font)) return font;
+    return font.endsWith("-italic") ? "averia-bold-italic" : "averia-bold";
+  }
+
+  const AVERIA_HEADER_VARIANTS = { "averia-bold": "Bold", "averia-bold-italic": "Bold Italic" };
+
+  function populateWelcomeFontSelect(select, kind) {
+    for (const [font, label] of Object.entries(FONT_LABELS)) select.add(new Option(label, font));
     const group = document.createElement("optgroup");
     group.label = "Averia Serif Libre";
-    for (const [font, variant] of Object.entries(AVERIA_FONT_VARIANTS)) {
+    const variants = kind === "header" ? AVERIA_HEADER_VARIANTS : AVERIA_FONT_VARIANTS;
+    for (const [font, variant] of Object.entries(variants)) {
       group.append(new Option("Averia Serif Libre · " + variant, font));
     }
     select.append(group);
   }
 
+  function wireFontChoices(group, choices, choose) {
+    const buttons = Object.entries(choices).map(function ([font, label]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.font = font;
+      button.setAttribute("role", "radio");
+      button.setAttribute("aria-checked", "false");
+      button.tabIndex = -1;
+      button.textContent = label;
+      if (font === "averia" && label === "Averia") button.setAttribute("aria-label", "Averia Serif Libre");
+      group.append(button);
+      return button;
+    });
+    group.addEventListener("click", function (event) {
+      const button = event.target.closest("button[data-font]");
+      if (button && !button.disabled) choose(button.dataset.font);
+    });
+    group.addEventListener("keydown", function (event) {
+      const index = buttons.indexOf(event.target);
+      if (index === -1 || event.target.disabled || event.altKey || event.metaKey || event.ctrlKey) return;
+      let next;
+      if (event.key === "Home") next = 0;
+      else if (event.key === "End") next = buttons.length - 1;
+      else if (event.key === "ArrowLeft" || event.key === "ArrowUp") next = (index - 1 + buttons.length) % buttons.length;
+      else if (event.key === "ArrowRight" || event.key === "ArrowDown") next = (index + 1) % buttons.length;
+      else return;
+      event.preventDefault();
+      buttons[next].click();
+      buttons[next].focus();
+    });
+  }
+
+  function syncFontChoices(group, font, disabled = false) {
+    const buttons = group.querySelectorAll("button[data-font]");
+    const selected = Array.from(buttons).find(button => button.dataset.font === font);
+    buttons.forEach(function (button) {
+      button.setAttribute("aria-checked", String(button === selected));
+      button.disabled = disabled;
+      button.tabIndex = !disabled && button === (selected || buttons[0]) ? 0 : -1;
+    });
+  }
+
+  function syncNoteFontChoices(prefix, kind, font) {
+    const isAveria = Object.hasOwn(AVERIA_FONT_VARIANTS, font);
+    syncFontChoices($(prefix + "-" + kind + "-font"), isAveria ? "averia" : font);
+    const variants = $(prefix + "-" + kind + "-font-variants");
+    variants.hidden = !isAveria;
+    if (isAveria) syncFontChoices(variants, kind === "header" ? boldHeaderFont(font) : font);
+  }
+
   function wireNoteFontControls() {
+    const families = { ...FONT_LABELS, averia: "Averia" };
     for (const kind of ["header", "body"]) {
-      const about = $("about-" + kind + "-font");
-      populateNoteFontSelect(about, true);
-      about.addEventListener("change", () => saveNoteFontValue(kind, about.value));
-      const setting = $("settings-" + kind + "-font");
-      populateNoteFontSelect(setting, true);
-      setting.addEventListener("change", function () {
+      const variants = kind === "header" ? AVERIA_HEADER_VARIANTS : AVERIA_FONT_VARIANTS;
+      const startFont = kind === "header" ? "averia-bold" : "averia";
+      const saveOverride = font => saveNoteFontValue(kind, font);
+      wireFontChoices($("about-" + kind + "-font"), families, font => {
+        const note = state.notes.find(item => item.recordName === state.selectedRecordName);
+        const current = noteFontValue(note?.record, kind);
+        if (font === "averia" && Object.hasOwn(AVERIA_FONT_VARIANTS, current)) return;
+        saveOverride(font === "averia" ? startFont : font);
+      });
+      wireFontChoices($("about-" + kind + "-font-variants"), variants, saveOverride);
+
+      const saveDefault = function (font) {
         const before = capturePreferences();
-        state.appearance[kind + "Font"] = setting.value;
-        if (kind === "body") state.appearance.font = setting.value;
+        state.appearance[kind + "Font"] = font;
+        if (kind === "body") state.appearance.font = font;
         persistAppearance();
         applyAppearance();
         recordPreferenceChange(before, "Change " + kind + " font", "settings-" + kind + "Font");
+      };
+      wireFontChoices($("settings-" + kind + "-font"), families, font => {
+        if (font === "averia" && Object.hasOwn(AVERIA_FONT_VARIANTS, state.appearance[kind + "Font"])) return;
+        saveDefault(font === "averia" ? startFont : font);
       });
+      wireFontChoices($("settings-" + kind + "-font-variants"), variants, saveDefault);
     }
+
     const formatting = $("about-formatting-font");
-    populateNoteFontSelect(formatting, false);
-    formatting.addEventListener("pointerdown", rememberInspectorSelection);
-    formatting.addEventListener("change", function () {
-      if (!formatting.value || Object.hasOwn(AVERIA_FONT_VARIANTS, formatting.value)) {
-        applyInspectorFormatting("font", "Change selected text font", formatting.value);
-      }
+    wireFontChoices(formatting, { "": "Use note font", ...AVERIA_FONT_VARIANTS }, font => {
+      applyInspectorFormatting("font", "Change selected text font", font);
     });
+    formatting.addEventListener("pointerdown", rememberInspectorSelection);
   }
 
   function noteBodyWordCount(note) {
@@ -3379,9 +3446,9 @@
       : "Location data isn’t available in the current web note record.";
     const header = noteFontValue(note.record, "header");
     const body = noteFontValue(note.record, "body");
-    $("about-header-font").value = header;
-    $("about-body-font").value = body;
-    const differsFromDefault = header !== state.appearance.headerFont || body !== state.appearance.bodyFont;
+    syncNoteFontChoices("about", "header", header);
+    syncNoteFontChoices("about", "body", body);
+    const differsFromDefault = boldHeaderFont(header) !== boldHeaderFont(state.appearance.headerFont) || body !== state.appearance.bodyFont;
     $("about-style-actions").hidden = !differsFromDefault;
     $("about-make-default").hidden = !differsFromDefault;
     $("about-style-undo").hidden = !differsFromDefault;
@@ -3536,8 +3603,8 @@
   function syncSettingsControls() {
     ["theme", "uiScale", "textSize", "margins", "tabs"].forEach(syncSettingGroup);
     $("settings-accent").value = state.appearance.accent;
-    $("settings-header-font").value = state.appearance.headerFont;
-    $("settings-body-font").value = state.appearance.bodyFont;
+    syncNoteFontChoices("settings", "header", state.appearance.headerFont);
+    syncNoteFontChoices("settings", "body", state.appearance.bodyFont);
     const noteSortOrder = $("note-sort-order");
     if (noteSortOrder) noteSortOrder.value = state.preferences.noteSortOrder;
     const name = $("settings-display-name");
@@ -5866,11 +5933,10 @@
     if (panel.hidden || $("about-note-panel").hidden) return;
     const runs = inspectorTextRuns(currentInspectorRange($("note-body")));
     $("about-formatting-hint").hidden = Boolean(runs.length);
-    const fontSelect = $("about-formatting-font");
     const fontRuns = inspectorStyleRuns(runs, "font");
     const fonts = new Set(fontRuns.map(inspectorFont));
-    fontSelect.disabled = !fontRuns.length || state.nativeSchema;
-    fontSelect.value = fonts.size > 1 ? "mixed" : fonts.values().next().value || "";
+    syncFontChoices($("about-formatting-font"), fonts.size === 1 ? fonts.values().next().value : null,
+      !fontRuns.length || state.nativeSchema);
     for (const button of panel.querySelectorAll("[data-inspector-format]")) {
       const style = button.dataset.inspectorFormat;
       const eligible = inspectorStyleRuns(runs, style);
@@ -14875,7 +14941,7 @@
     });
     $("note-actions-button").addEventListener("pointerdown", rememberInspectorSelection);
     $("about-formatting").addEventListener("mousedown", function (event) {
-      if (event.target.closest("[data-inspector-format]") && liveInspectorRange($("note-body"))) event.preventDefault();
+      if (event.target.closest("[data-inspector-format], #about-formatting-font button") && liveInspectorRange($("note-body"))) event.preventDefault();
     });
     $("about-formatting").addEventListener("click", function (event) {
       const button = event.target.closest("[data-inspector-format]");

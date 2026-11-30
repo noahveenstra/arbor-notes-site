@@ -33,10 +33,10 @@
   </style>
   <link rel="preload" href="./vendor/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./fonts.css?v=arb-271-averia">
-  <link rel="stylesheet" href="./styles.css?v=arb-272-onboarding">
-  <link rel="stylesheet" href="./ui.css?v=arb-272-onboarding">
+  <link rel="stylesheet" href="./styles.css?v=arb-271-font-controls">
+  <link rel="stylesheet" href="./ui.css?v=arb-271-font-controls">
   <link rel="stylesheet" href="./arbor-view.css">
-  <link rel="stylesheet" href="./settings.css?v=arb-271-averia">
+  <link rel="stylesheet" href="./settings.css?v=arb-271-font-controls">
   <link rel="stylesheet" href="./pwa.css?v=arb-270-ui-scale">
   <link rel="stylesheet" href="./shortcuts.css?v=arb-62-transparency-20261126-a">
   <script src="./cloudkit-config.js?v=arb-215-popup-20261128-b" data-required-global="ARBOR_CLOUDKIT_CONFIG"></script>
@@ -57,7 +57,7 @@
   <script src="./search-logic.js?v=arb-related-margin-20261125-a" data-required-global="ArborSearchLogic" defer></script>
   <script src="./note-sync.js?v=arb-214-remote-deletions-20261126-a" data-required-global="ArborNoteSync" defer></script>
   <script src="./launch-library.js?v=arb-214-save-conflict-20261126-a" data-required-global="ArborLaunchLibrary" defer></script>
-  <script src="./app-bootstrap.js?v=arb-272-onboarding" defer></script>
+  <script src="./app-bootstrap.js?v=arb-271-font-controls" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -381,11 +381,13 @@
           <section id="about-style" class="about-note-section" role="tabpanel" aria-labelledby="about-tab-style" hidden>
             <fieldset class="about-style-field">
               <legend>Header Font</legend>
-              <select class="about-font-select" id="about-header-font" aria-label="Header Font"></select>
+              <div class="about-font-options" id="about-header-font" role="radiogroup" aria-label="Header Font"></div>
+              <div class="about-font-options note-font-variants" id="about-header-font-variants" role="radiogroup" aria-label="Averia Serif Libre header variants" hidden></div>
             </fieldset>
             <fieldset class="about-style-field">
               <legend>Body Font</legend>
-              <select class="about-font-select" id="about-body-font" aria-label="Body Font"></select>
+              <div class="about-font-options" id="about-body-font" role="radiogroup" aria-label="Body Font"></div>
+              <div class="about-font-options note-font-variants" id="about-body-font-variants" role="radiogroup" aria-label="Averia Serif Libre body variants" hidden></div>
             </fieldset>
             <div class="about-style-actions" id="about-style-actions" hidden>
               <button class="about-make-default" id="about-make-default" type="button">Make default</button>
@@ -402,11 +404,8 @@
               <button type="button" data-inspector-format="code" aria-pressed="false" disabled><code aria-hidden="true">&lt;/&gt;</code><span>Inline code</span></button>
               <button type="button" data-inspector-format="highlight" aria-pressed="false" disabled><span class="about-formatting-swatch" aria-hidden="true"></span><span>Highlight</span></button>
             </div>
-            <label class="about-formatting-font" for="about-formatting-font">Font</label>
-            <select class="about-font-select" id="about-formatting-font" disabled>
-              <option value="">Use note font</option>
-              <option value="mixed" disabled>Mixed fonts</option>
-            </select>
+            <h3 class="about-formatting-font" id="about-formatting-font-label">Averia Serif Libre</h3>
+            <div class="about-font-options" id="about-formatting-font" role="radiogroup" aria-labelledby="about-formatting-font-label"></div>
             <button class="about-formatting-clear" type="button" data-inspector-format="clear" disabled>Clear Formatting</button>
           </section>
         </div>
@@ -688,11 +687,17 @@
             <div class="settings-card">
               <div class="settings-setting-row" data-setting-label="Header font" data-setting-search="header title typeface sans serif mono pixel font averia">
                 <div class="settings-setting-copy"><span id="settings-label-headerFont">Header font</span><small id="settings-help-headerFont">Used for note titles.</small></div>
-                <select id="settings-header-font" aria-labelledby="settings-label-headerFont" aria-describedby="settings-help-headerFont"></select>
+                <div class="settings-font-picker">
+                  <div class="settings-segment" id="settings-header-font" role="radiogroup" aria-labelledby="settings-label-headerFont" aria-describedby="settings-help-headerFont"></div>
+                  <div class="settings-segment note-font-variants" id="settings-header-font-variants" role="radiogroup" aria-label="Averia Serif Libre header variants" hidden></div>
+                </div>
               </div>
               <div class="settings-setting-row" data-setting-label="Body font" data-setting-search="body text typeface sans serif mono pixel font averia">
                 <div class="settings-setting-copy"><span id="settings-label-bodyFont">Body font</span><small id="settings-help-bodyFont">Used for note text.</small></div>
-                <select id="settings-body-font" aria-labelledby="settings-label-bodyFont" aria-describedby="settings-help-bodyFont"></select>
+                <div class="settings-font-picker">
+                  <div class="settings-segment" id="settings-body-font" role="radiogroup" aria-labelledby="settings-label-bodyFont" aria-describedby="settings-help-bodyFont"></div>
+                  <div class="settings-segment note-font-variants" id="settings-body-font-variants" role="radiogroup" aria-label="Averia Serif Libre body variants" hidden></div>
+                </div>
               </div>
               <div class="settings-setting-row" data-setting-label="Note text size" data-setting-search="font size text size smaller larger">
                 <div class="settings-setting-copy"><span id="settings-label-textSize">Note text size</span><small id="settings-help-textSize">Set the base size for note text.</small></div>

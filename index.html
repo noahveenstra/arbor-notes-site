@@ -33,10 +33,10 @@
   </style>
   <link rel="preload" href="./vendor/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./fonts.css?v=arb-271-averia">
-  <link rel="stylesheet" href="./styles.css?v=arb-272-tab-outline">
-  <link rel="stylesheet" href="./ui.css?v=arb-272-tab-outline">
+  <link rel="stylesheet" href="./styles.css?v=arb-276-formatting">
+  <link rel="stylesheet" href="./ui.css?v=arb-276-formatting">
   <link rel="stylesheet" href="./arbor-view.css">
-  <link rel="stylesheet" href="./settings.css?v=arb-271-font-controls">
+  <link rel="stylesheet" href="./settings.css?v=arb-276-formatting">
   <link rel="stylesheet" href="./pwa.css?v=arb-270-ui-scale">
   <link rel="stylesheet" href="./shortcuts.css?v=arb-62-transparency-20261126-a">
   <script src="./cloudkit-config.js?v=arb-215-popup-20261128-b" data-required-global="ARBOR_CLOUDKIT_CONFIG"></script>
@@ -49,7 +49,6 @@
   <script src="./keyboard-shortcut-sync.js?v=arb-179-shortcut-sync-20261124-a" data-required-global="ArborKeyboardShortcutSync" defer></script>
   <script src="./autocorrect.js?v=arb-275-auto-case" defer></script>
   <script src="./proofreading.js?v=arb-273-proofreading" defer></script>
-  <script src="./paragraph-proofreader.js?v=arb-115-selection-review-20261120-b" defer></script>
   <script src="./note-history.js?v=arb-136-restore-20261123-a" data-required-global="ArborNoteHistory" defer></script>
   <script src="./display-name.js?v=arb-212-startup-20261126-a" defer></script>
   <script src="./note-revisions.js?v=arb-display-name-20261125-a" defer></script>
@@ -57,7 +56,7 @@
   <script src="./search-logic.js?v=arb-related-margin-20261125-a" data-required-global="ArborSearchLogic" defer></script>
   <script src="./note-sync.js?v=arb-214-remote-deletions-20261126-a" data-required-global="ArborNoteSync" defer></script>
   <script src="./launch-library.js?v=arb-214-save-conflict-20261126-a" data-required-global="ArborLaunchLibrary" defer></script>
-  <script src="./app-bootstrap.js?v=arb-275-auto-case" defer></script>
+  <script src="./app-bootstrap.js?v=arb-276-formatting" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -465,21 +464,6 @@
     <div class="correction-options" id="correction-options"></div>
     <span class="shortcut-visually-hidden" id="correction-announcement" aria-live="polite" aria-atomic="true"></span>
   </div>
-  <div class="selection-review-surface" id="selection-review-surface">
-    <button class="selection-review-action" id="selection-review-action" type="button" aria-haspopup="dialog" aria-controls="selection-review-panel" hidden>Review selection</button>
-    <section class="selection-review-panel" id="selection-review-panel" role="dialog" aria-labelledby="selection-review-title" aria-describedby="selection-review-status" aria-hidden="true" hidden>
-      <header class="selection-review-header">
-        <h2 id="selection-review-title">Writing suggestions</h2>
-        <button class="selection-review-close" id="selection-review-close" type="button" aria-label="Close writing suggestions">×</button>
-      </header>
-      <p class="selection-review-status" id="selection-review-status" role="status" aria-live="polite">Choose Review selection to check this text.</p>
-      <div class="selection-review-results" id="selection-review-results"></div>
-      <footer class="selection-review-actions" id="selection-review-actions" hidden>
-        <button class="selection-review-accept-all" id="selection-review-accept-all" type="button" hidden>Accept All</button>
-      </footer>
-    </section>
-  </div>
-
   <dialog class="folder-dialog folder-create-dialog" id="folder-create-dialog" aria-labelledby="folder-create-title" aria-describedby="folder-create-location">
     <form id="folder-create-form" method="dialog">
       <h2 id="folder-create-title">New Folder</h2>

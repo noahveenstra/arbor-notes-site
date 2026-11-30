@@ -205,15 +205,9 @@
     capitalizationContextLastKey: "",
     capitalizationContextCache: new Map(),
     capitalizationContextTimeout: 0,
-    selectionReviewWorker: null,
-    selectionReviewRequestId: 0,
-    selectionReviewPending: null,
+    writingContextWorker: null,
     spellingContextRankRequestId: 0,
     spellingContextRankRequests: new Map(),
-    selectionReviewContext: null,
-    selectionReviewResult: null,
-    selectionReviewPositionFrame: 0,
-    selectionReviewApplying: false,
     proofreadingCorrections: new Map(),
     proofreadingIgnored: new Map(),
     proofreadingLearning: null,
@@ -3170,11 +3164,13 @@
   function applyAppearance() {
     const theme = appearanceTheme();
     state.appearance.theme = theme;
-    const scaleChanged = document.documentElement.dataset.uiScale !== state.appearance.uiScale;
+    const noteSize = state.appearance.bodySize + "px";
+    const titleSizeChanged = document.documentElement.dataset.uiScale !== state.appearance.uiScale ||
+      document.documentElement.style.getPropertyValue("--note-body-size") !== noteSize;
     document.documentElement.dataset.uiScale = state.appearance.uiScale;
     document.documentElement.dataset.accent = state.appearance.accent;
     document.documentElement.style.setProperty("--note-body-width", state.appearance.bodyWidth + "%");
-    document.documentElement.style.setProperty("--note-body-size", state.appearance.bodySize + "px");
+    document.documentElement.style.setProperty("--note-body-size", noteSize);
     applyFontVariables("header", "default", state.appearance.headerFont);
     applyFontVariables("body", "default", state.appearance.bodyFont);
     document.documentElement.dataset.defaultNoteHeaderFont = state.appearance.headerFont;
@@ -3184,7 +3180,7 @@
     else document.documentElement.setAttribute("data-theme", theme);
     applyThemeColor(theme);
     syncSettingsControls();
-    if (scaleChanged && state.editor) fitTitle();
+    if (titleSizeChanged && state.editor) fitTitle();
   }
 
   function noteFontValue(record, kind) {
@@ -5012,25 +5008,7 @@
     return { markdown: markdown, offsets: offsets };
   }
 
-  function normalizedInlineReviewBlock(block) {
-    const headingPrefix = /^H[1-3]$/.test(block.tagName) ? "#".repeat(Number(block.tagName[1])) + " " : "";
-    const serialized = inlineMarkdownWithOffsets(block, headingPrefix);
-    const innerStart = headingPrefix.length;
-    const inner = serialized.markdown.slice(innerStart);
-    const leading = inner.length - inner.trimStart().length;
-    const normalized = inner.trim();
-    const markdown = headingPrefix + normalized;
-    function toOffset(node, requestedOffset) {
-      const positions = serialized.offsets.get(node);
-      if (!positions) return null;
-      const index = Math.max(0, Math.min(positions.length - 1, Number(requestedOffset) || 0));
-      const raw = positions[index];
-      return Math.max(0, Math.min(markdown.length, raw < innerStart ? raw : innerStart + Math.max(0, Math.min(normalized.length, raw - innerStart - leading))));
-    }
-    return { markdown: markdown, toOffset: toOffset };
-  }
-
-  function listItemReviewBlock(body, item) {
+  function listItemMarkdownBlock(body, item) {
     const list = item && item.parentElement;
     if (!list || !["UL", "OL"].includes(list.tagName)) return null;
     const parts = bodyMarkdownParts(body);
@@ -5094,7 +5072,7 @@
       if (sourceLocal < 0 || sourceLocal > part.markdown.length) continue;
       if (part.node.tagName === "UL" || part.node.tagName === "OL") {
         for (const item of Array.from(part.node.children).filter(function (child) { return child.tagName === "LI"; })) {
-          const mapping = listItemReviewBlock(root, item);
+          const mapping = listItemMarkdownBlock(root, item);
           if (!mapping || sourceLocal < mapping.start - part.start || sourceLocal > mapping.start - part.start + mapping.markdown.length) continue;
           const serialized = inlineMarkdownWithOffsets(item, "");
           const walker = document.createTreeWalker(item, NodeFilter.SHOW_TEXT);
@@ -5151,81 +5129,6 @@
       if (target && target.scrollIntoView) target.scrollIntoView({ block: "center", behavior: "smooth" });
       return true;
     } catch (_) { return false; }
-  }
-
-  function selectionReviewContext() {
-    const body = $("note-body");
-    const selection = window.getSelection();
-    if (!body || !state.selectedRecordName || !selection || selection.isCollapsed || !selection.rangeCount) return null;
-    const range = selection.getRangeAt(0);
-    if (!body.contains(range.startContainer) || !body.contains(range.endContainer)) return null;
-    const startElement = range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentElement;
-    const endElement = range.endContainer.nodeType === Node.ELEMENT_NODE ? range.endContainer : range.endContainer.parentElement;
-    const startItem = startElement && startElement.closest ? startElement.closest("li") : null;
-    const endItem = endElement && endElement.closest ? endElement.closest("li") : null;
-    let block = null;
-    let mapped = null;
-    let paragraph = "";
-    let paragraphStart = 0;
-    if (startItem && startItem === endItem && body.contains(startItem)) {
-      block = startItem;
-      mapped = listItemReviewBlock(body, startItem);
-      paragraph = mapped && mapped.markdown;
-      paragraphStart = mapped ? mapped.start : 0;
-    } else {
-      let startBlock = startElement;
-      let endBlock = endElement;
-      while (startBlock && startBlock.parentElement !== body) startBlock = startBlock.parentElement;
-      while (endBlock && endBlock.parentElement !== body) endBlock = endBlock.parentElement;
-      if (!startBlock || startBlock !== endBlock || !["P", "DIV", "H1", "H2", "H3"].includes(startBlock.tagName)) return null;
-      block = startBlock;
-      const parts = bodyMarkdownParts(body);
-      const part = parts.parts.find(function (candidate) { return candidate.node === block; });
-      if (!part) return null;
-      mapped = normalizedInlineReviewBlock(block);
-      paragraph = mapped.markdown;
-      const expected = markdownForEditorBlock(block);
-      if (paragraph !== expected) return null;
-      paragraphStart = part.start;
-      mapped = {
-        markdown: paragraph,
-        toOffset: function (node, offset) {
-          const local = normalizedInlineReviewBlock(block).toOffset(node, offset);
-          return local == null ? null : part.start + local;
-        }
-      };
-    }
-    if (!mapped || !paragraph) return null;
-    const start = mapped.toOffset(range.startContainer, range.startOffset);
-    const end = mapped.toOffset(range.endContainer, range.endOffset);
-    const noteText = state.editor ? state.editor.getMarkdown() : "";
-    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end <= start || noteText.slice(start, end).length !== end - start) return null;
-    const plainStart = editorTextOffset(body, range.startContainer, range.startOffset);
-    const plainEnd = editorTextOffset(body, range.endContainer, range.endOffset);
-    const rect = range.getBoundingClientRect();
-    if (!rect || (!rect.width && !rect.height)) return null;
-    const paragraphEnd = paragraphStart + paragraph.length;
-    const isWholeParagraph = (block.tagName === "P" || block.tagName === "LI") && start === paragraphStart && end === paragraphEnd;
-    const contextBefore = noteText.slice(Math.max(0, paragraphStart - 500), paragraphStart);
-    const contextAfter = noteText.slice(paragraphEnd, paragraphEnd + 500);
-    const method = isWholeParagraph ? "suggestSentences" : "suggestSelection";
-    const payload = method === "suggestSentences"
-      ? { paragraph: paragraph, start: paragraphStart, contextBefore: contextBefore, contextAfter: contextAfter }
-      : { paragraph: paragraph, start: paragraphStart, selectionStart: start, selectionEnd: end, contextBefore: contextBefore, contextAfter: contextAfter };
-    return {
-      body: body,
-      recordName: state.selectedRecordName,
-      noteText: noteText,
-      paragraph: paragraph,
-      paragraphStart: paragraphStart,
-      selectionStart: start,
-      selectionEnd: end,
-      plainStart: plainStart,
-      plainEnd: plainEnd,
-      range: rect,
-      method: method,
-      payload: payload
-    };
   }
 
   function editorNodePath(root, node) {
@@ -5577,10 +5480,14 @@
   // Browsers otherwise inherit the preceding inline style when typing at
   // its right edge. This caret placeholder never becomes Markdown.
   function placeTypedPairCaret(formatted) {
+    placePlainTypingCaret(formatted.parentNode, formatted.nextSibling);
+  }
+
+  function placePlainTypingCaret(container, before) {
     const boundary = document.createElement("span");
     boundary.dataset.typingCaret = "";
     boundary.textContent = TYPING_CARET;
-    formatted.after(boundary);
+    container.insertBefore(boundary, before);
     window.getSelection().collapse(boundary.firstChild, 1);
   }
 
@@ -5904,19 +5811,50 @@
     return saved.range;
   }
 
-  function inspectorTextRuns(range) {
+  function editorTextRuns(range) {
     if (!range) return [];
     const root = range.commonAncestorContainer;
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const runs = [];
     for (let node = root.nodeType === Node.TEXT_NODE ? root : walker.nextNode(); node; node = walker.nextNode()) {
-      if (!range.intersectsNode(node) ||
-          node.parentElement.closest("a, pre, [contenteditable=false], [data-typing-caret], [data-arbor-duplicate-title-heading]")) continue;
+      if (!range.intersectsNode(node)) continue;
       const start = node === range.startContainer ? range.startOffset : 0;
       const end = node === range.endContainer ? range.endOffset : node.length;
       if (start < end) runs.push({ node, start, end });
     }
     return runs;
+  }
+
+  function inspectorTextRuns(range) {
+    return editorTextRuns(range).filter(({ node }) =>
+      !node.parentElement.closest("a, pre, [contenteditable=false], [data-typing-caret], [data-arbor-duplicate-title-heading]"));
+  }
+
+  function lineTextRuns({ node, start, end }) {
+    return Array.from(node.data.slice(start, end).matchAll(/[^\r\n]+/g), match => ({
+      node, start: start + match.index, end: start + match.index + match[0].length
+    }));
+  }
+
+  function paintEditorSelection() {
+    if (!window.CSS?.highlights || typeof Highlight !== "function") return;
+    const body = $("note-body");
+    const range = liveInspectorRange(body);
+    if (!range) {
+      body?.removeAttribute("data-text-selection");
+      CSS.highlights.delete("arbor-editor-selection");
+      return;
+    }
+    const highlight = new Highlight();
+    for (const { node, start, end } of editorTextRuns(range).flatMap(lineTextRuns)) {
+      const textRange = document.createRange();
+      textRange.setStart(node, start);
+      textRange.setEnd(node, end);
+      highlight.add(textRange);
+    }
+    body?.toggleAttribute("data-text-selection", highlight.size > 0);
+    if (highlight.size) CSS.highlights.set("arbor-editor-selection", highlight);
+    else CSS.highlights.delete("arbor-editor-selection");
   }
 
   function inspectorStyleRuns(runs, style) {
@@ -6116,6 +6054,39 @@
     scheduleSave();
   }
 
+  function resetHardReturnFormatting(body) {
+    const selection = window.getSelection();
+    if (!selection?.isCollapsed || !body.contains(selection.anchorNode)) return;
+    let block = editorBlockForNode(body, selection.anchorNode);
+    if (block === body || block.closest("pre, [contenteditable=false]")) return;
+    const quote = block.parentElement?.closest("blockquote");
+    const blockFormats = "blockquote, h1, h2, h3, h4, h5, h6";
+    const inlineFormats = INSPECTOR_INLINE_MARKS + ", mark, font, span[style]";
+    const previous = block.previousElementSibling;
+    const hasBlockStyle = block.matches("p[style], div[style], p[align], div[align]");
+    if (!quote && !hasBlockStyle && !block.matches(blockFormats) && !block.querySelector(inlineFormats) &&
+        !previous?.matches(blockFormats) && !previous?.querySelector(inlineFormats) &&
+        !["bold", "italic", "underline", "strikeThrough"].some(command => document.queryCommandState(command))) return;
+    if (quote && block.parentElement === quote) isolateInspectorBranch(block).replaceWith(block);
+    if (block.matches(blockFormats)) {
+      const paragraph = document.createElement("p");
+      paragraph.append(...block.childNodes);
+      block.replaceWith(paragraph);
+      block = paragraph;
+    } else if (block.matches("p, div")) {
+      block.removeAttribute("style");
+      block.removeAttribute("align");
+    }
+    const checklist = block.matches("li") && block.parentElement.dataset.checklist === "true";
+    const checkbox = checklist && block.querySelector('input[type="checkbox"]');
+    if (!block.textContent && !block.querySelector("img, a")) {
+      block.replaceChildren();
+      if (checkbox) block.append(checkbox);
+      block.append(document.createElement("br"));
+    }
+    placePlainTypingCaret(block, checkbox ? checkbox.nextSibling : block.firstChild);
+  }
+
   function createEditor(value) {
     inspectorSelection = null;
     cancelAutomaticSpellingContextRequests();
@@ -6130,6 +6101,7 @@
     const markdownTyping = trackMarkdownTyping(body);
     const onInput = function (event) {
       clearTypedPairCaret(body, false);
+      if (event.inputType === "insertParagraph" && !event.isComposing) resetHardReturnFormatting(body);
       // Some engines leave a bare break after Select All and Delete. Give
       // the empty editor the same paragraph structure as a new note.
       if (!event.isComposing && /^delete/.test(event.inputType) &&
@@ -6147,11 +6119,10 @@
       // fires input for that with no input data, but the serialized note did
       // not change. Keep real input events such as a trailing space: Markdown
       // omits that space, but proofreading needs its word boundary.
-      if (!autoCorrection && !acceptedSuggestion && !state.selectionReviewApplying &&
+      if (!autoCorrection && !acceptedSuggestion &&
           (state.proofreadingDomDepth > 0 || (event.isTrusted && event.data == null && editorTextUnchanged()))) return;
       if (!event.isComposing) discardStaleProofreadingMarks(body);
       cancelAutomaticSpellingContextRequests();
-      if (!state.selectionReviewApplying) closeSelectionReview(false);
       const history = autoCorrection
         ? { label: "Auto-correct", groupKey: null }
         : acceptedSuggestion
@@ -7126,7 +7097,7 @@
     const selectionStart = trigger.wordStart;
     const selectionEnd = selectionStart + trigger.word.length;
     if (!paragraph || paragraph.length > 5000 || paragraph.slice(selectionStart, selectionEnd) !== trigger.word) return;
-    const worker = ensureSelectionReviewWorker();
+    const worker = ensureWritingContextWorker();
     if (!worker) return;
     const requestId = ++state.spellingContextRankRequestId;
     const pending = {
@@ -7325,7 +7296,7 @@
         state.capitalizationContextRerun = true;
         return;
       }
-      const worker = ensureSelectionReviewWorker();
+      const worker = ensureWritingContextWorker();
       if (!worker) return;
       const requestId = ++state.capitalizationContextRequestId;
       const pending = Object.assign({}, context, { requestId: requestId, key: key });
@@ -7756,7 +7727,7 @@
       setSpellingContextStatus(entry, entry.contextRankStatus, entry.contextRankStatusKind);
       return;
     }
-    const worker = ensureSelectionReviewWorker();
+    const worker = ensureWritingContextWorker();
     if (!worker) {
       entry.contextRankState = "done";
       entry.contextRankStatus = "Local context ranking is unavailable; showing dictionary order.";
@@ -8200,59 +8171,15 @@
     }, true);
   }
 
-  function scheduleSelectionReviewPosition() {
-    if (state.selectionReviewPositionFrame) return;
-    state.selectionReviewPositionFrame = window.requestAnimationFrame(function () {
-      state.selectionReviewPositionFrame = 0;
-      updateSelectionReviewAction();
-    });
-  }
-
-  function setSelectionReviewPosition(element, rect, below) {
-    if (!element || !rect) return;
-    const margin = 10;
-    const body = document.body;
-    const bodyRect = body && body.getBoundingClientRect();
-    const scale = body && body.offsetWidth && bodyRect && bodyRect.width ? bodyRect.width / body.offsetWidth : 1;
-    const width = (element.offsetWidth || 180) * scale;
-    const height = (element.offsetHeight || 44) * scale;
-    const x = Math.max(margin + width / 2, Math.min(window.innerWidth - margin - width / 2, rect.left + rect.width / 2));
-    let y = below ? rect.bottom + 9 : rect.top - 9;
-    if (!below && y - height < margin) {
-      below = true;
-      y = rect.bottom + 9;
-    }
-    if (below && y + height > window.innerHeight - margin) y = Math.max(margin, rect.top - height - 9);
-    element.dataset.placement = below ? "bottom" : "top";
-    element.style.left = x / scale + "px";
-    element.style.top = y / scale + "px";
-  }
-
-  function updateSelectionReviewAction() {
-    const action = $("selection-review-action");
-    const panel = $("selection-review-panel");
-    if (!action || (panel && !panel.hidden)) return;
-    const context = selectionReviewContext();
-    if (!context) {
-      state.selectionReviewContext = null;
-      action.hidden = true;
-      return;
-    }
-    state.selectionReviewContext = context;
-    action.hidden = false;
-    setSelectionReviewPosition(action, context.range, false);
-  }
-
-  function ensureSelectionReviewWorker() {
-    if (!proofreadingDictionary || !window.ArborProofreading || !window.ArborParagraphProofreader) return null;
-    if (state.selectionReviewWorker) return state.selectionReviewWorker;
+  function ensureWritingContextWorker() {
+    if (!proofreadingDictionary || !window.ArborProofreading) return null;
+    if (state.writingContextWorker) return state.writingContextWorker;
     if (typeof Worker !== "function") return null;
     try {
       const worker = new Worker("./paragraph-proofreading-worker.js?v=arb-190-instant-launch-20261125-a", {
         type: "module",
         name: "arbor-on-device-paragraph-proofreading"
       });
-      worker.addEventListener("message", onSelectionReviewMessage);
       worker.addEventListener("message", onSpellingContextRankMessage);
       worker.addEventListener("message", onAutomaticSpellingContextMessage);
       worker.addEventListener("message", onCapitalizationContextMessage);
@@ -8261,11 +8188,6 @@
         window.clearTimeout(state.capitalizationContextTimeout);
         state.capitalizationContextPending = null;
         state.capitalizationContextRerun = false;
-        const pending = state.selectionReviewPending;
-        if (pending) {
-          state.selectionReviewPending = null;
-          showSelectionReviewMessage("Local writing review is unavailable in this browser.", "unavailable");
-        }
         const requests = Array.from(state.spellingContextRankRequests.values());
         state.spellingContextRankRequests.clear();
         requests.forEach(function (request) {
@@ -8282,370 +8204,11 @@
           }
         });
       });
-      state.selectionReviewWorker = worker;
+      state.writingContextWorker = worker;
       return worker;
     } catch (_) {
       return null;
     }
-  }
-
-  function openSelectionReview() {
-    const context = state.selectionReviewContext || selectionReviewContext();
-    const panel = $("selection-review-panel");
-    if (!context || !panel) return;
-    state.selectionReviewContext = context;
-    state.selectionReviewResult = null;
-    state.selectionReviewPending = Object.assign({}, context, {
-      requestId: ++state.selectionReviewRequestId,
-      paragraphLength: context.paragraph.length
-    });
-    const pending = state.selectionReviewPending;
-    const action = $("selection-review-action");
-    if (action) action.hidden = true;
-    panel.hidden = false;
-    panel.setAttribute("aria-hidden", "false");
-    panel.classList.remove("is-open");
-    $("selection-review-results").replaceChildren();
-    $("selection-review-actions").hidden = true;
-    $("selection-review-status").textContent = "Loading local writing review. First use may download about 97 MB; note text stays in your browser.";
-    setSelectionReviewPosition(panel, context.range, true);
-    window.requestAnimationFrame(function () {
-      panel.classList.add("is-open");
-      $("selection-review-close").focus({ preventScroll: true });
-    });
-    const worker = ensureSelectionReviewWorker();
-    if (!worker) {
-      state.selectionReviewPending = null;
-      showSelectionReviewMessage("Local writing review is unavailable in this browser.", "unavailable");
-      return;
-    }
-    try {
-      worker.postMessage({
-        type: "suggestion-review",
-        requestId: pending.requestId,
-        method: pending.method,
-        payload: pending.payload
-      });
-    } catch (_) {
-      state.selectionReviewPending = null;
-      showSelectionReviewMessage("Local writing review couldn’t start. Try again.", "unavailable");
-    }
-  }
-
-  function selectionReviewUnavailableMessage(reason) {
-    if (reason === "input-too-long") return "This selection is too long for one local review.";
-    if (reason === "multiple-paragraphs") return "Select one paragraph at a time.";
-    if (reason === "model-unavailable" || reason === "local-model-unavailable" || reason === "inference-failed") return "Local writing review isn’t ready in this browser.";
-    if (reason === "unsafe-structure-change") return "No safe suggestion was available for this text.";
-    return "Local writing review couldn’t complete. Try again.";
-  }
-
-  function showSelectionReviewMessage(message, kind) {
-    const panel = $("selection-review-panel");
-    const status = $("selection-review-status");
-    if (!panel || !status) return;
-    status.textContent = message;
-    status.dataset.state = kind || "info";
-    $("selection-review-results").replaceChildren();
-    $("selection-review-actions").hidden = true;
-  }
-
-  function onSelectionReviewMessage(event) {
-    const message = event.data || {};
-    const pending = state.selectionReviewPending;
-    if (!pending || message.requestId !== pending.requestId || pending.requestId !== state.selectionReviewRequestId) return;
-    if (message.type === "suggestion-review-progress") {
-      const progress = message.progress || {};
-      if (progress.phase === "download" && Number(progress.total) > 0) {
-        const percent = Math.max(0, Math.min(100, Math.round(Number(progress.loaded) / Number(progress.total) * 100)));
-        const file = typeof progress.file === "string" ? progress.file.split("/").pop() : "model asset";
-        showSelectionReviewMessage("Downloading local review asset · " + file + " · " + percent + "%", "loading");
-      } else if (progress.phase === "model") showSelectionReviewMessage("Loading the local writing model…", "loading");
-      else if (progress.phase === "tokenizer") showSelectionReviewMessage("Loading the local writing tokenizer…", "loading");
-      else showSelectionReviewMessage("Preparing local writing review…", "loading");
-      return;
-    }
-    if (message.type !== "suggestion-review-result") return;
-    const body = $("note-body");
-    if (state.selectedRecordName !== pending.recordName || body !== pending.body || !state.editor || state.editor.getMarkdown() !== pending.noteText) {
-      state.selectionReviewPending = null;
-      showSelectionReviewMessage("This note changed during review. Select the text again to review it.", "stale");
-      return;
-    }
-    state.selectionReviewPending = pending;
-    state.selectionReviewResult = message.result || { status: "unavailable", reason: "malformed-result" };
-    renderSelectionReviewResult();
-  }
-
-  function selectionReviewEntries(result) {
-    if (!result) return [];
-    if (Array.isArray(result.suggestions)) return result.suggestions;
-    if (result.status === "suggestion") return [result.suggestion || result];
-    return [];
-  }
-
-  function appendSelectionReviewEntry(container, entry, index, label) {
-    const row = document.createElement("article");
-    row.className = "selection-review-entry";
-    const heading = document.createElement("h3");
-    heading.className = "selection-review-entry-label";
-    heading.textContent = label || "Suggested change";
-    const source = document.createElement("p");
-    source.className = "selection-review-original";
-    source.textContent = entry.original;
-    const replacement = document.createElement("p");
-    replacement.className = "selection-review-replacement";
-    replacement.textContent = entry.replacement;
-    const accept = document.createElement("button");
-    accept.className = "selection-review-accept";
-    accept.type = "button";
-    accept.dataset.reviewAccept = String(index);
-    accept.textContent = label === "Full sentence suggestion" ? "Accept sentence" : label === "Full fragment suggestion" ? "Accept fragment" : "Accept";
-    row.append(heading, source, replacement, accept);
-    container.appendChild(row);
-  }
-
-  function renderSelectionReviewResult() {
-    const result = state.selectionReviewResult;
-    const pending = state.selectionReviewPending;
-    const panel = $("selection-review-panel");
-    const status = $("selection-review-status");
-    const results = $("selection-review-results");
-    const actions = $("selection-review-actions");
-    const acceptAll = $("selection-review-accept-all");
-    if (!result || !pending || !panel) return;
-    results.replaceChildren();
-    status.dataset.state = result.status;
-    if (result.status === "unavailable") {
-      showSelectionReviewMessage(selectionReviewUnavailableMessage(result.reason), "unavailable");
-      return;
-    }
-    if (result.status === "no-suggestion") {
-      showSelectionReviewMessage("No changes suggested for this selection.", "no-suggestion");
-      return;
-    }
-    const entries = selectionReviewEntries(result);
-    if (!entries.length && !result.paragraphSuggestion) {
-      showSelectionReviewMessage("No changes suggested for this selection.", "no-suggestion");
-      return;
-    }
-    if (pending.method === "suggestSentences") status.textContent = "Review each sentence. Accept All applies the paragraph suggestion.";
-    else if (result.scope === "selection") status.textContent = "Suggested changes in the selected text.";
-    else status.textContent = "Review this suggestion before accepting it.";
-    entries.forEach(function (entry, index) {
-      appendSelectionReviewEntry(results, entry, index, pending.method === "suggestSentences" ? "Sentence " + (index + 1) : "Suggested change");
-    });
-    if (result.scope === "selection" && result.fragmentSuggestion) {
-      appendSelectionReviewEntry(results, result.fragmentSuggestion, entries.length, "Full fragment suggestion");
-    }
-    if (result.scope === "selection" && result.sentenceSuggestion) {
-      appendSelectionReviewEntry(results, result.sentenceSuggestion, entries.length + (result.fragmentSuggestion ? 1 : 0), "Full sentence suggestion");
-    }
-    const hasAcceptAll = Boolean(result.paragraphSuggestion) || entries.length > 1;
-    actions.hidden = false;
-    acceptAll.hidden = !hasAcceptAll;
-  }
-
-  function applySelectionReviewMarkdown(nextNoteText, pending, replacement) {
-    const body = $("note-body");
-    if (!body || body !== pending.body || !state.editor || state.editor.getMarkdown() !== pending.noteText) return false;
-    renderEditableMarkdown(body, nextNoteText);
-    syncDuplicateTitleHeading(body, $("note-title") && $("note-title").value);
-    state.selectionReviewApplying = true;
-    body.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertReplacementText", data: replacement || null }));
-    state.selectionReviewApplying = false;
-    const replacementElement = document.createElement("div");
-    replacementElement.innerHTML = markdownHTML(replacement || "");
-    const caretOffset = Math.min(body.textContent.length, pending.plainStart + replacementElement.textContent.length);
-    const point = editorPointAtTextOffset(body, caretOffset);
-    try {
-      const range = document.createRange();
-      range.setStart(point.node, point.offset);
-      range.collapse(true);
-      const selection = window.getSelection();
-      selection.removeAllRanges();
-      selection.addRange(range);
-      body.focus({ preventScroll: true });
-    } catch (_) {}
-    return true;
-  }
-
-  function updateSelectionReviewAfterAccept(entry, nextNoteText) {
-    const pending = state.selectionReviewPending;
-    const result = state.selectionReviewResult;
-    if (!pending || !result) return false;
-    const delta = entry.replacement.length - (entry.end - entry.start);
-    pending.paragraphLength += delta;
-    pending.noteText = nextNoteText;
-    pending.paragraph = nextNoteText.slice(pending.paragraphStart, pending.paragraphStart + pending.paragraphLength);
-    const remaining = selectionReviewEntries(result).filter(function (candidate) { return candidate !== entry; }).filter(function (candidate) {
-      if (candidate.start < entry.end && candidate.end > entry.start) return false;
-      if (candidate.start >= entry.end) { candidate.start += delta; candidate.end += delta; }
-      return true;
-    });
-    if (!remaining.length) {
-      state.selectionReviewResult = { status: "no-suggestion", reason: "accepted" };
-      showSelectionReviewMessage("Suggestion accepted.", "accepted");
-      return true;
-    }
-    const nextResult = Object.assign({}, result, { suggestions: remaining });
-    if (result.paragraphSuggestion) {
-      let combined = nextNoteText;
-      const sorted = remaining.slice().sort(function (left, right) { return right.start - left.start; });
-      for (const suggestion of sorted) {
-        combined = applySelectionReviewSuggestion(combined, suggestion);
-        if (combined == null) break;
-      }
-      if (combined != null) {
-        const end = pending.paragraphStart + pending.paragraphLength;
-        const deltaAfterRemaining = sorted.reduce(function (sum, suggestion) { return sum + suggestion.replacement.length - (suggestion.end - suggestion.start); }, 0);
-        nextResult.paragraphSuggestion = {
-          status: "suggestion",
-          original: pending.paragraph,
-          replacement: combined.slice(pending.paragraphStart, end + deltaAfterRemaining),
-          start: pending.paragraphStart,
-          end: end
-        };
-      } else delete nextResult.paragraphSuggestion;
-    } else delete nextResult.paragraphSuggestion;
-    if (result.fragmentSuggestion) delete nextResult.fragmentSuggestion;
-    if (result.sentenceSuggestion) delete nextResult.sentenceSuggestion;
-    state.selectionReviewResult = nextResult;
-    renderSelectionReviewResult();
-    return true;
-  }
-
-  function applySelectionReviewSuggestion(noteText, suggestion) {
-    const proofreader = window.ArborParagraphProofreader;
-    if (!proofreader || !suggestion) return null;
-    const range = { start: suggestion.start, end: suggestion.end };
-    if (typeof proofreader.applyAcceptedTextSuggestion === "function") {
-      return proofreader.applyAcceptedTextSuggestion(noteText, range, suggestion);
-    }
-    if (typeof proofreader.applyAcceptedParagraphSuggestion === "function") {
-      return proofreader.applyAcceptedParagraphSuggestion(noteText, range, Object.assign({ status: "suggestion" }, suggestion));
-    }
-    return null;
-  }
-
-  function acceptSelectionReviewEntry(index) {
-    const pending = state.selectionReviewPending;
-    const result = state.selectionReviewResult;
-    const entries = selectionReviewEntries(result);
-    let entry = entries[index];
-    if (!entry && result && result.scope === "selection") {
-      const alternatives = [result.fragmentSuggestion, result.sentenceSuggestion].filter(Boolean);
-      entry = alternatives[index - entries.length];
-    }
-    if (!pending || !entry || !window.ArborParagraphProofreader) return;
-    const current = state.editor && state.editor.getMarkdown();
-    if (current !== pending.noteText) {
-      state.selectionReviewPending = null;
-      showSelectionReviewMessage("This note changed during review. Select the text again to review it.", "stale");
-      return;
-    }
-    const next = applySelectionReviewSuggestion(current, entry);
-    if (next == null) {
-      showSelectionReviewMessage("This suggestion no longer matches the note. Review the text again.", "stale");
-      return;
-    }
-    if (!applySelectionReviewMarkdown(next, pending, entry.replacement)) {
-      showSelectionReviewMessage("This suggestion no longer matches the note. Review the text again.", "stale");
-      return;
-    }
-    if (entry === result.fragmentSuggestion || entry === result.sentenceSuggestion) {
-      state.selectionReviewPending = null;
-      closeSelectionReview(false);
-      return;
-    }
-    updateSelectionReviewAfterAccept(entry, next);
-  }
-
-  function acceptAllSelectionReview() {
-    const pending = state.selectionReviewPending;
-    const result = state.selectionReviewResult;
-    if (!pending || !result || !window.ArborParagraphProofreader) return;
-    const current = state.editor && state.editor.getMarkdown();
-    if (current !== pending.noteText) {
-      state.selectionReviewPending = null;
-      showSelectionReviewMessage("This note changed during review. Select the text again to review it.", "stale");
-      return;
-    }
-    let next = current;
-    let replacement = "";
-    if (result.paragraphSuggestion) {
-      const suggestion = result.paragraphSuggestion;
-      next = applySelectionReviewSuggestion(current, suggestion);
-      replacement = suggestion.replacement;
-    } else {
-      const entries = selectionReviewEntries(result).slice().sort(function (left, right) { return right.start - left.start; });
-      for (const suggestion of entries) {
-        next = applySelectionReviewSuggestion(next, suggestion);
-        if (next == null) break;
-      }
-      replacement = entries.map(function (suggestion) { return suggestion.replacement; }).join(" ");
-    }
-    if (next == null || next === current) {
-      showSelectionReviewMessage("This suggestion no longer matches the note. Review the text again.", "stale");
-      return;
-    }
-    if (!applySelectionReviewMarkdown(next, pending, replacement)) {
-      showSelectionReviewMessage("This suggestion no longer matches the note. Review the text again.", "stale");
-      return;
-    }
-    state.selectionReviewPending = null;
-    closeSelectionReview(false, true);
-  }
-
-  function closeSelectionReview(restoreFocus, immediate) {
-    const action = $("selection-review-action");
-    const panel = $("selection-review-panel");
-    if (!panel || panel.hidden) {
-      if (action) action.hidden = true;
-      state.selectionReviewContext = null;
-      state.selectionReviewResult = null;
-      return;
-    }
-    state.selectionReviewRequestId += 1;
-    state.selectionReviewPending = null;
-    state.selectionReviewResult = null;
-    panel.classList.remove("is-open");
-    panel.setAttribute("aria-hidden", "true");
-    if (immediate) panel.hidden = true;
-    else window.setTimeout(function () { if (!panel.classList.contains("is-open")) panel.hidden = true; }, 140);
-    if (action) action.hidden = true;
-    if (restoreFocus) {
-      const body = $("note-body");
-      if (body) body.focus({ preventScroll: true });
-    }
-    state.selectionReviewContext = null;
-  }
-
-  function bindSelectionReview() {
-    const action = $("selection-review-action");
-    const panel = $("selection-review-panel");
-    if (!action || !panel) return;
-    action.addEventListener("pointerdown", function (event) { event.preventDefault(); });
-    action.addEventListener("click", openSelectionReview);
-    $("selection-review-close").addEventListener("click", function () { closeSelectionReview(true); });
-    $("selection-review-accept-all").addEventListener("click", acceptAllSelectionReview);
-    panel.addEventListener("click", function (event) {
-      const accept = event.target.closest("[data-review-accept]");
-      if (accept) acceptSelectionReviewEntry(Number(accept.dataset.reviewAccept));
-    });
-    document.addEventListener("selectionchange", scheduleSelectionReviewPosition);
-    document.addEventListener("scroll", scheduleSelectionReviewPosition, true);
-    window.addEventListener("resize", scheduleSelectionReviewPosition);
-    document.addEventListener("pointerdown", function (event) {
-      if (event.target.closest("#selection-review-panel, #selection-review-action")) return;
-      if (panel.hidden) return;
-      closeSelectionReview(false);
-    });
-    document.addEventListener("keydown", function (event) {
-      if (panel.hidden || event.key !== "Escape") return;
-      event.preventDefault();
-      closeSelectionReview(true);
-    }, true);
   }
 
   function noteEditInProgress(recordName) {
@@ -8729,7 +8292,6 @@
     state.capitalizationContextPending = null;
     state.capitalizationContextRerun = false;
     closeCorrectionPopover(false);
-    closeSelectionReview(false, true);
     const workspace = $("note-workspace");
     const empty = $("empty-state");
     if (!note) {
@@ -14966,7 +14528,6 @@
     window.addEventListener("blur", releaseSearchPress);
 
     bindCorrectionPopover();
-    bindSelectionReview();
     wireWelcomeControls();
     document.addEventListener("keydown", function (event) {
       if (event.key === "Tab" || event.metaKey || event.ctrlKey || event.altKey || !isTypingTarget(event.target)) {
@@ -14994,6 +14555,7 @@
       setAboutTab(ABOUT_TABS[next], true);
     });
     document.addEventListener("selectionchange", function () {
+      paintEditorSelection();
       rememberInspectorSelection();
       syncAboutFormatting();
     });

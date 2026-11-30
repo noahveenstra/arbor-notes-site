@@ -384,7 +384,7 @@ body.settings-open { overflow: hidden; }
 .settings-note-preview h2 {
   margin-block-end: var(--space-2);
   font-synthesis: weight;
-  font: var(--note-header-style-default, normal) 700 var(--text-title2-size)/1.25 var(--note-header-font-default, var(--font-sans));
+  font: var(--note-header-style-default, normal) 700 calc(var(--note-body-size) * 22 / 18)/1.25 var(--note-header-font-default, var(--font-sans));
 }
 
 .settings-note-preview p {

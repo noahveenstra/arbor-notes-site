@@ -34,6 +34,8 @@
   const ARBORS_BETA_PREFIX = "arbor.web.arbors-beta.v1.";
   let arborsBeta;
   let arborsBetaModule;
+  let arborsSyncModule;
+  let arborsSavedSync;
   let arborsOptInScope = "";
   const state = {
     container: null,
@@ -529,6 +531,7 @@
   function discardInMemoryLibrary() {
     arborsOptInScope = "";
     arborsBeta?.reset();
+    stopSavedArborSync();
     clearCapture();
     window.clearInterval(state.realtimeSyncTimer);
     state.realtimeSyncTimer = null;
@@ -2856,7 +2859,7 @@
           : (state.notes.length ? "Refreshing your notes…" : "Loading your notes…");
       } else emptyStateCopy.textContent = "Choose a note to read it.";
     }
-    const showingAllNotes = !state.searchPage && !state.showingArchive && state.selectedFolder === "";
+    const showingAllNotes = !frame.classList.contains("is-arbors-open") && !state.searchPage && !state.showingArchive && state.selectedFolder === "";
     $("all-notes-button").classList.toggle("is-selected", showingAllNotes);
     $("all-notes-button").classList.toggle("is-active", showingAllNotes);
     if (showingAllNotes) $("all-notes-button").setAttribute("aria-current", "page");
@@ -4378,6 +4381,7 @@
   }
 
   function openExpandedSearch(query) {
+    arborsBeta?.leave();
     const text = String(query || "").trim();
     state.noteSelectionNavigationRevision += 1;
     state.showingArchive = false;
@@ -13761,7 +13765,9 @@
     const isDrawerLayout = overlayNavigation.matches;
     const sidebar = $("sidebar");
     const scrim = $("mobile-sidebar-scrim");
-    const trigger = $("mobile-menu-button");
+    const notesTrigger = $("mobile-menu-button");
+    const arborsTrigger = $("arbors-workspace").querySelector(".arbors-beta-menu");
+    const trigger = frame.classList.contains("is-arbors-open") ? arborsTrigger : notesTrigger;
     frame.classList.toggle("mobile-sidebar-open", expanded);
     frame.classList.toggle("sidebar-open", expanded);
     if (sidebar) sidebar.inert = isDrawerLayout && !expanded;
@@ -13769,9 +13775,9 @@
       scrim.inert = !isDrawerLayout || !expanded;
       scrim.setAttribute("aria-hidden", String(!isDrawerLayout || !expanded));
     }
-    if (trigger) {
-      trigger.setAttribute("aria-expanded", String(isDrawerLayout && expanded));
-      trigger.setAttribute("aria-label", isDrawerLayout && expanded ? "Close navigation" : "Open navigation");
+    for (const button of [notesTrigger, arborsTrigger]) {
+      button.setAttribute("aria-expanded", String(isDrawerLayout && expanded));
+      button.setAttribute("aria-label", isDrawerLayout && expanded ? "Close navigation" : "Open navigation");
     }
     if (!isDrawerLayout) return;
     updateSidebarBrand(expanded, expanded ? "Close navigation" : "Open navigation");
@@ -15056,6 +15062,12 @@
     });
     $("mobile-sidebar-scrim").addEventListener("click", closeMobileNavigation);
     $("arbors-beta-launch").addEventListener("click", openArborsBeta);
+    $("arbors-workspace").querySelector(".arbors-beta-menu").addEventListener("click", function () {
+      setMobileNavigationOpen(!frame.classList.contains("sidebar-open"));
+    });
+    $("sidebar").addEventListener("click", function (event) {
+      if (event.target.closest("#all-notes-button, #archive-notes-button, .folder-row")) arborsBeta?.leave();
+    }, true);
     $("settings-arbors-beta").addEventListener("change", function () {
       const scope = arborsBetaScope();
       if (scope) {
@@ -15547,7 +15559,10 @@
     $("arbors-beta-launch").hidden = !enabled;
     $("settings-arbors-beta").checked = enabled;
     if (enabled) arborsBeta?.syncSourceReturn();
-    else arborsBeta?.reset();
+    else {
+      arborsBeta?.reset();
+      stopSavedArborSync();
+    }
   }
 
   function isActiveArborNote(recordName) {
@@ -15610,6 +15625,70 @@
     return resolved.resolutionStatus === "resolved" && selectSearchPassage(resolved);
   }
 
+  function stopSavedArborSync() {
+    arborsSavedSync?.dispose();
+    arborsSavedSync = null;
+    state.arborSyncStatus = null;
+  }
+
+  function setArborsWorkspaceVisible(visible) {
+    frame.classList.toggle("is-arbors-open", visible);
+    const launch = $("arbors-beta-launch");
+    launch.classList.toggle("is-selected", visible);
+    if (visible) {
+      launch.setAttribute("aria-current", "page");
+      $("all-notes-button").classList.remove("is-active", "is-selected");
+      $("all-notes-button").removeAttribute("aria-current");
+    } else launch.removeAttribute("aria-current");
+  }
+
+  async function savedArborContext() {
+    const session = state.accountSession;
+    const accountId = state.demo ? "sample-preview" : state.connectionUserID;
+    if (!arborsBetaEnabled() || !accountId) return null;
+    if (!state.demo && state.database && state.arborCloudKitTransport && arborsSavedSync?.accountId !== accountId) {
+      try {
+        arborsSyncModule ||= import("./arbor-cloudkit-sync.mjs");
+        const { createArborStateSync } = await arborsSyncModule;
+        if (session !== state.accountSession || !arborsBetaEnabled() || accountId !== state.connectionUserID) return null;
+        if (arborsSavedSync?.accountId !== accountId) {
+          stopSavedArborSync();
+          const transport = state.arborCloudKitTransport;
+          const client = new window.ArborCloudKitWebServices.CloudKitEncryptedWebServices({
+            containerIdentifier: config.containerIdentifier,
+            environment: config.environment || "development",
+            apiToken: String(config.apiToken || ""),
+            authTokenStore: transport.authTokenStore,
+            fetchImpl: transport.fetch
+          });
+          arborsSavedSync = createArborStateSync({
+            storage: window.localStorage,
+            accountId, client,
+            isCurrent: () => accountSessionCurrent(session) && arborsBetaEnabled(),
+            onStatus(status) {
+              state.arborSyncStatus = status;
+              document.dispatchEvent(new CustomEvent("arbor:sync-status-changed", { detail: status }));
+            },
+            onState() { document.dispatchEvent(new Event("arbor:state-sync-updated")); }
+          });
+          arborsSavedSync.start();
+        }
+      } catch (_) {
+        arborsSyncModule = null;
+        state.arborSyncStatus = { status: "error", message: "Saved Arbors are available in this browser. iCloud sync couldn’t start." };
+      }
+    }
+    if (session !== state.accountSession || !arborsBetaEnabled()) return null;
+    const notes = [];
+    for (const note of state.notes) {
+      if (!isActiveArborNote(note.recordName)) continue;
+      const source = readArborNote(note);
+      if (!source) continue;
+      notes.push({ ...source, recordName: source.noteId, bodyAvailable: true, modifiedAt: note.modifiedAt, path: note.path });
+    }
+    return { accountId, session, ready: true, demo: state.demo, notes };
+  }
+
   async function openArborsBeta() {
     if (!arborsBetaEnabled()) return;
     const session = state.accountSession;
@@ -15618,7 +15697,15 @@
       const { mountArborsBeta } = await arborsBetaModule;
       if (session !== state.accountSession || !arborsBetaEnabled()) return;
       arborsBeta ||= mountArborsBeta({
-        dialog: $("arbors-beta-dialog"),
+        workspace: $("arbors-workspace"),
+        onVisibility: setArborsWorkspaceVisible,
+        savedAPI: {
+          getArborContext: savedArborContext,
+          isActive: isActiveArborNote,
+          getArborStateStore: context => arborsSavedSync?.accountId === context.accountId && context.session === state.accountSession
+            ? arborsSavedSync.store : null,
+          getArborSyncStatus: () => state.arborSyncStatus
+        },
         launch: $("arbors-beta-launch"),
         returnButton: $("arbors-beta-return"),
         isEnabled: arborsBetaEnabled,
@@ -15629,6 +15716,11 @@
         openSource: openArborSource
       });
       closeMobileNavigation();
+      if (state.searchPage) {
+        state.searchPage = false;
+        frame.classList.remove("is-search-expanded");
+        renderAll();
+      }
       arborsBeta.open();
     } catch (_) {
       arborsBetaModule = null;

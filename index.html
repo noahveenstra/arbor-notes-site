@@ -34,7 +34,8 @@
   <link rel="preload" href="./vendor/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./fonts.css?v=arb-21-109-geist-fonts-20261120-a">
   <link rel="stylesheet" href="./styles.css?v=arb-215-popup-20261128-b">
-  <link rel="stylesheet" href="./ui.css?v=arb-178-arbors-beta">
+  <link rel="stylesheet" href="./ui.css?v=arb-267-workspace">
+  <link rel="stylesheet" href="./arbor-view.css">
   <link rel="stylesheet" href="./pwa.css?v=arb-94-update-action-20261119-a">
   <link rel="stylesheet" href="./shortcuts.css?v=arb-62-transparency-20261126-a">
   <script src="./cloudkit-config.js?v=arb-215-popup-20261128-b" data-required-global="ARBOR_CLOUDKIT_CONFIG"></script>
@@ -55,7 +56,7 @@
   <script src="./search-logic.js?v=arb-related-margin-20261125-a" data-required-global="ArborSearchLogic" defer></script>
   <script src="./note-sync.js?v=arb-214-remote-deletions-20261126-a" data-required-global="ArborNoteSync" defer></script>
   <script src="./launch-library.js?v=arb-214-save-conflict-20261126-a" data-required-global="ArborLaunchLibrary" defer></script>
-  <script src="./app-bootstrap.js?v=arb-178-arbors-beta" defer></script>
+  <script src="./app-bootstrap.js?v=arb-267-workspace" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -124,7 +125,7 @@ Try replacing this example with something you want to remember.</textarea>
           <span>Search</span>
         </button>
 
-        <button class="all-notes-link nav-row" id="arbors-beta-launch" type="button" aria-haspopup="dialog" aria-controls="arbors-beta-dialog" title="Arbors Beta" hidden>
+        <button class="all-notes-link nav-row" id="arbors-beta-launch" type="button" aria-controls="arbors-workspace" title="Arbors Beta" hidden>
           <svg class="search-nav-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4m0 8 5-4m-5 2L5 6"/><circle cx="10" cy="4" r="1.3"/><circle cx="15" cy="8" r="1.3"/><circle cx="5" cy="6" r="1.3"/></svg>
           <span>Arbors <small class="arbors-beta-label">Beta</small></span>
         </button>
@@ -168,6 +169,29 @@ Try replacing this example with something you want to remember.</textarea>
       <div class="list-message list-empty" id="list-message" role="status" aria-live="polite" hidden><span id="list-message-text"></span><button class="list-message-retry" id="list-message-retry" type="button" hidden>Try again</button></div>
     </section>
     <div class="pane-resizer list-resizer" id="list-resizer" role="separator" aria-controls="list-panel" aria-description="Use the arrow keys to resize. Double-click or press Enter to reset." aria-orientation="vertical" aria-label="Resize note list" aria-valuemin="240" aria-valuemax="620" aria-valuenow="340" tabindex="0"></div>
+
+    <section class="arbors-beta" id="arbors-workspace" aria-label="Arbors workspace" hidden>
+      <header class="arbors-beta-header">
+        <button class="arbors-beta-menu" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Open navigation">☰</button>
+        <nav aria-label="Arbors views">
+          <button class="arbors-beta-discover" type="button" aria-pressed="true">Suggested topics</button>
+          <button class="arbors-beta-saved" type="button" aria-pressed="false">Saved Arbors</button>
+        </nav>
+        <span class="arbors-beta-label">Beta</span>
+      </header>
+      <div class="arbors-beta-page">
+        <button class="arbors-beta-back" type="button" hidden>All topics</button>
+        <h1 id="arbors-beta-title" tabindex="-1">Arbors</h1>
+        <div class="arbors-beta-content"></div>
+      </div>
+      <section class="arbor-view-panel" id="arbor-view-panel" aria-label="Saved Arbors" hidden>
+        <aside class="arbor-view-navigation" data-arbor-nav aria-label="Arbor outline"></aside>
+        <div class="arbor-view-reading-area">
+          <div class="arbor-view-content" data-arbor-content tabindex="-1"></div>
+          <div class="arbor-view-status" data-arbor-status role="status" aria-live="polite"></div>
+        </div>
+      </section>
+    </section>
 
     <main class="editor-panel" id="note-pane">
       <div class="note-editor-column" id="note-editor-column">
@@ -327,17 +351,6 @@ Try replacing this example with something you want to remember.</textarea>
     </div>
     <div class="note-folder-submenu folder-move-submenu" id="folder-move-submenu" role="menu" aria-label="Move folder to" aria-hidden="true" hidden inert></div>
   </div>
-  <dialog class="arbors-beta" id="arbors-beta-dialog" aria-labelledby="arbors-beta-title">
-    <header class="arbors-beta-header">
-      <button class="arbors-beta-back" type="button" hidden>All topics</button>
-      <span class="arbors-beta-label">Beta</span>
-      <button class="arbors-beta-close" type="button" aria-label="Close Arbors">Close</button>
-    </header>
-    <div class="arbors-beta-page">
-      <h1 id="arbors-beta-title" tabindex="-1">Arbors</h1>
-      <div class="arbors-beta-content"></div>
-    </div>
-  </dialog>
   <div class="correction-popover" id="correction-popover" data-placement="top" role="group" aria-label="Writing suggestions" hidden>
     <div class="correction-actions" id="correction-actions">
       <button class="correction-add-dictionary" id="correction-add-dictionary" type="button" hidden>Add to dictionary</button>
@@ -494,7 +507,7 @@ Try replacing this example with something you want to remember.</textarea>
             <h3>Arbors</h3>
             <div class="settings-card">
               <label class="settings-toggle-row" data-setting-label="Arbors Beta" data-setting-search="arbors beta topics active notes" for="settings-arbors-beta">
-                <span><strong>Arbors Beta</strong><small id="settings-arbors-beta-description">Suggest topics from active notes on this device. Archived notes are always excluded.</small></span>
+                <span><strong>Arbors Beta</strong><small id="settings-arbors-beta-description">Find themes in your active notes and save passages to Arbors. Archived notes are always excluded.</small></span>
                 <input id="settings-arbors-beta" type="checkbox" aria-label="Arbors Beta" aria-describedby="settings-arbors-beta-description">
               </label>
             </div>

@@ -37,6 +37,17 @@
   let arborsSyncModule;
   let arborsSavedSync;
   let arborsOptInScope = "";
+  let noteVersionsModule;
+  let noteVersionContext;
+  let noteVersionBurst;
+  const NOTE_VERSION_IDLE_MS = 30_000;
+  let noteVersionTimer;
+  let noteVersionSyncTimer;
+  let noteVersionView;
+  let noteVersionRender;
+  let noteVersionConfirmation;
+  const versionTimeFormat = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+  const versionDateFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
   const state = {
     container: null,
     arborCloudKitTransport: null,
@@ -346,7 +357,7 @@
     if (!accountCacheModulePromise) {
       const script = document.querySelector("script[src*='app.js']");
       const base = script && script.src ? script.src : window.location.href;
-      accountCacheModulePromise = import(new URL("./account-cache.js?v=arb-178-beta", base).href);
+      accountCacheModulePromise = import(new URL("./account-cache.js?v=arb-304-note-history", base).href);
     }
     return accountCacheModulePromise;
   }
@@ -634,6 +645,7 @@
     renderSettingsShortcuts();
     state.noteHistory = { recordNames: [], index: -1 };
     state.noteHistoryAccountKey = "";
+    resetNoteVersions();
     state.noteRevisions = [];
     state.accountSettings = { name: "", nameDictionary: {} };
     state.nativeSchema = false;
@@ -3399,36 +3411,80 @@
 
   function renderAboutHistory(recordName) {
     const host = $("about-history");
-    if (!host) return;
+    if (!host || $("about-note-panel").getAttribute("aria-hidden") !== "false" || $("about-information").hidden) return;
     const noteId = recordName || state.selectedRecordName;
+    loadVisibleNoteVersions(noteId);
+    const view = noteVersionView?.noteId === noteId ? noteVersionView : null;
+    const rows = view?.entry?.rows || [];
+    const latest = state.editor && state.selectedRecordName === noteId ? editorDraftParts() : null;
+    const currentId = latest && rows.find(row => sameSyncDocument(latest, row))?.id;
+    const render = [noteId, view?.entry, view?.status, view?.loading, state.noteRevisions, currentId, Boolean(latest)];
+    if (noteVersionRender?.every((value, index) => value === render[index])) return;
+    noteVersionRender = render;
+
+    const focused = host.contains(document.activeElement) ? document.activeElement.dataset.versionId : "";
     host.replaceChildren();
-    const rows = noteRevisionStore ? noteRevisionStore.forNote(state.noteRevisions, noteId) : [];
-    if (!rows.length) {
-      const empty = document.createElement("div");
-      empty.className = "about-note-empty";
-      empty.textContent = "Saves on this note appear here.";
-      host.appendChild(empty);
-      return;
-    }
+    const legacy = noteRevisionStore ? noteRevisionStore.forNote(state.noteRevisions, noteId) : [];
     const list = document.createElement("ol");
     list.className = "about-note-history";
-    list.setAttribute("aria-label", "Revisions");
-    rows.forEach(function (revision) {
+    list.setAttribute("aria-label", "Note versions");
+    let labelledCurrent = false;
+    for (const revision of rows) {
       const item = document.createElement("li");
-      const author = noteRevisionStore.revisionAuthorLabel(revision);
-      if (author) {
-        const name = document.createElement("span");
-        name.className = "about-note-history-author";
-        name.textContent = author;
-        item.appendChild(name);
-      }
-      const when = document.createElement("span");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.versionId = revision.id;
+      button.className = "about-note-version";
+      button.innerHTML = revision.kind === "restore"
+        ? '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 8a6.5 6.5 0 1 1 .6 6M4 4v4h4"/></svg>'
+        : '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.5 1.5"/></svg>';
+      const content = document.createElement("span");
+      const label = document.createElement("span");
+      label.className = "about-note-history-author";
+      const date = new Date(revision.editedAt);
+      const time = versionTimeFormat.format(date).replace(/\s/g, "");
+      const action = revision.kind === "restore" ? "restored" : "edited";
+      label.textContent = revision.kind === "original" ? "Earlier version" :
+        (revision.author ? revision.author + " " + action : action[0].toUpperCase() + action.slice(1)) + " at " + time;
+      const when = document.createElement("time");
       when.className = "about-note-history-when";
-      when.textContent = editorDate(new Date(revision.savedAt));
-      item.appendChild(when);
+      when.dateTime = date.toISOString();
+      when.textContent = versionDateFormat.format(date);
+      content.append(label, when);
+      button.appendChild(content);
+      button.disabled = !latest || sameSyncDocument(latest, revision);
+      if (button.disabled && latest && !labelledCurrent) {
+        when.textContent += " · Current";
+        labelledCurrent = true;
+      }
+      button.onclick = () => openNoteVersionConfirmation(noteId, revision);
+      item.appendChild(button);
       list.appendChild(item);
-    });
-    host.appendChild(list);
+    }
+    if (rows.length) host.appendChild(list);
+    if (view?.status || view?.entry?.pendingScope || !rows.length) {
+      const status = document.createElement("div");
+      status.className = "about-note-empty";
+      status.textContent = view?.status || (view?.entry?.pendingScope && !state.demo ? "Waiting to sync with iCloud." :
+        (view?.loading ? "Loading versions…" : "Versions appear after a pause or a note switch."));
+      if (!rows.length || view?.status || (view?.entry?.pendingScope && !state.demo)) host.appendChild(status);
+    }
+    if (legacy.length) {
+      const earlier = document.createElement("details");
+      earlier.className = "about-note-older-activity";
+      const summary = document.createElement("summary");
+      summary.textContent = "Earlier save activity";
+      const events = document.createElement("ol");
+      events.className = "about-note-history";
+      for (const revision of legacy) {
+        const item = document.createElement("li");
+        item.textContent = [noteRevisionStore.revisionAuthorLabel(revision), editorDate(new Date(revision.savedAt))].filter(Boolean).join(" · ");
+        events.appendChild(item);
+      }
+      earlier.append(summary, events);
+      host.appendChild(earlier);
+    }
+    if (focused) list.querySelector('[data-version-id="' + CSS.escape(focused) + '"]')?.focus();
   }
 
   function renderAboutPanel() {
@@ -3558,6 +3614,7 @@
       if (selected && moveFocus) tab.focus();
     });
     if (name === "formatting") syncAboutFormatting();
+    if (name === "information") renderAboutHistory();
   }
 
   function toggleAboutPanel(forceOpen) {
@@ -3581,6 +3638,7 @@
     frame.classList.toggle("has-about-note", open);
     $("note-actions-button").setAttribute("aria-expanded", String(open));
     if (open) {
+      noteVersionView = null;
       setAboutTab("information", false);
       renderAboutPanel();
     }
@@ -3672,6 +3730,7 @@
   }
 
   function loadNoteHistory(accountKey) {
+    if (state.noteHistoryAccountKey !== accountKey) resetNoteVersions();
     state.noteHistoryAccountKey = String(accountKey || "");
     state.noteHistory = window.ArborNoteHistory.load(localStorage, state.noteHistoryAccountKey);
     state.noteRevisions = noteRevisionStore ? noteRevisionStore.load(localStorage, state.noteHistoryAccountKey) : [];
@@ -3689,31 +3748,229 @@
     persistNoteHistory();
   }
 
-  function currentRevisionAuthor() {
-    const userRecordName = state.user && state.user.userRecordName ? String(state.user.userRecordName).trim() : "";
+  function resetNoteVersions() {
+    window.clearTimeout(noteVersionTimer);
+    window.clearTimeout(noteVersionSyncTimer);
+    noteVersionTimer = undefined;
+    noteVersionSyncTimer = undefined;
+    noteVersionBurst = null;
+    noteVersionView = null;
+    noteVersionRender = null;
+    noteVersionContext = null;
+    noteVersionConfirmation = null;
+    const dialog = $("note-version-restore");
+    if (dialog?.open) dialog.close();
+  }
+
+  function getNoteVersionContext() {
+    const scope = state.noteHistoryAccountKey;
+    if (!scope) return Promise.resolve(null);
+    if (noteVersionContext?.scope === scope) return noteVersionContext.promise;
+    const context = { scope, inFlight: new Map(), deferred: new Set(), retryDelay: 30_000 };
+    const owner = state.connectionUserID;
+    context.current = () => noteVersionContext === context && state.noteHistoryAccountKey === scope &&
+      (state.demo || (!state.accountCacheSuspended && state.connectionUserID === owner && browserLibraryOwner() === scope));
+    noteVersionContext = context;
+    noteVersionsModule ||= import("./note-versions.mjs?v=arb-304-note-history");
+    context.promise = noteVersionsModule.then(module => {
+      context.store = module.createNoteVersionStore({
+        scope, indexedDB: window.indexedDB, memoryOnly: state.demo, isCurrent: context.current
+      });
+      context.createSync = module.createNoteVersionSync;
+      return context;
+    });
+    return context.promise;
+  }
+
+  function noteVersionFromDocument(documentValue, kind, editedAt, author) {
     return {
-      id: state.demo ? "sample-preview" : (userRecordName || state.deviceID || "local"),
-      name: accountDisplayName()
+      id: crypto.randomUUID(), title: documentValue.title, body: documentValue.body,
+      kind, editedAt, author
     };
   }
 
-  function rememberSavedRevision(recordName, body, saved) {
-    if (!noteRevisionStore || !recordName || !saved) return;
-    const nextDocument = documentForSaveBody(body, saved);
-    const previousDocument = state.syncBaselines.get(recordName);
-    if (sameSyncDocument(previousDocument, nextDocument)) return;
-    const author = currentRevisionAuthor();
-    state.noteRevisions = noteRevisionStore.append(state.noteRevisions, {
-      id: window.crypto && crypto.randomUUID ? crypto.randomUUID() : "rev-" + Date.now(),
-      noteId: recordName,
-      savedAt: Date.now(),
-      authorId: author.id,
-      authorName: author.name
-    });
-    if (state.noteHistoryAccountKey) {
-      state.noteRevisions = noteRevisionStore.save(localStorage, state.noteHistoryAccountKey, state.noteRevisions);
+  function trackNoteVersion(recordName, before, after, kind = "edit") {
+    if (!before || !after || before.recordName !== recordName) return;
+    before = { title: normalizedTitle(before.title), body: before.body };
+    after = { title: normalizedTitle(after.title), body: after.body };
+    if (sameSyncDocument(before, after)) return;
+    const author = accountDisplayName();
+    if (noteVersionBurst && (noteVersionBurst.noteId !== recordName || noteVersionBurst.version.author !== author)) {
+      captureActiveNoteVersion();
     }
-    if (state.selectedRecordName === recordName) renderAboutHistory(recordName);
+    const editedAt = Date.now();
+    if (!noteVersionBurst) {
+      const record = state.records.get(recordName) || state.selectedRecord;
+      const modified = fieldValue(record, "modifiedAt");
+      noteVersionBurst = {
+        noteId: recordName, context: getNoteVersionContext(),
+        before,
+        original: state.pendingNewNoteRecords.has(recordName) ? null :
+          noteVersionFromDocument(before, "original", modified ? Math.min(dateValue(modified).getTime(), editedAt - 1) : editedAt - 1, "")
+      };
+    }
+    noteVersionBurst.version = { ...after, kind, editedAt, author };
+    window.clearTimeout(noteVersionTimer);
+    if (kind === "restore") captureActiveNoteVersion();
+    else noteVersionTimer = window.setTimeout(captureActiveNoteVersion, NOTE_VERSION_IDLE_MS);
+  }
+
+  function updateNoteVersionView(noteId, entry, status = "") {
+    if (noteVersionView?.noteId !== noteId || state.selectedRecordName !== noteId) return;
+    if (entry) noteVersionView.entry = entry;
+    noteVersionView.status = status;
+    noteVersionView.loading = false;
+    renderAboutHistory(noteId);
+  }
+
+  function captureActiveNoteVersion() {
+    window.clearTimeout(noteVersionTimer);
+    noteVersionTimer = undefined;
+    const burst = noteVersionBurst;
+    if (!burst) return Promise.resolve(true);
+    noteVersionBurst = null;
+    if (sameSyncDocument(burst.before, burst.version)) return Promise.resolve(true);
+    return burst.context.then(async context => {
+      if (!context?.current()) return false;
+      burst.version.id ||= crypto.randomUUID();
+      const entry = await context.store.capture(burst.noteId, burst.version, burst.original);
+      if (!context.current()) return false;
+      updateNoteVersionView(burst.noteId, entry);
+      if (entry.pendingScope) queueNoteVersionSync(0);
+      return true;
+    }).catch(() => {
+      updateNoteVersionView(burst.noteId, null, "This browser couldn’t save a version.");
+      if (state.selectedRecordName === burst.noteId && !noteVersionBurst && state.noteHistoryAccountKey) noteVersionBurst = burst;
+      return false;
+    });
+  }
+
+  function canSyncNoteVersions() {
+    return Boolean(!state.demo && state.database && state.nativeZoneExists && state.arborCloudKitTransport?.hasToken()
+      && !state.accountCacheSuspended && !browserOffline());
+  }
+
+  function queueNoteVersionSync(delay) {
+    if (!canSyncNoteVersions() || (noteVersionSyncTimer !== undefined && delay !== 0)) return;
+    window.clearTimeout(noteVersionSyncTimer);
+    noteVersionSyncTimer = window.setTimeout(async () => {
+      noteVersionSyncTimer = undefined;
+      try {
+        const context = await getNoteVersionContext();
+        if (!context?.current() || !canSyncNoteVersions()) return;
+        const pending = await context.store.pending();
+        const visible = $("about-note-panel").classList.contains("is-open") ? state.selectedRecordName : null;
+        for (const noteId of new Set(visible ? [visible, ...pending] : pending)) {
+          if (!context.current()) return;
+          await syncNoteVersionHistory(context, noteId);
+        }
+      } catch (_) {}
+    }, delay);
+  }
+
+  function syncNoteVersionHistory(context, noteId) {
+    if (!context.current() || !canSyncNoteVersions() || !state.records.has(noteId)) return;
+    if (context.inFlight.has(noteId)) return context.inFlight.get(noteId);
+    const job = (async () => {
+      const entry = await context.store.read(noteId);
+      // Keep unconfirmed editor drafts and ordinary version history independent.
+      // Upload only after the normal note sync has finished with its revision.
+      if (!context.current()) return;
+      if (state.noteSaveFlights.has(noteId) || pendingEditFor(noteId) ||
+          state.recoveredEditNames.has(noteId) || state.pendingNewNoteRecords.has(noteId)) {
+        if (entry.pendingScope) context.deferred.add(noteId);
+        return;
+      }
+      context.deferred.delete(noteId);
+      if (context.transport !== state.arborCloudKitTransport) {
+        const transport = state.arborCloudKitTransport;
+        const client = new window.ArborCloudKitWebServices.CloudKitEncryptedWebServices({
+          containerIdentifier: config.containerIdentifier,
+          environment: config.environment || "development",
+          apiToken: String(config.apiToken || ""),
+          authTokenStore: transport.authTokenStore,
+          fetchImpl: transport.fetch
+        });
+        context.transport = transport;
+        context.sync = context.createSync(client, () => context.current() && state.arborCloudKitTransport === transport);
+      }
+      const rows = await context.sync(state.nativeSchema ? "native" : "web", noteId, entry.rows);
+      if (!context.current()) return;
+      const confirmed = await context.store.confirm(noteId, rows);
+      context.retryDelay = 30_000;
+      if (context.current()) updateNoteVersionView(noteId, confirmed);
+      if (confirmed.pendingScope) queueNoteVersionSync(1000);
+    })().catch(error => {
+      if (!context.current()) return;
+      const status = error instanceof RangeError ? readableError(error) : "iCloud history couldn’t sync. Versions saved here are still available.";
+      updateNoteVersionView(noteId, null, status);
+      if (!(error instanceof RangeError)) {
+        queueNoteVersionSync(context.retryDelay);
+        context.retryDelay = Math.min(context.retryDelay * 2, 300_000);
+      }
+    }).finally(() => context.inFlight.delete(noteId));
+    context.inFlight.set(noteId, job);
+    return job;
+  }
+
+  function loadVisibleNoteVersions(noteId) {
+    if (!noteId || noteVersionView?.noteId === noteId) return;
+    const view = { noteId, loading: true };
+    noteVersionView = view;
+    getNoteVersionContext().then(async context => {
+      if (!context?.current()) return;
+      const entry = await context.store.read(noteId);
+      if (context.current() && noteVersionView === view) updateNoteVersionView(noteId, entry);
+      if (noteVersionView === view) await syncNoteVersionHistory(context, noteId);
+    }).catch(() => {
+      if (noteVersionView === view) updateNoteVersionView(noteId, null, "Note history isn’t available in this browser.");
+    });
+  }
+
+  function openNoteVersionConfirmation(noteId, version) {
+    if (state.selectedRecordName !== noteId || !state.editor || $("note-title").readOnly) return;
+    if (state.recoveredEditNames.has(noteId)) {
+      showToast("Review the unsynced edit before restoring a version.", true);
+      return;
+    }
+    const before = editorDraftParts();
+    if (sameSyncDocument(before, version)) return;
+    const dialog = $("note-version-restore");
+    noteVersionConfirmation = { noteId, version, before, scope: state.noteHistoryAccountKey };
+    $("note-version-restore-copy").textContent =
+      "Restore the version from " + editorDate(new Date(version.editedAt)) + "? Your current text will stay in History.";
+    dialog.showModal();
+  }
+
+  async function restoreNoteVersion() {
+    const confirmation = noteVersionConfirmation;
+    const button = $("note-version-restore-submit");
+    if (!confirmation || button.disabled) return;
+    const { noteId, version, before, scope } = confirmation;
+    const current = () => confirmation === noteVersionConfirmation && state.selectedRecordName === noteId &&
+      state.noteHistoryAccountKey === scope && state.editor && !state.recoveredEditNames.has(noteId) &&
+      sameSyncDocument(before, editorDraftParts());
+    button.disabled = true;
+    try {
+      if (!current() || !(await captureActiveNoteVersion())) throw new Error("The current text couldn’t be preserved. Open History and try again.");
+      const context = await getNoteVersionContext();
+      if (!current() || !context?.current()) throw new Error("The note changed. Open History again to restore a version.");
+      const previous = noteVersionFromDocument(before, "original", Date.now() - 1, "");
+      const entry = await context.store.capture(noteId, previous);
+      if (!current() || !context.current()) throw new Error("The note changed. Open History again to restore a version.");
+      updateNoteVersionView(noteId, entry);
+      const snapshot = captureEditorHistorySnapshot();
+      if (!replaceActiveEditorDocument(noteId, version)) return;
+      scheduleSave(true, { label: "Restore note version", groupKey: null, before: snapshot, versionKind: "restore" });
+      $("note-version-restore").close();
+      showToast("Note version restored.");
+    } catch (error) {
+      if (confirmation === noteVersionConfirmation) {
+        $("note-version-restore-status").textContent = readableError(error);
+      }
+    } finally {
+      button.disabled = false;
+    }
   }
 
   function currentNoteFromHistory() {
@@ -4576,6 +4833,7 @@
   }
 
   async function openCapture() {
+    captureActiveNoteVersion();
     if (state.showingArchive) {
       state.showingArchive = false;
       state.selectedFolder = "";
@@ -8348,6 +8606,7 @@
   }
 
   function selectNote(note, listUnchanged) {
+    if (noteVersionBurst?.noteId && noteVersionBurst.noteId !== note?.recordName) captureActiveNoteVersion();
     window.clearTimeout(state.proofreadingTimer);
     window.clearTimeout(state.capitalizationContextTimer);
     window.clearTimeout(state.capitalizationContextTimeout);
@@ -8459,6 +8718,7 @@
   }
 
   async function prepareEditorNavigation() {
+    captureActiveNoteVersion();
     const recordName = state.selectedRecordName;
     const saves = state.noteSaveFlights.get(recordName) || [];
     if (!state.dirty && (!saves.length || sameSyncDocument(draftFor(recordName), saves[saves.length - 1]))) return true;
@@ -9532,7 +9792,7 @@
     state.previewHydrationReady = true;
     queueLibraryTextFill(session);
     queueNativePreview();
-    flushPendingEdits();
+    flushPendingEdits().then(() => queueNoteVersionSync(0)).catch(() => {});
     startRealtimeSync(session);
     configureRealtimeNotifications(session);
     const progress = firstRunProgress(userID);
@@ -11073,6 +11333,7 @@
     const pendingCreation = state.pendingNewNoteRecords.has(recordName);
     const nextEditorState = captureEditorHistorySnapshot({ editorBodyChanged: bodyChanged !== false });
     if (nextEditorState) {
+      const versionBefore = history.before || state.editorHistoryBaseline;
       if (history.pairCaret) nextEditorState.pairCaret = history.pairCaret;
       const literal = history.literalBefore;
       const pending = pendingCreation && state.pendingNewNoteNavigation.get(recordName);
@@ -11104,6 +11365,7 @@
           updatedAt: Date.now()
         });
       }
+      trackNoteVersion(recordName, versionBefore, nextEditorState, history.versionKind);
       state.editorHistoryBaseline = nextEditorState;
     }
     state.dirty = true;
@@ -11353,7 +11615,6 @@
       if (!isCurrent()) return saved;
       state.records.set(saved.recordName, saved);
       if (state.saveFlightCount === 0) state.pendingRemoteRecords.delete(saved.recordName);
-      rememberSavedRevision(saved.recordName, body, saved);
       rememberSyncBaseline(saved.recordName, documentForSaveBody(body, saved));
       syncDerivedCollections(saved.recordName);
       return saved;
@@ -11399,7 +11660,6 @@
     if (!isCurrent()) return saved;
     state.records.set(saved.recordName, saved);
     if (state.saveFlightCount === 0) state.pendingRemoteRecords.delete(saved.recordName);
-    rememberSavedRevision(saved.recordName, body, saved);
     rememberSyncBaseline(saved.recordName, documentForSaveBody(body, saved));
     syncDerivedCollections(saved.recordName);
     return saved;
@@ -11709,6 +11969,7 @@
         flights.shift();
         if (!flights.length) noteSaveFlights.delete(recordName);
         state.saveFlightCount = Math.max(0, state.saveFlightCount - 1);
+        if (noteVersionContext?.deferred.has(recordName)) queueNoteVersionSync(0);
         if (state.saveFlightCount === 0 && state.pendingRemoteRecords.has(recordName) && accountSessionCurrent(session)) {
           window.setTimeout(function () { refreshZoneRecords(session); }, 0);
         }
@@ -15190,6 +15451,15 @@
       closeNoteActions();
       if (recordName) openNote(recordName);
     });
+    $("note-version-restore-form").addEventListener("submit", event => {
+      event.preventDefault();
+      restoreNoteVersion();
+    });
+    $("note-version-restore-cancel").addEventListener("click", () => $("note-version-restore").close());
+    $("note-version-restore").addEventListener("close", () => {
+      noteVersionConfirmation = null;
+      $("note-version-restore-status").textContent = "";
+    });
     $("note-title").addEventListener("input", function () { fitTitle(); syncDuplicateTitleHeading($("note-body"), this.value); scheduleSave(false); });
     $("draft-review").addEventListener("click", function () {
       openSettings();
@@ -15211,6 +15481,7 @@
     });
     document.addEventListener("visibilitychange", function () {
       if (document.visibilityState === "hidden") {
+        captureActiveNoteVersion();
         pauseSemanticWorkerForHiddenTab();
         persistCurrentDraft();
         if (state.dirty) flushSave().catch(function () {});
@@ -15221,9 +15492,10 @@
       const query = input && input.value || state.searchQuery || "";
       if (searchIsOpen && query.trim().length >= 2 && !state.semanticWorkerUnavailable) scheduleSemanticSearch(query);
       requestSemanticPreparation();
-      flushPendingEdits().catch(() => {});
+      flushPendingEdits().then(() => queueNoteVersionSync(0)).catch(() => {});
     });
     window.addEventListener("pagehide", function () {
+      captureActiveNoteVersion();
       persistCurrentDraft();
       if (state.dirty) flushSave().catch(function () {});
     });
@@ -15769,6 +16041,7 @@
   wireEvents();
   window.addEventListener("storage", function (event) {
     if (!$("settings-modal").hidden) renderRecoveredEdits();
+    if (!state.demo && (event.key === null || event.key === "arbor.web.account-id") && !browserLibraryOwner()) resetNoteVersions();
     if ((state.recoveredEditNames.has(state.selectedRecordName) || state.editQueue.length) &&
         !state.demo && !browserLibraryOwner()) {
       window.clearTimeout(state.saveTimer);
@@ -15789,7 +16062,7 @@
       window.clearTimeout(editRetryTimer);
       editRetryTimer = undefined;
       editRetryDelay = 1000;
-      flushPendingEdits().catch(() => {});
+      flushPendingEdits().then(() => queueNoteVersionSync(0)).catch(() => {});
     }
   });
   async function prepareForShellUpdate() {

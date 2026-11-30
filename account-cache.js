@@ -26,6 +26,7 @@ const LEGACY_ARBOR_STATE_PREFIXES = [
 
 export const LIBRARY_CACHE_DATABASE = "arbor-web-library-cache";
 export const SEMANTIC_VECTOR_DATABASE = "arbor-browser-semantic-index-arctic-e596f50-sentence-list-32w26-max32-even-v2";
+const NOTE_VERSION_DATABASE = "arbor-web-note-versions";
 export const UNDO_HISTORY_DATABASE = "arbor-web-undo-history";
 export const ACCOUNT_RECORD_NAME_KEY = "arbor.web.account-id";
 export const ACCOUNT_LOCAL_STORAGE_KEYS = ["arbor.web.open-tabs.v1", "arbor.web.account.v1"];
@@ -44,7 +45,7 @@ export const DRAFT_NAME_PREFIXES = [
   "arbor-web-outbox"
 ];
 
-const KNOWN_ACCOUNT_DATABASES = [LIBRARY_CACHE_DATABASE, SEMANTIC_VECTOR_DATABASE, UNDO_HISTORY_DATABASE, LEARNING_DATABASE];
+const KNOWN_ACCOUNT_DATABASES = [LIBRARY_CACHE_DATABASE, SEMANTIC_VECTOR_DATABASE, UNDO_HISTORY_DATABASE, LEARNING_DATABASE, NOTE_VERSION_DATABASE];
 
 // Keep these prefixes aligned with APP_SHELL_CACHE and RUNTIME_ASSET_CACHE in sw.js.
 export const APP_SHELL_CACHE_PREFIX = "arbor-shell-";

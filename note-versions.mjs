@@ -1,0 +1,269 @@
+export const NOTE_VERSION_DATABASE = "arbor-web-note-versions";
+const MAX_VERSIONS = 40;
+const ZONE = { zoneName: "ArborNoteVersionsV1" };
+const RECORD_TYPE = "ArborMetadataState";
+const FIELD = "payloadJSON";
+const PART_LENGTH = 96 * 1024;
+const MAX_PARTS = 8;
+const MAX_DECODED_BYTES = 32 * 1024 * 1024;
+const SIZE_ERROR = "This note’s history is too large to sync. Its versions are available here.";
+const encoder = new TextEncoder();
+
+export function sameVersionDocument(left, right) {
+  return left?.title === right?.title && left?.body === right?.body;
+}
+
+function normalizeVersion(row) {
+  if (!row || typeof row.id !== "string" || !row.id || row.id.length > 80 ||
+      typeof row.title !== "string" || typeof row.body !== "string" ||
+      !Number.isFinite(row.editedAt) || Math.abs(row.editedAt) > 8.64e15 || !["original", "edit", "restore"].includes(row.kind)) {
+    throw new TypeError("The note version format is invalid.");
+  }
+  return {
+    id: row.id, title: row.title, body: row.body, editedAt: row.editedAt,
+    kind: row.kind, author: String(row.author || "").slice(0, 80)
+  };
+}
+
+export function mergeNoteVersions(...lists) {
+  const rows = new Map();
+  for (const entry of lists.flat()) {
+    const row = normalizeVersion(entry);
+    const known = rows.get(row.id);
+    if (known && JSON.stringify(known) !== JSON.stringify(row)) throw new Error("Two versions share the same identity.");
+    rows.set(row.id, row);
+  }
+  const sorted = [...rows.values()].sort((a, b) => b.editedAt - a.editedAt || b.id.localeCompare(a.id));
+  const originals = [];
+  return sorted.filter(row => {
+    if (row.kind !== "original") return true;
+    if (sorted.some(other => other.kind === "edit" && other.editedAt <= row.editedAt && sameVersionDocument(other, row)) ||
+        originals.some(other => sameVersionDocument(other, row))) return false;
+    originals.push(row);
+    return true;
+  }).slice(0, MAX_VERSIONS);
+}
+
+export function captureNoteVersion(rows, version, original) {
+  if (sameVersionDocument(rows[0] || original, version)) return rows;
+  return mergeNoteVersions(rows, rows.length || !original ? [version] : [original, version]);
+}
+
+function openDatabase(indexedDB) {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(NOTE_VERSION_DATABASE, 1);
+    request.onupgradeneeded = () => {
+      const notes = request.result.createObjectStore("notes", { keyPath: ["scope", "noteId"] });
+      notes.createIndex("pending", "pendingScope");
+    };
+    request.onsuccess = () => {
+      const database = request.result;
+      database.onversionchange = () => database.close();
+      resolve(database);
+    };
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => {
+      request.onsuccess = () => request.result.close();
+      reject(new Error("The browser is clearing note versions."));
+    };
+  });
+}
+
+export function createNoteVersionStore({ scope, isCurrent, indexedDB, memoryOnly = false }) {
+  const memory = new Map();
+  function transact(write, run) {
+    if (!isCurrent()) return Promise.reject(new Error("The note history account changed."));
+    return openDatabase(indexedDB).then(database => {
+      return new Promise((resolve, reject) => {
+        if (!isCurrent()) { reject(new Error("The note history account changed.")); return; }
+        const transaction = database.transaction("notes", write ? "readwrite" : "readonly");
+        const store = transaction.objectStore("notes");
+        let result;
+        transaction.oncomplete = () => resolve(result);
+        transaction.onabort = () => reject(transaction.error || new Error("Note history could not be saved here."));
+        run(store, value => { result = value; }, () => transaction.abort());
+      }).finally(() => database.close());
+    });
+  }
+
+  function note(noteId, change) {
+    const empty = { scope, noteId, rows: [] };
+    if (memoryOnly) {
+      const previous = memory.get(noteId) || empty;
+      const next = change ? change(previous) : previous;
+      if (change) memory.set(noteId, next);
+      return Promise.resolve(next);
+    }
+    return transact(Boolean(change), (store, result, abort) => {
+      const request = store.get([scope, noteId]);
+      request.onsuccess = () => {
+        if (!isCurrent()) { abort(); return; }
+        try {
+          const previous = request.result || empty;
+          const next = change ? change(previous) : previous;
+          if (next !== previous) store.put(next);
+          result(next);
+        } catch (_) { abort(); }
+      };
+    });
+  }
+
+  return {
+    read: noteId => note(noteId),
+    capture: (noteId, version, original) => note(noteId, entry => {
+      const rows = captureNoteVersion(entry.rows, version, original);
+      return rows === entry.rows ? entry : { ...entry, rows, pendingScope: scope };
+    }),
+    confirm: (noteId, cloudRows) => note(noteId, entry => {
+      const rows = mergeNoteVersions(entry.rows, cloudRows);
+      const pending = JSON.stringify(rows) !== JSON.stringify(cloudRows);
+      return { ...entry, rows, pendingScope: pending ? scope : undefined };
+    }),
+    pending: () => memoryOnly ? Promise.resolve([]) : transact(false, (store, result) => {
+      const request = store.index("pending").getAllKeys(scope);
+      request.onsuccess = () => result(request.result.map(key => key[1]));
+    })
+  };
+}
+
+async function digest(value) {
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(value)));
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function encodeRows(rows) {
+  const json = JSON.stringify(rows);
+  const source = new Blob([json]);
+  if (source.size > MAX_DECODED_BYTES) throw new RangeError(SIZE_ERROR);
+  if (typeof CompressionStream !== "function") return { encoding: "json", data: json };
+  const gzip = source.stream().pipeThrough(new CompressionStream("gzip"));
+  const bytes = new Uint8Array(await new Response(gzip).arrayBuffer());
+  let binary = "";
+  for (let start = 0; start < bytes.length; start += 8192) {
+    binary += String.fromCharCode(...bytes.subarray(start, start + 8192));
+  }
+  return { encoding: "gzip", data: btoa(binary) };
+}
+
+async function decodeRows(encoding, data) {
+  if (encoding === "json") return mergeNoteVersions(JSON.parse(data));
+  if (encoding !== "gzip" || typeof DecompressionStream !== "function") throw new Error("This browser could not read the note version format.");
+  const bytes = Uint8Array.from(atob(data), byte => byte.charCodeAt(0));
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  const reader = stream.getReader();
+  const textDecoder = new TextDecoder("utf-8", { fatal: true });
+  let size = 0;
+  let json = "";
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_DECODED_BYTES) throw new RangeError(SIZE_ERROR);
+      json += textDecoder.decode(value, { stream: true });
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return mergeNoteVersions(JSON.parse(json + textDecoder.decode()));
+}
+
+function recordValue(record, name) {
+  const value = record?.fields?.[FIELD]?.value;
+  if (record?.recordName !== name || record.recordType !== RECORD_TYPE || !record.recordChangeTag || typeof value !== "string") {
+    throw new Error("iCloud returned an incomplete note version.");
+  }
+  return value;
+}
+
+function writeOperation(name, value, existing) {
+  return {
+    operationType: existing ? "update" : "create",
+    record: {
+      recordName: name, recordType: RECORD_TYPE,
+      ...(existing ? { recordChangeTag: existing.recordChangeTag } : {}),
+      fields: { [FIELD]: { type: "STRING", value, isEncrypted: true } }
+    }
+  };
+}
+
+function conflicting(error) {
+  return ["SERVER_RECORD_CHANGED", "RECORD_CHANGED", "CONFLICT", "EXISTS", "RECORD_ALREADY_EXISTS", "DUPLICATE_RECORD"].includes(error?.code);
+}
+
+export function createNoteVersionSync(client, isCurrent) {
+  let ready;
+  function requireCurrent() {
+    if (!isCurrent()) throw new Error("The note history account changed.");
+  }
+  async function read(name) {
+    requireCurrent();
+    let manifest;
+    try { manifest = await client.lookupRecord(name, [FIELD], ZONE); }
+    catch (error) {
+      if (["UNKNOWN_ITEM", "RECORD_NOT_FOUND", "NOT_FOUND"].includes(error?.code)) return { rows: [], parts: [] };
+      throw error;
+    }
+    requireCurrent();
+    const payload = JSON.parse(recordValue(manifest, name));
+    if (payload.format !== "arbor-note-versions" || payload.version !== 1 ||
+        !Number.isInteger(payload.count) || payload.count < 1 || payload.count > MAX_PARTS) {
+      throw new Error("iCloud has an unsupported note version format.");
+    }
+    const names = Array.from({ length: payload.count }, (_, index) => name + "-" + index);
+    const response = await client.lookupRecords(names, ZONE, [FIELD]);
+    requireCurrent();
+    const parts = names.map(part => response.records?.find(row => row.recordName === part));
+    const data = parts.map((part, index) => {
+      const value = recordValue(part, names[index]);
+      if (encoder.encode(value).byteLength > PART_LENGTH) throw new RangeError(SIZE_ERROR);
+      return value;
+    }).join("");
+    if (await digest(data) !== payload.digest) {
+      // A second browser can replace the parts between these two reads.
+      throw Object.assign(new Error("The iCloud note history changed during this read."), { code: "SERVER_RECORD_CHANGED" });
+    }
+    return { manifest, parts, rows: await decodeRows(payload.encoding, data) };
+  }
+
+  return async function sync(scopeId, noteId, rows) {
+    requireCurrent();
+    ready ||= client.ensureRecordZone(ZONE).catch(error => { ready = null; throw error; });
+    await ready;
+    const name = "History-" + await digest(JSON.stringify([scopeId, noteId]));
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      requireCurrent();
+      try {
+        const remote = await read(name);
+        const merged = mergeNoteVersions(remote.rows, rows);
+        if (JSON.stringify(merged) === JSON.stringify(remote.rows)) return remote.rows;
+        const { encoding, data } = await encodeRows(merged);
+        const pieces = data.match(new RegExp(encoding === "gzip" ? `.{1,${PART_LENGTH}}` : `[\\s\\S]{1,${PART_LENGTH / 4}}`, "gu"));
+        if (pieces.length > MAX_PARTS) throw new RangeError(SIZE_ERROR);
+        const envelope = JSON.stringify({ format: "arbor-note-versions", version: 1, encoding, count: pieces.length, digest: await digest(data) });
+        const operations = [writeOperation(name, envelope, remote.manifest)];
+        pieces.forEach((piece, index) => operations.push(writeOperation(name + "-" + index, piece, remote.parts[index])));
+        for (const part of remote.parts.slice(pieces.length)) {
+          operations.push({ operationType: "delete", record: { recordName: part.recordName, recordChangeTag: part.recordChangeTag } });
+        }
+        requireCurrent();
+        const response = await client.modifyRecords(operations, ZONE, true);
+        requireCurrent();
+        const error = response.records?.find(record => record.serverErrorCode);
+        if (error) throw Object.assign(new Error("iCloud could not save this note’s history."), { code: error.serverErrorCode });
+        const confirmed = operations.every(({ operationType, record }) => {
+          const saved = response.records?.find(item => item.recordName === record.recordName);
+          if (operationType === "delete") return saved?.deleted === true;
+          try { return recordValue(saved, record.recordName) === record.fields[FIELD].value; }
+          catch (_) { return false; }
+        });
+        if (confirmed) return merged;
+        const lookup = await read(name);
+        if (JSON.stringify(lookup.rows) === JSON.stringify(merged)) return merged;
+        throw new Error("iCloud has not confirmed this note’s history.");
+      } catch (error) {
+        if (!conflicting(error) || attempt === 3) throw error;
+      }
+    }
+  };
+}

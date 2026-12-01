@@ -307,7 +307,7 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
   --glass-secondary-label: color-mix(in srgb, var(--secondary-label), var(--label) 24%);
   --glass-edge: color-mix(in srgb, var(--label) 20%, transparent);
   --glass-css-tint: color-mix(in srgb, var(--glass-body-color, var(--workspace-accent)) calc(var(--glass-body-opacity, .06) * 100%), transparent);
-  --glass-backdrop: blur(var(--glass-frost, .8px)) saturate(var(--glass-saturate, 1.32))
+  --glass-backdrop: blur(calc(var(--glass-frost, .8px) + var(--glass-reading-frost, 0px))) saturate(var(--glass-saturate, 1.32))
     brightness(var(--glass-brightness, 1.04)) contrast(var(--glass-contrast, 1.02));
   --glass-shadow: 0 10px 28px rgb(0 0 0 / var(--glass-shadow-strength, .12));
   background-color: var(--surface-elevated);
@@ -319,6 +319,10 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
     background-color: color-mix(in srgb, var(--surface-elevated) 42%, var(--glass-css-tint));
     -webkit-backdrop-filter: var(--glass-backdrop);
     backdrop-filter: var(--glass-backdrop);
+  }
+  :is(.recall-results, .note-action-menu, .note-context-menu, .note-folder-submenu) {
+    --glass-reading-frost: 8px;
+    background-color: color-mix(in srgb, var(--surface-elevated) 62%, var(--glass-css-tint));
   }
 }
 .note-tab-group {
@@ -332,6 +336,9 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
   background-color: transparent;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+}
+:is(.recall-results, .note-action-menu, .note-context-menu, .note-folder-submenu)[data-glass-optics="webgl"] {
+  border-color: transparent;
 }
 [data-glass-polarity="light"] { --label: #fff; --ink: #fff; --secondary-label: #dce0eb; }
 [data-glass-polarity="dark"] { --label: #0a0c12; --ink: #0a0c12; --secondary-label: #383e50; }
@@ -1119,6 +1126,9 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
     animation-iteration-count: 1 !important;
     transition-duration: var(--motion-fade-duration) !important;
     transition-property: opacity, color, background-color, border-color, outline-color !important;
+  }
+  :is(.recall-results, .note-action-menu, .note-context-menu, .note-folder-submenu)[data-glass-optics="webgl"] {
+    transition-property: opacity !important;
   }
   .correction-popover { transition: none !important; }
   .quick-dialog[open],

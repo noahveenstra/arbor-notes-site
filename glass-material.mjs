@@ -1,10 +1,11 @@
-import { sampleWorkspace } from "./glass-scene.mjs?v=arb-313";
-import { drawGlass } from "./liquid-glass-renderer.mjs?v=arb-315";
+import { sampleWorkspace } from "./glass-scene.mjs?v=arb-316";
+import { drawGlass, glassSamplingInset } from "./liquid-glass-renderer.mjs?v=arb-316";
 
 import { readGlassMaterial } from "./glass-preferences.mjs?v=arb-315";
 import { drawGlassPreviewScene } from "./glass-preview-scenes.mjs?v=arb-315";
 import { gelatinousPull, glassDeformationForSize } from "./vendor/liquid-glass-web/motion.mjs";
 
+const readingOverlaySelector = ".recall-results, .note-action-menu, .note-context-menu, .note-folder-submenu";
 const largeSurfaceSelector = ".recall-results, .about-note-panel";
 const surfaceSelector = ".note-tab-group, .note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover, " + largeSurfaceSelector;
 const root = document.documentElement;
@@ -77,8 +78,22 @@ function applyGlass(surface, shape, box, material) {
   const scene = surface.closest(".settings-glass-scene") || frame;
   if (!scene) return;
   const { width, height } = shape;
-  const scale = Math.min(1, 540 / Math.max(width, height));
-  const source = sampleWorkspace(scene, box, Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)), surfaceSelector);
+  const readingOverlay = surface.matches(readingOverlaySelector);
+  const inset = readingOverlay ? glassSamplingInset(shape, material) : 0;
+  const padX = inset * box.width / width;
+  const padY = inset * box.height / height;
+  const capture = {
+    left: box.left - padX, right: box.right + padX,
+    top: box.top - padY, bottom: box.bottom + padY,
+    width: box.width + 2 * padX, height: box.height + 2 * padY,
+  };
+  const captureWidth = width + 2 * inset;
+  const captureHeight = height + 2 * inset;
+  const scale = Math.min(1, 540 / Math.max(captureWidth, captureHeight));
+  // Text-bearing overlays reflect the workspace colors without replaying a
+  // rasterized copy of the underlying labels and note text beneath their own.
+  const source = sampleWorkspace(scene, capture, Math.max(1, Math.round(captureWidth * scale)),
+    Math.max(1, Math.round(captureHeight * scale)), { skip: surfaceSelector, includeText: !readingOverlay });
   if (!source) return;
   let record = records.get(surface);
   if (!record) {
@@ -98,7 +113,7 @@ function applyGlass(surface, shape, box, material) {
     interaction.y = (pressed.y - box.top) * height / box.height;
   }
   const result = drawGlass(record.canvas, source, { x: 0, y: 0, width: source.width, height: source.height },
-    shape, material, interaction);
+    { ...shape, inset }, material, interaction);
   markRendered(surface, result);
   if (result && !record.plate.isConnected) surface.append(record.plate);
   if (!result) unmount(surface);

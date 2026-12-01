@@ -1,6 +1,6 @@
 // Draw just the part of the workspace behind the glass on engines without
 // live element uploads. The pixels stay in this canvas; no DOM is moved.
-export function sampleWorkspace(root, box, width, height, skip) {
+export function sampleWorkspace(root, box, width, height, { skip, includeText = true }) {
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
@@ -47,7 +47,7 @@ export function sampleWorkspace(root, box, width, height, skip) {
     }
     for (const child of element.childNodes) {
       if (child instanceof HTMLElement) paint(child);
-      else if (child.nodeType === Node.TEXT_NODE && child.textContent.trim()) {
+      else if (includeText && child.nodeType === Node.TEXT_NODE && child.textContent.trim()) {
         range.selectNodeContents(child);
         const lines = range.getClientRects();
         if (!lines.length || !intersects(range.getBoundingClientRect())) continue;

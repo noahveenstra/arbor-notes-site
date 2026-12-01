@@ -48,23 +48,36 @@ function getRenderer() {
   return renderer;
 }
 
+// Match the upstream shader's maximum Snell displacement and frost tap
+// radius so its samples can reach past the panel without repeating edge pixels.
+export function glassSamplingInset({ radius }, material) {
+  const displacement = material.strength > 0 ? Math.min(radius, material.bezel) * (1 - material.minJacobian) : 0;
+  return Math.ceil(displacement + material.blur * 1.45 + 1);
+}
+
 export function drawGlass(target, scene, bounds, geometry, material, interaction = {}) {
   const render = getRenderer();
   if (!render || render.gl.isContextLost()) return false;
   const { gl, u } = render;
   const { x, y, width: sourceWidth, height: sourceHeight } = bounds;
-  const { width, height, radius } = geometry;
-  const density = Math.min(devicePixelRatio || 1, 2, 540 / Math.max(width, height));
+  const { width, height, radius, inset = 0 } = geometry;
+  const viewportWidth = width + 2 * inset;
+  const viewportHeight = height + 2 * inset;
+  const density = Math.min(devicePixelRatio || 1, 2, 540 / Math.max(viewportWidth, viewportHeight));
   const columns = Math.max(1, Math.round(width * density));
   const rows = Math.max(1, Math.round(height * density));
-  if (canvas.width !== columns) canvas.width = columns;
-  if (canvas.height !== rows) canvas.height = rows;
+  const pad = Math.round(inset * density);
+  const bufferWidth = columns + 2 * pad;
+  const bufferHeight = rows + 2 * pad;
+  if (canvas.width !== bufferWidth) canvas.width = bufferWidth;
+  if (canvas.height !== bufferHeight) canvas.height = bufferHeight;
 
-  const backing = getRendererBacking(columns, rows);
-  backing.drawImage(scene, x, y, sourceWidth, sourceHeight, 0, 0, columns, rows);
+  const backing = getRendererBacking(bufferWidth, bufferHeight);
+  backing.drawImage(scene, x, y, sourceWidth, sourceHeight, 0, 0, bufferWidth, bufferHeight);
   const tint = material.tintColor;
   const legibility = material.adaptiveContrast ? solveAdaptiveLegibility(
-    backdropSamples(backing.canvas, material), { baseTintAlpha: 0, previousPolarity: interaction.previousPolarity },
+    backdropSamples(backing.canvas, material, pad, columns, rows),
+    { baseTintAlpha: 0, previousPolarity: interaction.previousPolarity },
   ) : null;
   const scrim = legibility?.scrimRgb || [0, 0, 0];
   const lightRing = material.edgeRingLight;
@@ -72,15 +85,15 @@ export function drawGlass(target, scene, bounds, geometry, material, interaction
   const deformation = glassDeformationForSize(width, height, material.pressCompression && material.interactive);
   const strength = material.strength * (1 + (deformation.pressOpticalGain - 1) * glow);
 
-  gl.viewport(0, 0, columns, rows);
+  gl.viewport(0, 0, bufferWidth, bufferHeight);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, backing.canvas);
-  gl.uniform2f(u("uViewportCss"), width, height);
-  gl.uniform2f(u("uBufferPx"), columns, rows);
+  gl.uniform2f(u("uViewportCss"), viewportWidth, viewportHeight);
+  gl.uniform2f(u("uBufferPx"), bufferWidth, bufferHeight);
   gl.uniform1f(u("uDpr"), Math.max(1, density));
-  gl.uniform4f(u("uSurfRect[0]"), width / 2, height / 2, width, height);
+  gl.uniform4f(u("uSurfRect[0]"), viewportWidth / 2, viewportHeight / 2, width, height);
   gl.uniform4f(u("uSurfMeta[0]"), 1, radius, 0, 0);
   gl.uniform4f(u("uSurfState[0]"), 0, 0, legibility ? 1 : 0, 0);
-  gl.uniform4f(u("uSurfTouch[0]"), interaction.x ?? width / 2, interaction.y ?? height / 2, glow, deformation.touchGlowRadius);
+  gl.uniform4f(u("uSurfTouch[0]"), (interaction.x ?? width / 2) + inset, (interaction.y ?? height / 2) + inset, glow, deformation.touchGlowRadius);
   gl.uniform1i(u("uProfile"), profileID[material.profile]);
   gl.uniform4f(u("uBarOptics"), material.bezel, material.thickness, material.ior, material.minJacobian);
   gl.uniform4f(u("uBarFx"), strength, material.dispersion, material.blur, material.saturate);
@@ -99,7 +112,7 @@ export function drawGlass(target, scene, bounds, geometry, material, interaction
   if (target.height !== rows) target.height = rows;
   const context = target.getContext("2d", { alpha: false });
   if (!context) return false;
-  context.drawImage(canvas, 0, 0);
+  context.drawImage(canvas, pad, pad, columns, rows, 0, 0, columns, rows);
   return !gl.isContextLost() && { polarity: legibility?.polarity };
 }
 
@@ -113,13 +126,13 @@ function getRendererBacking(width, height) {
 
 
 let samplePen;
-function backdropSamples(canvas, material) {
+function backdropSamples(canvas, material, pad, width, height) {
   if (!samplePen) {
     const sample = document.createElement("canvas");
     sample.width = sample.height = 4;
     samplePen = sample.getContext("2d", { alpha: false, willReadFrequently: true });
   }
-  samplePen.drawImage(canvas, 0, 0, 4, 4);
+  samplePen.drawImage(canvas, pad, pad, width, height, 0, 0, 4, 4);
   const { data } = samplePen.getImageData(0, 0, 4, 4);
   const samples = [];
   const { tintAlpha, tintColor, saturate, brightness, contrast } = material;

@@ -398,6 +398,49 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
   }
   .note-tab-highlight { border-color: Highlight; }
 }
+/* The original workspace materials, with the current tab and panel geometry. */
+:root[data-interface-material="classic"] {
+  & [data-glass-only] { display: none; }
+
+  & :is(.note-tab-group, .note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover, .recall-results, .about-note-panel) {
+    --glass-secondary-label: var(--secondary-label);
+    --glass-edge: var(--separator);
+    --glass-shadow: none;
+    background: var(--surface-editor);
+    border-color: var(--separator);
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  & .note-tab-group { background: transparent; }
+  & .note-action-menu {
+    background: var(--material-chrome);
+    box-shadow: 0 12px 34px #0009;
+    -webkit-backdrop-filter: var(--material-filter);
+    backdrop-filter: var(--material-filter);
+  }
+  & :is(.note-context-menu, .note-folder-submenu) { box-shadow: 0 .5rem 1.25rem rgb(0 0 0 / 42%); }
+  & .note-folder-submenu { background: var(--surface-control); border-color: var(--surface-editor); }
+  & .correction-popover {
+    background: var(--surface-elevated);
+    background: light-dark(var(--surface-elevated), #171717);
+    border-color: color-mix(in srgb, var(--secondary-label) 25%, transparent);
+    box-shadow: 0 10px 28px rgb(0 0 0 / 34%);
+  }
+  & .about-note-panel { background: var(--list); }
+  @media (prefers-contrast: more) {
+    & .note-action-menu { background: var(--surface-elevated); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  }
+  @media (forced-colors: active) {
+    & :is(.note-tab-group, .note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover, .recall-results, .about-note-panel) {
+      background: Canvas;
+      border-color: CanvasText;
+      box-shadow: none;
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+  }
+}
 .back-button { display: none; }
 
 .folder-dialog, .quick-dialog { color: var(--ink); background: var(--modal); }

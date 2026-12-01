@@ -1,7 +1,7 @@
 import { sampleWorkspace } from "./glass-scene.mjs?v=arb-316";
 import { drawGlass, glassSamplingInset } from "./liquid-glass-renderer.mjs?v=arb-316";
 
-import { readGlassMaterial } from "./glass-preferences.mjs?v=arb-315";
+import { readGlassMaterial } from "./glass-preferences.mjs?v=classic-material";
 import { drawGlassPreviewScene } from "./glass-preview-scenes.mjs?v=arb-315";
 import { gelatinousPull, glassDeformationForSize } from "./vendor/liquid-glass-web/motion.mjs";
 
@@ -38,8 +38,12 @@ function radiusOf(surface, width, height) {
   return Math.min(width / 2, height / 2, radius || 0);
 }
 
+function classicMaterial() {
+  return root.dataset.interfaceMaterial === "classic";
+}
+
 function schedule() {
-  if (!pending) pending = requestAnimationFrame(refresh);
+  if (!classicMaterial() && !pending) pending = requestAnimationFrame(refresh);
 }
 
 const sizes = new ResizeObserver(schedule);
@@ -220,6 +224,7 @@ function wireLensPreview() {
   }
 
   function draw() {
+    if (classicMaterial()) return;
     const width = stage.clientWidth;
     const height = stage.clientHeight;
     if (!width || !height) {
@@ -295,11 +300,25 @@ function wireLensPreview() {
   backdrop.addEventListener("change", () => redraw());
   sizes.observe(stage);
   clips.observe(lens);
-  return { redraw };
+  function clear() {
+    cancelAnimationFrame(nextFrame);
+    nextFrame = 0;
+    markRendered(lens, false);
+    canvas.hidden = true;
+  }
+  return { redraw, clear };
 }
 
 const preview = wireLensPreview();
-document.addEventListener("arbor:glass-material", schedule);
+document.addEventListener("arbor:glass-material", () => {
+  if (classicMaterial()) {
+    cancelAnimationFrame(pending);
+    pending = 0;
+    pressed = null;
+    for (const surface of records.keys()) unmount(surface);
+    preview?.clear();
+  } else schedule();
+});
 document.addEventListener("scroll", () => {
   clearTimeout(scrollTimer);
   scrollTimer = setTimeout(schedule, 72);
@@ -309,7 +328,7 @@ for (const preference of [reduced, forced, moreContrast, reducedMotion, matchMed
   preference.addEventListener("change", schedule);
 }
 document.addEventListener("pointerdown", event => {
-  if (event.button !== 0) return;
+  if (event.button !== 0 || classicMaterial()) return;
   const surface = event.target.closest(surfaceSelector);
   if (!surface || surface.matches(largeSurfaceSelector)) return;
   const material = readGlassMaterial();

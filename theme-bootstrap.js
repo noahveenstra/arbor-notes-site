@@ -3,14 +3,17 @@
 
   var theme = "system";
   var uiScale = "100";
+  var interfaceMaterial = "glass";
   try {
     var stored = JSON.parse(localStorage.getItem("arbor.web.appearance.v1") || "null");
     if (stored && (stored.theme === "light" || stored.theme === "dark" || stored.theme === "system")) theme = stored.theme;
+    if (stored && stored.glass && stored.glass.enabled === false) interfaceMaterial = "classic";
     if (stored && ["90", "100", "110", "125"].includes(stored.uiScale)) uiScale = stored.uiScale;
   } catch (error) {}
 
   var root = document.documentElement;
   root.dataset.uiScale = uiScale;
+  root.dataset.interfaceMaterial = interfaceMaterial;
   if (theme === "light" || theme === "dark") root.setAttribute("data-theme", theme);
   else root.removeAttribute("data-theme");
   if (theme === "system") return;

@@ -50,7 +50,7 @@ export const GLASS_CONTROLS = Object.assign({}, ...Object.values(GLASS_GROUPS));
 export function glassDefaults(preset = "clear", motionPreset = "snappy") {
   const seed = GLASS_VARIANTS[preset];
   return {
-    version: 3, preset, motionPreset,
+    version: 3, enabled: true, preset, motionPreset,
     profile: seed.profile, tintMode: "accent", tintColor: "#0e121c",
     frost: seed.blur, bodyOpacity: seed.tintAlpha, adaptiveContrast: seed.adaptiveContrast,
     refraction: seed.strength, ior: seed.ior, bezel: seed.bezel, thickness: seed.thickness,
@@ -86,6 +86,7 @@ export function normalizeGlassMaterial(saved) {
     Object.hasOwn(GLASS_VARIANTS, saved?.preset) ? saved.preset : "clear";
   const motionPreset = Object.hasOwn(GLASS_MOTION_PRESETS, saved?.motionPreset) ? saved.motionPreset : "snappy";
   const material = glassDefaults(preset, motionPreset);
+  material.enabled = saved?.enabled !== false;
   const input = saved?.version === 3 ? saved : saved ? migrateLegacy(saved, preset) : {};
   for (const [name, control] of Object.entries(GLASS_CONTROLS)) {
     const value = input[name];
@@ -115,9 +116,11 @@ let applied = false;
 
 export function setGlassMaterial(material) {
   if (applied && preferences === material) return;
+  const startRenderer = material.enabled !== false && (!applied || preferences.enabled === false);
   applied = true;
   preferences = material;
   const root = document.documentElement;
+  root.dataset.interfaceMaterial = material.enabled === false ? "classic" : "glass";
   root.dataset.glassEngine = material.engine;
   const style = root.style;
   style.setProperty("--glass-frost", `${material.frost}px`);
@@ -127,6 +130,10 @@ export function setGlassMaterial(material) {
   style.setProperty("--glass-contrast", material.contrast);
   style.setProperty("--glass-shadow-strength", material.shadow);
   style.setProperty("--glass-body-color", glassTint(material, "var(--workspace-accent)"));
+  if (startRenderer) {
+    // Keep the CSS material available while the optional optical renderer loads.
+    void import("./glass-material.mjs?v=classic-material").catch(() => {});
+  }
   document.dispatchEvent(new Event("arbor:glass-material"));
 }
 

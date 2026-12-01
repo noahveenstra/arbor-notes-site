@@ -4052,6 +4052,7 @@
     setGlassMaterial(material);
     syncGlassControls(material);
     syncSettingGroup("glassPreset");
+    syncSettingGroup("interfaceMaterial");
     recordPreferenceChange(before, label, group);
   }
 
@@ -4134,6 +4135,7 @@
   function selectedSettingsValue(group) {
     if (group === "uiScale") return state.appearance.uiScale;
     if (group === "theme") return appearanceTheme();
+    if (group === "interfaceMaterial") return state.appearance.glass.enabled ? "glass" : "classic";
     if (group === "glassPreset") return state.appearance.glass.preset;
     if (group === "textSize") return state.appearance.textSize;
     if (group === "margins") return state.appearance.margins;
@@ -4152,7 +4154,7 @@
   }
 
   function syncSettingsControls() {
-    ["theme", "uiScale", "textSize", "margins", "tabs", "glassPreset"].forEach(syncSettingGroup);
+    ["theme", "uiScale", "textSize", "margins", "tabs", "interfaceMaterial", "glassPreset"].forEach(syncSettingGroup);
     $("settings-accent").value = state.appearance.accent;
     syncGlassControls(state.appearance.glass);
     syncNoteFontChoices("settings", "header", state.appearance.headerFont);
@@ -16504,6 +16506,12 @@
       button.addEventListener("click", function () {
         const group = button.dataset.settingGroup;
         const value = button.dataset.settingValue;
+        if (group === "interfaceMaterial") {
+          if (selectedSettingsValue(group) !== value) {
+            saveGlassMaterial({ ...state.appearance.glass, enabled: value === "glass" }, "Change interface material", "settings-material");
+          }
+          return;
+        }
         if (group === "glassPreset") {
           if (state.appearance.glass.preset === value) return;
           const material = selectGlassPreset(state.appearance.glass, value);

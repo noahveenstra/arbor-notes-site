@@ -16,7 +16,7 @@
   <link rel="icon" href="./icons/favicon.ico" sizes="any">
   <link rel="icon" href="./icons/favicon-32.png" type="image/png" sizes="32x32">
   <link rel="icon" href="./icons/favicon-16.png" type="image/png" sizes="16x16">
-  <script src="./theme-bootstrap.js?v=arb-270-ui-scale"></script>
+  <script src="./theme-bootstrap.js?v=classic-material"></script>
   <script src="./rust-search.js?v=arb-125-integrity-20261126-a" defer></script>
   <style>
     /* First paint matches the notes mockup: canvas #141414, editor card #1c1c1c.
@@ -34,7 +34,7 @@
   <link rel="preload" href="./vendor/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./fonts.css?v=arb-271-averia">
   <link rel="stylesheet" href="./styles.css?v=arb-276-formatting">
-  <link rel="stylesheet" href="./ui.css?v=instant-owner-library">
+  <link rel="stylesheet" href="./ui.css?v=classic-material">
   <link rel="stylesheet" href="./arbor-view.css">
   <link rel="stylesheet" href="./settings.css?v=account-profile-circle">
   <link rel="stylesheet" href="./pwa.css?v=reliable-update-banner">
@@ -57,8 +57,7 @@
   <script src="./search-logic.js?v=arb-related-margin-20261125-a" data-required-global="ArborSearchLogic" defer></script>
   <script src="./note-sync.js?v=arb-287-newest-edit" data-required-global="ArborNoteSync" defer></script>
   <script src="./launch-library.js?v=arb-14-edit-journal" data-required-global="ArborLaunchLibrary" defer></script>
-  <script type="module" src="./glass-material.mjs?v=arb-316"></script>
-  <script src="./app-bootstrap.js?v=instant-owner-library" defer></script>
+  <script src="./app-bootstrap.js?v=classic-material" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -744,18 +743,25 @@
               </div>
             </div>
           </div>
-          <div class="settings-group" data-setting-label="Liquid Glass" data-setting-search="glass material regular clear tinted frost opacity refraction refractive index bezel thickness dispersion lighting motion preview">
-            <h3>Liquid Glass</h3>
+          <div class="settings-group" data-setting-label="Interface material" data-setting-search="classic original liquid glass material regular clear tinted frost opacity refraction refractive index bezel thickness dispersion lighting motion preview">
+            <h3>Interface material</h3>
             <div class="settings-card">
               <div class="settings-setting-row">
-                <div class="settings-setting-copy"><span id="settings-glass-label">Material</span><small id="settings-glass-help">Applies to tabs, menus, proofreading, search results, and About this Note. Saved in this browser.</small></div>
-                <div class="settings-segment" role="radiogroup" aria-labelledby="settings-glass-label" aria-describedby="settings-glass-help">
+                <div class="settings-setting-copy"><span id="settings-material-label">Style</span><small id="settings-material-help">Applies to tabs, menus, proofreading, search results, and About this Note. Saved in this browser.</small></div>
+                <div class="settings-segment" role="radiogroup" aria-labelledby="settings-material-label" aria-describedby="settings-material-help">
+                  <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="interfaceMaterial" data-setting-value="classic">Classic</button>
+                  <button type="button" role="radio" aria-checked="true" tabindex="0" data-setting-group="interfaceMaterial" data-setting-value="glass">Liquid Glass</button>
+                </div>
+              </div>
+              <div class="settings-setting-row" data-glass-only>
+                <div class="settings-setting-copy"><span id="settings-glass-label">Glass preset</span></div>
+                <div class="settings-segment" role="radiogroup" aria-labelledby="settings-glass-label">
                   <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="glassPreset" data-setting-value="tinted">Tinted</button>
                   <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="glassPreset" data-setting-value="regular">Regular</button>
                   <button type="button" role="radio" aria-checked="true" tabindex="0" data-setting-group="glassPreset" data-setting-value="clear">Clear</button>
                 </div>
               </div>
-              <div class="settings-glass-preview">
+              <div class="settings-glass-preview" data-glass-only>
                 <div class="settings-glass-preview-header">
                   <label for="settings-glass-preview">Live preview</label>
                   <select id="settings-glass-preview">
@@ -810,7 +816,7 @@
                   </div>
                 </div>
               </div>
-              <details class="settings-data-disclosure settings-glass-details" id="settings-glass-details">
+              <details class="settings-data-disclosure settings-glass-details" id="settings-glass-details" data-glass-only>
                 <summary>Fine-tune material<span id="settings-glass-custom" hidden> · Custom</span></summary>
                 <div class="settings-glass-controls" id="settings-glass-controls"></div>
                 <div class="settings-actions settings-glass-actions">

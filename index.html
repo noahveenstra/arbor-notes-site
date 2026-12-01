@@ -34,9 +34,9 @@
   <link rel="preload" href="./vendor/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./fonts.css?v=arb-271-averia">
   <link rel="stylesheet" href="./styles.css?v=arb-276-formatting">
-  <link rel="stylesheet" href="./ui.css?v=arb-306-tinted-glass">
+  <link rel="stylesheet" href="./ui.css?v=arb-307-glass-settings">
   <link rel="stylesheet" href="./arbor-view.css">
-  <link rel="stylesheet" href="./settings.css?v=arb-276-formatting">
+  <link rel="stylesheet" href="./settings.css?v=arb-307-glass-settings">
   <link rel="stylesheet" href="./pwa.css?v=arb-270-ui-scale">
   <link rel="stylesheet" href="./shortcuts.css?v=arb-62-transparency-20261126-a">
   <script src="./cloudkit-config.js?v=arb-215-popup-20261128-b" data-required-global="ARBOR_CLOUDKIT_CONFIG"></script>
@@ -57,7 +57,7 @@
   <script src="./search-logic.js?v=arb-related-margin-20261125-a" data-required-global="ArborSearchLogic" defer></script>
   <script src="./note-sync.js?v=arb-287-newest-edit" data-required-global="ArborNoteSync" defer></script>
   <script src="./launch-library.js?v=arb-14-edit-journal" data-required-global="ArborLaunchLibrary" defer></script>
-  <script src="./app-bootstrap.js?v=arb-287-journal-history" defer></script>
+  <script src="./app-bootstrap.js?v=arb-307-glass-settings" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -677,6 +677,63 @@
                   <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="uiScale" data-setting-value="125">125%</button>
                 </div>
               </div>
+            </div>
+          </div>
+          <div class="settings-group" data-setting-label="Liquid Glass" data-setting-search="glass material opaque frosted clear transparency blur tint saturation rim shine light angle shadow preview">
+            <h3>Liquid Glass</h3>
+            <div class="settings-card">
+              <div class="settings-setting-row">
+                <div class="settings-setting-copy"><span id="settings-glass-label">Material</span><small id="settings-glass-help">Set how much shows through tabs, context menus, and proofreading popups. Saved in this browser.</small></div>
+                <div class="settings-segment" role="radiogroup" aria-labelledby="settings-glass-label" aria-describedby="settings-glass-help">
+                  <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="glassPreset" data-setting-value="opaque">Opaque</button>
+                  <button type="button" role="radio" aria-checked="true" tabindex="0" data-setting-group="glassPreset" data-setting-value="frosted">Frosted</button>
+                  <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="glassPreset" data-setting-value="clear">Clear</button>
+                </div>
+              </div>
+              <div class="settings-glass-preview">
+                <div class="settings-glass-preview-header">
+                  <label for="settings-glass-preview">Live preview</label>
+                  <select id="settings-glass-preview">
+                    <option value="tabs">Note tabs</option>
+                    <option value="menu">Context menu</option>
+                    <option value="proofreading">Proofreading</option>
+                  </select>
+                </div>
+                <p class="settings-glass-reduced">Reduce Transparency is on. Glass uses an opaque base.</p>
+                <div class="settings-glass-scene" data-glass-preview="tabs" aria-hidden="true">
+                  <div class="settings-glass-tabs">
+                    <span class="note-tab-group is-active"><span class="note-tab">Weekend notes</span></span>
+                    <span class="note-tab-group"><span class="note-tab">Reading list</span></span>
+                  </div>
+                  <p class="settings-glass-scene-title">Weekend notes</p>
+                  <p>Take the long way home.</p>
+                </div>
+                <div class="settings-glass-scene settings-glass-overlay-scene" data-glass-preview="menu" aria-hidden="true" hidden>
+                  <p class="settings-glass-scene-title">All Notes</p>
+                  <p>Weekend notes</p><p>Reading list</p><p>Walks around town</p>
+                  <div class="note-context-menu settings-glass-menu">
+                    <span class="context-menu-item">Open in New Tab</span>
+                    <span class="context-menu-item">Move to Folder</span>
+                    <span class="context-menu-item">Move to Archive</span>
+                  </div>
+                </div>
+                <div class="settings-glass-scene settings-glass-overlay-scene" data-glass-preview="proofreading" aria-hidden="true" hidden>
+                  <p class="settings-glass-scene-title">Weekend notes</p>
+                  <p>We <u>cant</u> go until noon.</p>
+                  <p>Bring a book for the train.</p>
+                  <div class="correction-popover settings-glass-popup">
+                    <span class="correction-message">Missing apostrophe</span>
+                    <span class="correction-option">can’t</span>
+                  </div>
+                </div>
+              </div>
+              <details class="settings-data-disclosure settings-glass-details" id="settings-glass-details">
+                <summary>Fine-tune material<span id="settings-glass-custom" hidden> · Custom</span></summary>
+                <div class="settings-glass-controls" id="settings-glass-controls"></div>
+                <div class="settings-actions settings-glass-actions">
+                  <button id="settings-glass-reset" type="button" disabled>Reset to preset</button>
+                </div>
+              </details>
             </div>
           </div>
           <div class="settings-group">

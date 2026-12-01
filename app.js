@@ -262,6 +262,17 @@
   const SEMANTIC_BACKGROUND_BATCH_NOTES = 4;
   const SEMANTIC_BACKGROUND_BATCH_PASSAGES = 64;
   const ONBOARDING_ACCENTS = ["teal", "cobalt", "purple", "sienna", "rose"];
+  const GLASS_PRESETS = { opaque: 100, frosted: 82, clear: 42 };
+  const GLASS_CONTROLS = {
+    frost: { label: "Frost", min: 0, max: 100, unit: "%" },
+    blur: { label: "Backdrop blur", min: 0, max: 24, value: 12, unit: "px" },
+    tint: { label: "Accent tint", min: 0, max: 32, value: 12, unit: "%" },
+    saturation: { label: "Backdrop saturation", min: 0, max: 200, value: 135, unit: "%" },
+    rim: { label: "Rim shine", min: 0, max: 160, value: 100, unit: "%" },
+    sheen: { label: "Surface shine", min: 0, max: 160, value: 100, unit: "%" },
+    angle: { label: "Light angle", min: 0, max: 360, value: 155, unit: "°", cssUnit: "deg" },
+    shadow: { label: "Shadow", min: 0, max: 60, value: 28, unit: "%" },
+  };
   const MARGIN_OPTIONS = { condensed: 84, compact: 70, normal: 64, roomy: 58, spacious: 52 };
   const TEXT_SIZE_OPTIONS = { xsmall: 14, small: 18, medium: 20, large: 22, xlarge: 24 };
   const OPEN_NOTE_TABS_KEY = "arbor.web.open-tabs.v1";
@@ -388,6 +399,18 @@
     } catch (_) { return []; }
   }
 
+  function normalizeGlassMaterial(saved) {
+    const preset = Object.hasOwn(GLASS_PRESETS, saved?.preset) ? saved.preset : "frosted";
+    const material = { preset };
+    for (const [name, control] of Object.entries(GLASS_CONTROLS)) {
+      const value = saved?.[name];
+      material[name] = Number.isFinite(value)
+        ? Math.min(control.max, Math.max(control.min, Math.round(value)))
+        : control.value ?? GLASS_PRESETS[preset];
+    }
+    return material;
+  }
+
   function normalizeSettingsPreferences() {
     let stored = null;
     try { stored = JSON.parse(localStorage.getItem("arbor.web.appearance.v1") || "null"); } catch (_) {}
@@ -412,6 +435,7 @@
     if (!["system", "dark", "light"].includes(appearance.theme)) appearance.theme = "system";
     if (!["90", "100", "110", "125"].includes(appearance.uiScale)) appearance.uiScale = "100";
     if (!ONBOARDING_ACCENTS.includes(appearance.accent)) appearance.accent = "teal";
+    appearance.glass = normalizeGlassMaterial(appearance.glass);
     appearance.bodyWidth = MARGIN_OPTIONS[appearance.margins];
     appearance.bodySize = TEXT_SIZE_OPTIONS[appearance.textSize];
     state.preferences.tabsEnabled = Boolean(state.preferences.tabsEnabled);
@@ -3199,6 +3223,7 @@
       document.documentElement.style.getPropertyValue("--note-body-size") !== noteSize;
     document.documentElement.dataset.uiScale = state.appearance.uiScale;
     document.documentElement.dataset.accent = state.appearance.accent;
+    applyGlassMaterial(state.appearance.glass);
     document.documentElement.style.setProperty("--note-body-width", state.appearance.bodyWidth + "%");
     document.documentElement.style.setProperty("--note-body-size", noteSize);
     applyFontVariables("header", "default", state.appearance.headerFont);
@@ -3652,9 +3677,85 @@
     saveNoteFontOverrides(note, { header: null, body: null });
   }
 
+  function glassValue(name, value) {
+    return value + GLASS_CONTROLS[name].unit;
+  }
+
+  function applyGlassMaterial(material) {
+    const style = document.documentElement.style;
+    for (const [name, control] of Object.entries(GLASS_CONTROLS)) {
+      style.setProperty("--glass-setting-" + name, material[name] + (control.cssUnit || control.unit));
+    }
+  }
+
+  function syncGlassControls(material) {
+    const preset = normalizeGlassMaterial({ preset: material.preset });
+    const customized = Object.keys(GLASS_CONTROLS).some(name => material[name] !== preset[name]);
+    $("settings-glass-custom").hidden = !customized;
+    $("settings-glass-reset").disabled = !customized;
+    for (const input of $("settings-glass-controls").querySelectorAll('input[type="range"]')) {
+      const value = material[input.name];
+      const formatted = glassValue(input.name, value);
+      input.value = value;
+      input.setAttribute("aria-valuetext", formatted);
+      input.labels[0].querySelector("output").value = formatted;
+    }
+  }
+
+  function saveGlassMaterial(material, label, group) {
+    const before = capturePreferences();
+    state.appearance.glass = material;
+    persistAppearance();
+    applyGlassMaterial(material);
+    syncGlassControls(material);
+    syncSettingGroup("glassPreset");
+    recordPreferenceChange(before, label, group);
+  }
+
+  function wireGlassControls() {
+    const controls = $("settings-glass-controls");
+    for (const [name, control] of Object.entries(GLASS_CONTROLS)) {
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "range";
+      input.name = name;
+      input.id = "settings-glass-" + name;
+      input.min = control.min;
+      input.max = control.max;
+      label.htmlFor = input.id;
+      const caption = document.createElement("span");
+      caption.textContent = control.label;
+      const output = document.createElement("output");
+      output.setAttribute("for", input.id);
+      output.setAttribute("aria-hidden", "true");
+      label.append(caption, output, input);
+      controls.append(label);
+
+      input.addEventListener("input", function () {
+        const material = { ...state.appearance.glass, [name]: input.valueAsNumber };
+        applyGlassMaterial(material);
+        syncGlassControls(material);
+      });
+      input.addEventListener("change", function () {
+        const material = { ...state.appearance.glass, [name]: input.valueAsNumber };
+        saveGlassMaterial(material, "Adjust glass " + control.label.toLowerCase(), "settings-glass-" + name);
+      });
+    }
+    $("settings-glass-reset").addEventListener("click", function () {
+      saveGlassMaterial(normalizeGlassMaterial({ preset: state.appearance.glass.preset }), "Reset glass material");
+      $("settings-glass-details").querySelector("summary").focus();
+    });
+    $("settings-glass-preview").addEventListener("change", function () {
+      for (const scene of document.querySelectorAll("[data-glass-preview]")) {
+        scene.hidden = scene.dataset.glassPreview !== this.value;
+      }
+    });
+  }
+
   function selectedSettingsValue(group) {
     if (group === "uiScale") return state.appearance.uiScale;
     if (group === "theme") return appearanceTheme();
+    if (group === "glassPreset") return state.appearance.glass.preset;
     if (group === "textSize") return state.appearance.textSize;
     if (group === "margins") return state.appearance.margins;
     if (group === "tabs") return state.preferences.tabsEnabled ? "enabled" : "disabled";
@@ -3672,8 +3773,9 @@
   }
 
   function syncSettingsControls() {
-    ["theme", "uiScale", "textSize", "margins", "tabs"].forEach(syncSettingGroup);
+    ["theme", "uiScale", "textSize", "margins", "tabs", "glassPreset"].forEach(syncSettingGroup);
     $("settings-accent").value = state.appearance.accent;
+    syncGlassControls(state.appearance.glass);
     syncNoteFontChoices("settings", "header", state.appearance.headerFont);
     syncNoteFontChoices("settings", "body", state.appearance.bodyFont);
     const noteSortOrder = $("note-sort-order");
@@ -15167,6 +15269,7 @@
 
     bindCorrectionPopover();
     wireWelcomeControls();
+    wireGlassControls();
     document.addEventListener("keydown", function (event) {
       if (event.key === "Tab" || event.metaKey || event.ctrlKey || event.altKey || !isTypingTarget(event.target)) {
         document.documentElement.classList.add("keyboard-navigation");
@@ -15899,6 +16002,12 @@
       button.addEventListener("click", function () {
         const group = button.dataset.settingGroup;
         const value = button.dataset.settingValue;
+        if (group === "glassPreset") {
+          if (state.appearance.glass.preset === value && state.appearance.glass.frost === GLASS_PRESETS[value]) return;
+          const material = { ...state.appearance.glass, preset: value, frost: GLASS_PRESETS[value] };
+          saveGlassMaterial(material, "Change glass preset", "settings-glass-preset");
+          return;
+        }
         if (selectedSettingsValue(group) === value) { syncSettingGroup(group); return; }
         const before = capturePreferences();
         if (group === "theme") state.appearance.theme = value;

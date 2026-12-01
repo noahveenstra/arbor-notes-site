@@ -306,28 +306,29 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 :is(.note-tab-group, .note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover) {
   --glass-secondary-label: var(--secondary-label);
   --glass-secondary-label: color-mix(in srgb, var(--secondary-label), var(--label) 24%);
-  --glass-sheen: rgb(255 255 255 / 13%);
-  --glass-sheen: light-dark(rgb(255 255 255 / 52%), rgb(255 255 255 / 13%));
-  --glass-rim: rgb(255 255 255 / 23%);
-  --glass-rim: light-dark(rgb(255 255 255 / 90%), rgb(255 255 255 / 23%));
-  --glass-edge: color-mix(in srgb, var(--opaque-separator), var(--workspace-accent) 26%);
+  --glass-sheen: rgb(255 255 255 / calc(var(--glass-setting-sheen, 100%) * .13));
+  --glass-sheen: light-dark(rgb(255 255 255 / calc(var(--glass-setting-sheen, 100%) * .52)), rgb(255 255 255 / calc(var(--glass-setting-sheen, 100%) * .13)));
+  --glass-rim: rgb(255 255 255 / calc(var(--glass-setting-rim, 100%) * .23));
+  --glass-rim: light-dark(rgb(255 255 255 / calc(var(--glass-setting-rim, 100%) * .9)), rgb(255 255 255 / calc(var(--glass-setting-rim, 100%) * .23)));
+  --glass-edge: color-mix(in srgb, var(--opaque-separator), var(--workspace-accent) calc(var(--glass-setting-tint, 12%) * 2.167));
+  --glass-frost: var(--glass-setting-frost, 82%);
   background-color: var(--surface-elevated);
-  background-color: color-mix(in srgb, var(--glass-base, var(--surface-elevated)), var(--workspace-accent) var(--glass-tint, 12%));
-  background-image: linear-gradient(155deg, var(--glass-sheen), transparent 54%);
+  background-color: color-mix(in srgb, var(--glass-base, var(--surface-elevated)), var(--workspace-accent) var(--glass-tint, var(--glass-setting-tint, 12%)));
+  background-image: linear-gradient(var(--glass-setting-angle, 155deg), var(--glass-sheen), transparent 54%);
   border-color: var(--glass-edge);
   box-shadow:
     inset 0 1px var(--glass-rim),
-    inset 0 -1px rgb(0 0 0 / 7%),
+    inset 0 -1px rgb(0 0 0 / calc(var(--glass-setting-rim, 100%) * .07)),
     var(--glass-shadow, 0 0 0 0 transparent);
 }
 .note-tab-group {
-  --glass-base: var(--list);
-  --glass-tint: 7%;
+  --glass-base: color-mix(in srgb, var(--list) var(--glass-frost), transparent);
+  --glass-tint: calc(var(--glass-setting-tint, 12%) * 7 / 12);
   --glass-shadow: inset 0 0 0 1px var(--glass-edge);
 }
-.note-tab-group.is-active, .note-tab-group:hover, .note-tab-group:focus-within { --glass-tint: 13%; }
+.note-tab-group.is-active, .note-tab-group:hover, .note-tab-group:focus-within { --glass-tint: calc(var(--glass-setting-tint, 12%) * 13 / 12); }
 :is(.note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover) {
-  --glass-shadow: 0 10px 28px rgb(0 0 0 / 28%);
+  --glass-shadow: 0 10px 28px rgb(0 0 0 / var(--glass-setting-shadow, 28%));
   -webkit-backdrop-filter: var(--glass-filter, none);
   backdrop-filter: var(--glass-filter, none);
 }
@@ -335,14 +336,14 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 .note-folder-item-count, .note-folder-empty { color: var(--glass-secondary-label); }
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
   :is(.note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover) {
-    --glass-base: color-mix(in srgb, var(--surface-elevated) var(--glass-opacity, 82%), transparent);
-    --glass-filter: blur(12px) saturate(135%);
+    --glass-base: color-mix(in srgb, var(--surface-elevated) var(--glass-frost), transparent);
+    --glass-filter: blur(var(--glass-setting-blur, 12px)) saturate(var(--glass-setting-saturation, 135%));
   }
-  .correction-popover { --glass-opacity: 94%; }
+  .correction-popover { --glass-frost: min(100%, var(--glass-setting-frost, 82%) + 12%); }
 }
 @media (prefers-reduced-transparency: reduce) {
-  :is(.note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover) {
-    --glass-base: var(--surface-elevated);
+  :is(.note-tab-group, .note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover) {
+    --glass-frost: 100%;
     --glass-filter: none;
   }
 }

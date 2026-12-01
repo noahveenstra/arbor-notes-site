@@ -262,16 +262,21 @@
   const SEMANTIC_BACKGROUND_BATCH_NOTES = 4;
   const SEMANTIC_BACKGROUND_BATCH_PASSAGES = 64;
   const ONBOARDING_ACCENTS = ["teal", "cobalt", "purple", "sienna", "rose"];
-  const GLASS_PRESETS = { opaque: 100, frosted: 82, clear: 42 };
+  const GLASS_PRESETS = { opaque: 100, frosted: 48, clear: 3 };
   const GLASS_CONTROLS = {
+    depth: { label: "Depth", min: 0, max: 1, value: .55, unit: "", step: .01 },
+    bend: { label: "Bend", min: 0, max: 3, value: 1.7, unit: "", step: .01 },
+    dispersion: { label: "Dispersion", min: 0, max: 2, value: 1.4, unit: "", step: .01 },
+    zoom: { label: "Magnification", min: 1, max: 2, value: 1.29, unit: "×", cssUnit: "", step: .01 },
     frost: { label: "Frost", min: 0, max: 100, unit: "%" },
-    blur: { label: "Backdrop blur", min: 0, max: 24, value: 12, unit: "px" },
+    blur: { label: "Backdrop blur", min: 0, max: 24, value: 0, unit: "px" },
     tint: { label: "Accent tint", min: 0, max: 32, value: 12, unit: "%" },
-    saturation: { label: "Backdrop saturation", min: 0, max: 200, value: 135, unit: "%" },
+    saturation: { label: "Backdrop saturation", min: 0, max: 200, value: 100, unit: "%" },
     rim: { label: "Rim shine", min: 0, max: 160, value: 100, unit: "%" },
     sheen: { label: "Surface shine", min: 0, max: 160, value: 100, unit: "%" },
     angle: { label: "Light angle", min: 0, max: 360, value: 155, unit: "°", cssUnit: "deg" },
     shadow: { label: "Shadow", min: 0, max: 60, value: 28, unit: "%" },
+    size: { label: "Preview lens size", min: 90, max: 200, value: 150, unit: "px" },
   };
   const MARGIN_OPTIONS = { condensed: 84, compact: 70, normal: 64, roomy: 58, spacious: 52 };
   const TEXT_SIZE_OPTIONS = { xsmall: 14, small: 18, medium: 20, large: 22, xlarge: 24 };
@@ -400,12 +405,14 @@
   }
 
   function normalizeGlassMaterial(saved) {
-    const preset = Object.hasOwn(GLASS_PRESETS, saved?.preset) ? saved.preset : "frosted";
-    const material = { preset };
+    const preset = Object.hasOwn(GLASS_PRESETS, saved?.preset) ? saved.preset : "clear";
+    const material = { preset, version: 2 };
+    const priorDefaults = { frost: { opaque: 100, frosted: 82, clear: 42 }[preset], blur: 12, saturation: 135 };
     for (const [name, control] of Object.entries(GLASS_CONTROLS)) {
       const value = saved?.[name];
-      material[name] = Number.isFinite(value)
-        ? Math.min(control.max, Math.max(control.min, Math.round(value)))
+      const changed = saved?.version === 2 || value !== priorDefaults[name];
+      material[name] = Number.isFinite(value) && changed
+        ? Math.min(control.max, Math.max(control.min, Math.round(value * 100) / 100))
         : control.value ?? GLASS_PRESETS[preset];
     }
     return material;
@@ -3683,9 +3690,15 @@
 
   function applyGlassMaterial(material) {
     const style = document.documentElement.style;
+    let changed = false;
     for (const [name, control] of Object.entries(GLASS_CONTROLS)) {
-      style.setProperty("--glass-setting-" + name, material[name] + (control.cssUnit || control.unit));
+      const property = "--glass-setting-" + name;
+      const value = material[name] + (control.cssUnit ?? control.unit);
+      if (style.getPropertyValue(property) === value) continue;
+      style.setProperty(property, value);
+      changed = true;
     }
+    if (changed) document.dispatchEvent(new Event("arbor:glass-material"));
   }
 
   function syncGlassControls(material) {
@@ -3722,6 +3735,7 @@
       input.id = "settings-glass-" + name;
       input.min = control.min;
       input.max = control.max;
+      input.step = control.step ?? 1;
       label.htmlFor = input.id;
       const caption = document.createElement("span");
       caption.textContent = control.label;
@@ -3749,6 +3763,7 @@
       for (const scene of document.querySelectorAll("[data-glass-preview]")) {
         scene.hidden = scene.dataset.glassPreview !== this.value;
       }
+      document.dispatchEvent(new Event("arbor:glass-material"));
     });
   }
 

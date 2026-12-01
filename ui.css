@@ -302,7 +302,7 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
     border-radius: 0;
   }
 }
-/* Share the lit edge and accent tint. Frost only the small floating surfaces. */
+/* Keep the tint and finish separate from the optical background. */
 :is(.note-tab-group, .note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover) {
   --glass-secondary-label: var(--secondary-label);
   --glass-secondary-label: color-mix(in srgb, var(--secondary-label), var(--label) 24%);
@@ -311,7 +311,7 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
   --glass-rim: rgb(255 255 255 / calc(var(--glass-setting-rim, 100%) * .23));
   --glass-rim: light-dark(rgb(255 255 255 / calc(var(--glass-setting-rim, 100%) * .9)), rgb(255 255 255 / calc(var(--glass-setting-rim, 100%) * .23)));
   --glass-edge: color-mix(in srgb, var(--opaque-separator), var(--workspace-accent) calc(var(--glass-setting-tint, 12%) * 2.167));
-  --glass-frost: var(--glass-setting-frost, 82%);
+  --glass-frost: var(--glass-setting-frost, 3%);
   background-color: var(--surface-elevated);
   background-color: color-mix(in srgb, var(--glass-base, var(--surface-elevated)), var(--workspace-accent) var(--glass-tint, var(--glass-setting-tint, 12%)));
   background-image: linear-gradient(var(--glass-setting-angle, 155deg), var(--glass-sheen), transparent 54%);
@@ -337,15 +337,44 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
   :is(.note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover) {
     --glass-base: color-mix(in srgb, var(--surface-elevated) var(--glass-frost), transparent);
-    --glass-filter: blur(var(--glass-setting-blur, 12px)) saturate(var(--glass-setting-saturation, 135%));
+    --glass-filter: blur(var(--glass-setting-blur, 0px)) saturate(var(--glass-setting-saturation, 100%));
   }
-  .correction-popover { --glass-frost: min(100%, var(--glass-setting-frost, 82%) + 12%); }
+  .correction-popover { --glass-frost: min(100%, var(--glass-setting-frost, 3%) + 12%); }
+}
+.glass-filter-defs {
+  position: absolute;
+  inline-size: 0;
+  block-size: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+[data-glass-optics="backdrop"] {
+  --glass-live-filter: var(--glass-optical-filter) blur(var(--glass-setting-blur, 0px)) saturate(var(--glass-setting-saturation, 100%));
+  -webkit-backdrop-filter: var(--glass-live-filter);
+  backdrop-filter: var(--glass-live-filter);
+}
+[data-glass-optics="canvas"] {
+  isolation: isolate;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.glass-optical-plate {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  filter: blur(var(--glass-setting-blur, 0px)) saturate(var(--glass-setting-saturation, 100%));
+  pointer-events: none;
 }
 @media (prefers-reduced-transparency: reduce) {
   :is(.note-tab-group, .note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover) {
     --glass-frost: 100%;
     --glass-filter: none;
   }
+  [data-glass-optics] { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .glass-optical-plate { display: none; }
 }
 @media (forced-colors: active) {
   :is(.note-tab-group, .note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover) {

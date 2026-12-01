@@ -4059,7 +4059,8 @@
       const rows = await context.sync(state.nativeSchema ? "native" : "web", noteId, context.store.acknowledged(entry));
       if (!context.current()) return;
       if (rows === null || noteMetadata.isPermanentlyDeletedNote(state.records.get(noteId))) {
-        await context.store.forgetDeleted(noteId);
+        const removed = await context.store.forgetDeleted(noteId);
+        if (context.current()) updateNoteVersionView(noteId, removed);
         return;
       }
       const confirmed = await context.store.confirm(noteId, rows);
@@ -9045,8 +9046,10 @@
     }
     if (permanentlyDeleted) {
       state.syncBaselines.delete(record.recordName);
-      getNoteVersionContext().then(context => {
-        if (context?.current()) return context.store.forgetDeleted(record.recordName);
+      getNoteVersionContext().then(async context => {
+        if (!context?.current()) return;
+        const removed = await context.store.forgetDeleted(record.recordName);
+        if (context.current()) updateNoteVersionView(record.recordName, removed);
       }).catch(() => {});
     }
   }
@@ -11111,7 +11114,9 @@
           } catch (error) { showToast(readableError(error), true); }
         };
         row.append(label, download);
-        if (primary && (edit?.creation || (edit?.base?.recordChangeTag && state.records.has(name))) &&
+        const currentRecord = state.records.get(name);
+        if (primary && !noteMetadata.isPermanentlyDeletedNote(currentRecord) &&
+            (edit?.creation || (edit?.base?.recordChangeTag && currentRecord)) &&
             sameSyncDocument(draft, queued) && state.nativeZoneExists && state.database && navigator.locks) {
           const sync = document.createElement("button");
           sync.type = "button";
@@ -11155,6 +11160,8 @@
       return await navigator.locks.request("arbor.recover-edit." + JSON.stringify([owner, name]), { ifAvailable: true }, async function (lock) {
         if (!lock) return;
         checkRecovery();
+        const removedMessage = "The original note was permanently deleted. Download your Markdown to keep your edits.";
+        if (noteMetadata.isPermanentlyDeletedNote(state.records.get(name))) parkEdit(removedMessage);
         let record;
         if (edit.creation) {
           try { record = await fetchCurrentRecordAfterCreateConflict(name); }
@@ -11166,6 +11173,7 @@
           record = await fetchCurrentNoteRecord(edit);
           checkRecovery();
         }
+        if (noteMetadata.isPermanentlyDeletedNote(record)) parkEdit(removedMessage);
         const template = record || edit.creation;
         const native = isNativeModelRecord(template, "CapturedNote");
         if (!template || isArchived(template) || (state.nativeSchema ? !native : template.recordType !== "ArborNote") ||
@@ -11898,6 +11906,7 @@
       if (!accountSessionCurrent(session) || browserOffline()) return;
       if (!edit.revision || reviewOnlyEditVersions.has(edit.revision) || edit.writer === EDIT_WRITER ||
           !state.recoveredEditNames.has(edit.recordName) || countByNote.get(edit.recordName) !== 1 ||
+          noteMetadata.isPermanentlyDeletedNote(state.records.get(edit.recordName)) ||
           (!edit.creation && (!edit.base?.recordChangeTag || !state.records.has(edit.recordName)))) continue;
       try {
         await navigator.locks.request(editWriterLock(edit.writer), { ifAvailable: true }, async lock => {

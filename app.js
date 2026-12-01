@@ -2296,7 +2296,7 @@
     const noteRecords = [];
     const folderRecords = [];
     for (const record of state.records.values()) {
-      if (record.recordType === "ArborNote") noteRecords.push(record);
+      if (record.recordType === "ArborNote" && !noteMetadata.isPermanentlyDeletedNote(record)) noteRecords.push(record);
       if (record.recordType === "ArborFolder") folderRecords.push(record);
     }
     state.notes = noteRecords.map(toNote);
@@ -3889,7 +3889,7 @@
     context.current = () => noteVersionContext === context && state.noteHistoryAccountKey === scope &&
       (state.demo || (!state.accountCacheSuspended && state.connectionUserID === owner && browserLibraryOwner() === scope));
     noteVersionContext = context;
-    noteVersionsModule ||= import("./note-versions.mjs?v=arb-287-history-reconciliation");
+    noteVersionsModule ||= import("./note-versions.mjs?v=arb-288-delete-marker");
     context.promise = noteVersionsModule.then(module => {
       context.store = module.createNoteVersionStore({
         scope, indexedDB: window.indexedDB, memoryOnly: state.demo, isCurrent: context.current
@@ -3950,6 +3950,7 @@
     const burst = noteVersionBurst;
     if (!burst) return Promise.resolve(true);
     noteVersionBurst = null;
+    if (noteMetadata.isPermanentlyDeletedNote(state.records.get(burst.noteId))) return Promise.resolve(true);
     if (sameSyncDocument(burst.before, burst.version)) return Promise.resolve(true);
     const revision = burst.revision;
     if (revision && noteVersionCaptures.has(revision)) return noteVersionCaptures.get(revision);
@@ -4028,6 +4029,9 @@
 
   function syncNoteVersionHistory(context, noteId) {
     if (!context.current() || !canSyncNoteVersions() || !state.records.has(noteId)) return;
+    if (noteMetadata.isPermanentlyDeletedNote(state.records.get(noteId))) {
+      return context.store.forgetDeleted(noteId);
+    }
     if (context.inFlight.has(noteId)) return context.inFlight.get(noteId);
     const job = (async () => {
       const entry = await context.store.read(noteId);
@@ -4054,6 +4058,10 @@
       }
       const rows = await context.sync(state.nativeSchema ? "native" : "web", noteId, context.store.acknowledged(entry));
       if (!context.current()) return;
+      if (rows === null || noteMetadata.isPermanentlyDeletedNote(state.records.get(noteId))) {
+        await context.store.forgetDeleted(noteId);
+        return;
+      }
       const confirmed = await context.store.confirm(noteId, rows);
       context.retryDelay = 30_000;
       if (context.current()) updateNoteVersionView(noteId, confirmed);
@@ -9017,6 +9025,8 @@
   function applyLibraryRecord(record) {
     if (!cloudKitWebZone.isLibraryRecord(record, state.nativeSchema)) return;
     const previous = state.records.get(record.recordName);
+    if (noteMetadata.isPermanentlyDeletedNote(previous) && !noteMetadata.isPermanentlyDeletedNote(record)) return;
+    const permanentlyDeleted = noteMetadata.isPermanentlyDeletedNote(record);
     const retryBlockedRevision = state.previewRetryBlocks.get(record.recordName);
     if (retryBlockedRevision != null && retryBlockedRevision !== previewRecordRevision(record)) {
       state.previewRetryBlocks.delete(record.recordName);
@@ -9024,7 +9034,7 @@
     state.records.set(record.recordName, record);
     const warm = state.warmPreviewBodies.get(record.recordName);
     if (warm && warm.requestRevision !== previewRecordRevision(record)) state.warmPreviewBodies.delete(record.recordName);
-    if (cachedBodyIsStale(previous, record)) {
+    if (permanentlyDeleted || cachedBodyIsStale(previous, record)) {
       state.bodyCache.delete(record.recordName);
       state.previewCache.delete(record.recordName);
       state.previewCacheRevision.delete(record.recordName);
@@ -9032,6 +9042,12 @@
       state.previewLoadErrors.delete(record.recordName);
     } else if (previous && previewIsCurrent(record.recordName, previous)) {
       state.previewCacheRevision.set(record.recordName, previewRecordRevision(record));
+    }
+    if (permanentlyDeleted) {
+      state.syncBaselines.delete(record.recordName);
+      getNoteVersionContext().then(context => {
+        if (context?.current()) return context.store.forgetDeleted(record.recordName);
+      }).catch(() => {});
     }
   }
 
@@ -9085,6 +9101,7 @@
           applyLibraryRecord(record);
         });
         (changes.deletedRecords || []).forEach(function (record) {
+          if (noteMetadata.isPermanentlyDeletedNote(state.records.get(record.recordName))) return;
           state.records.delete(record.recordName); state.bodyCache.delete(record.recordName);
           state.previewCache.delete(record.recordName); state.previewLoadErrors.delete(record.recordName);
           state.warmPreviewBodies.delete(record.recordName);
@@ -9213,6 +9230,15 @@
           deletedNames.delete(record.recordName);
           const previous = state.records.get(record.recordName);
           if (previous?.recordChangeTag && previous.recordChangeTag === record.recordChangeTag) return;
+          if (noteMetadata.isPermanentlyDeletedNote(previous) && !noteMetadata.isPermanentlyDeletedNote(record)) return;
+          if (noteMetadata.isPermanentlyDeletedNote(record)) {
+            changedNames.delete(record.recordName);
+            cachedMetadataChanges.delete(record.recordName);
+            deletedNames.add(record.recordName);
+            state.pendingRemoteRecords.delete(record.recordName);
+            applyLibraryRecord(record);
+            return;
+          }
           changedNames.add(record.recordName);
           if (record.recordName === state.selectedRecordName && (state.dirty || state.saveFlightCount > 0)) {
             state.pendingRemoteRecords.set(record.recordName, record);
@@ -9225,6 +9251,7 @@
         });
         (changes.deletedRecords || []).forEach(function (record) {
           const recordName = record.recordName;
+          if (noteMetadata.isPermanentlyDeletedNote(state.records.get(recordName))) return;
           changedNames.delete(recordName);
           cachedMetadataChanges.delete(recordName);
           deletedNames.add(recordName);
@@ -9276,7 +9303,9 @@
       }
       if (changedNames.size || deletedNames.size || selectedRecord) {
         syncDerivedCollections();
-        if (deletedNames.has(state.selectedRecordName) && !state.records.has(state.selectedRecordName)) {
+        const selectedCurrent = state.records.get(state.selectedRecordName);
+        if (deletedNames.has(state.selectedRecordName) &&
+            (!selectedCurrent || (noteMetadata.isPermanentlyDeletedNote(selectedCurrent) && !noteEditInProgress(state.selectedRecordName)))) {
           const remaining = restoreOpenTabsForLoadedNotes();
           state.skipNextListTransition = true;
           selectRestoredNote(remaining.note);
@@ -10753,6 +10782,9 @@
 
   async function documentFromCloudKitRecord(record, session, database, zoneID) {
     if (!record) throw new Error("CloudKit returned no current note version.");
+    if (noteMetadata.isPermanentlyDeletedNote(record) || noteMetadata.isPermanentlyDeletedNote(state.records.get(record.recordName))) {
+      throw new Error("This note was permanently deleted in iCloud.");
+    }
     if (isNativeModelRecord(record, "CapturedNote")) {
       let body = fieldValue(record, "text");
       if (typeof body !== "string") {
@@ -11578,6 +11610,9 @@
   }
 
   function saveToDatabase(records, historyContext, operationContext) {
+    if ([records].flat().some(record => noteMetadata.isPermanentlyDeletedNote(state.records.get(record?.recordName)))) {
+      throw new Error("This note was permanently deleted in iCloud.");
+    }
     const context = historyContext || operationContext;
     const nativeSchema = context ? context.nativeSchema : state.nativeSchema;
     const database = context ? context.database : state.database;

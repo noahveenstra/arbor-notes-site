@@ -3,6 +3,14 @@ const NOTE_METADATA_FIELDS = Object.freeze({
   ArborNote: new Set(["relativePath", "archivedAt", "modifiedAt", "lastModifiedDeviceID", "lastModifiedDeviceName"])
 });
 
+export function isPermanentlyDeletedNote(record) {
+  return record?.recordType === "ArborNote"
+    && record.fields?.schemaEpoch?.value === 2
+    && record.fields?.bodyStorageRaw?.value === "deleted"
+    && typeof record.fields?.noteUUID?.value === "string"
+    && record.fields.noteUUID.value.length > 0;
+}
+
 export function noteArchiveChanges(recordType, path, archivedAt) {
   const changes = { archivedAt: { value: archivedAt } };
   if (recordType === "ArborNote") {
@@ -24,6 +32,7 @@ export function createNoteMetadataUpdate(record, changes) {
   if (typeof record.recordChangeTag !== "string" || !record.recordChangeTag) {
     throw new Error("The note has no current revision. Refresh it before moving or archiving.");
   }
+  if (isPermanentlyDeletedNote(record)) throw new Error("This note was permanently deleted in iCloud.");
   if (!changes || typeof changes !== "object" || Array.isArray(changes)) {
     throw new TypeError("Metadata changes are required.");
   }

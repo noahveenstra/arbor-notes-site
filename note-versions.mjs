@@ -90,7 +90,7 @@ export function createNoteVersionStore({ scope, isCurrent, indexedDB, memoryOnly
     const empty = { scope, noteId, rows: [] };
     if (memoryOnly) {
       const previous = memory.get(noteId) || empty;
-      const next = change ? change(previous) : previous;
+      const next = change && !previous.deleted ? change(previous) : previous;
       if (change) memory.set(noteId, next);
       return Promise.resolve(next);
     }
@@ -100,7 +100,7 @@ export function createNoteVersionStore({ scope, isCurrent, indexedDB, memoryOnly
         if (!isCurrent()) { abort(); return; }
         try {
           const previous = request.result || empty;
-          const next = change ? change(previous) : previous;
+          const next = change && !previous.deleted ? change(previous) : previous;
           if (next !== previous) store.put(next);
           result(next);
         } catch (_) { abort(); }
@@ -110,6 +110,7 @@ export function createNoteVersionStore({ scope, isCurrent, indexedDB, memoryOnly
 
   return {
     read: noteId => note(noteId),
+    forgetDeleted: noteId => note(noteId, () => ({ scope, noteId, rows: [], deleted: true })),
     acknowledged: entry => acknowledgedRows(entry.rows, entry.draftRevisions),
     capture: (noteId, version, original, draftRevision) => note(noteId, entry => {
       const rows = captureNoteVersion(entry.rows, version, original);
@@ -248,6 +249,9 @@ export function createNoteVersionSync(client, isCurrent) {
     }
     requireCurrent();
     const payload = JSON.parse(recordValue(manifest, name));
+    if (payload?.format === "arbor-note-versions-deleted" && payload.version === 1 && Object.keys(payload).length === 2) {
+      return { rows: [], removed: true };
+    }
     if (payload.format !== "arbor-note-versions" || payload.version !== 1 ||
         !Number.isInteger(payload.count) || payload.count < 1 || payload.count > MAX_PARTS) {
       throw new Error("iCloud has an unsupported note version format.");
@@ -277,6 +281,7 @@ export function createNoteVersionSync(client, isCurrent) {
       requireCurrent();
       try {
         const remote = await read(name);
+        if (remote.removed) return null;
         const merged = mergeNoteVersions(remote.rows, rows);
         if (JSON.stringify(merged) === JSON.stringify(remote.rows)) return remote.rows;
         const { encoding, data } = await encodeRows(merged);
@@ -301,6 +306,7 @@ export function createNoteVersionSync(client, isCurrent) {
         });
         if (confirmed) return merged;
         const lookup = await read(name);
+        if (lookup.removed) return null;
         if (JSON.stringify(lookup.rows) === JSON.stringify(merged)) return merged;
         throw new Error("iCloud has not confirmed this note’s history.");
       } catch (error) {

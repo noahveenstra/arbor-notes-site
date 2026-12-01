@@ -429,16 +429,6 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 .shared-note-view-actions { margin-top: 20px; padding-top: 8px; border-top: 1px solid var(--separator); }
 .shared-note-view-actions .folder-create-actions { justify-content: flex-start; margin-top: 10px; }
 .shared-note-dialog h3 { margin: 20px 0 12px; font-size: 20px; overflow-wrap: anywhere; }
-.shared-note-body { max-height: min(52dvh, 36rem); overflow: auto; font: 400 15px/1.55 var(--font-sans); overflow-wrap: anywhere; }
-.shared-note-body > :first-child { margin-top: 0; }
-.shared-note-body.is-live { white-space: pre-wrap; min-height: 5em; }
-.shared-note-body[contenteditable] { border: 1px solid var(--separator); border-radius: 6px; padding: 10px; cursor: text; }
-.shared-note-body[contenteditable]:focus { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.shared-note-body [data-heading] { font-weight: 700; }
-.shared-note-body [data-heading="1"] { font-size: 1.5em; }
-.shared-note-body [data-heading="2"] { font-size: 1.25em; }
-.shared-note-body [data-quote] { color: var(--secondary-label); }
-.shared-note-surface { position: relative; }
 .shared-note-cursors { position: absolute; inset: 0; pointer-events: none; overflow: clip; }
 .shared-note-cursor {
   position: absolute; width: 2px; background-color: var(--shared-note-cursor-color); color: white;
@@ -1688,4 +1678,11 @@ html[data-theme="light"] .sidebar-brand img { filter: none; }
   .arbors-beta-page { padding: 22px 18px; }
   .editor-header:has(.arbors-beta-return:not([hidden])) { gap: 8px; }
   .arbors-beta-return { position: static; }
+}
+
+#shared-page-feedback {
+  width: min(var(--note-body-width), 100%);
+  margin: 12px auto;
+  color: var(--secondary-label);
+  font-size: 12px;
 }

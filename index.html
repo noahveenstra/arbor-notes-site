@@ -34,7 +34,7 @@
   <link rel="preload" href="./vendor/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./fonts.css?v=arb-271-averia">
   <link rel="stylesheet" href="./styles.css?v=arb-276-formatting">
-  <link rel="stylesheet" href="./ui.css?v=settings-avatar">
+  <link rel="stylesheet" href="./ui.css?v=inline-collaboration">
   <link rel="stylesheet" href="./arbor-view.css">
   <link rel="stylesheet" href="./settings.css?v=account-profile-circle">
   <link rel="stylesheet" href="./pwa.css?v=reliable-update-banner">
@@ -58,7 +58,7 @@
   <script src="./note-sync.js?v=arb-287-newest-edit" data-required-global="ArborNoteSync" defer></script>
   <script src="./launch-library.js?v=arb-14-edit-journal" data-required-global="ArborLaunchLibrary" defer></script>
   <script type="module" src="./glass-material.mjs?v=arb-316"></script>
-  <script src="./app-bootstrap.js?v=settings-avatar" defer></script>
+  <script src="./app-bootstrap.js?v=inline-collaboration" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -335,6 +335,11 @@
             </div>
             <textarea class="note-title" id="note-title" rows="1" maxlength="180" aria-label="Note title" placeholder="Untitled"></textarea>
             <div id="rich-editor"></div>
+            <div id="shared-note-cursors" class="shared-note-cursors" aria-hidden="true"></div>
+            <div id="shared-page-feedback" hidden>
+              <span id="shared-page-status" role="status"></span>
+              <button type="button" class="editor-retry-button" id="shared-page-retry" hidden>Retry</button>
+            </div>
           </article>
         </div>
         <div class="editor-formatting-tools" id="editor-formatting-tools" role="toolbar" aria-label="Text formatting">
@@ -491,13 +496,6 @@
         <input id="shared-note-url" type="url" required autocomplete="off" spellcheck="false" enterkeyhint="go">
       </div>
       <p id="shared-note-status" class="shared-note-status" role="status"></p>
-      <section id="shared-note-preview" aria-labelledby="shared-note-title" hidden>
-        <h3 id="shared-note-title"></h3>
-        <div class="shared-note-surface">
-          <article id="shared-note-body" class="shared-note-body"></article>
-          <div id="shared-note-cursors" class="shared-note-cursors" aria-hidden="true"></div>
-        </div>
-      </section>
       <section id="shared-note-users" class="shared-note-users" aria-labelledby="shared-note-users-heading" hidden>
         <h3 id="shared-note-users-heading">Users</h3>
         <ul class="collaborator-list" id="shared-note-user-list"></ul>

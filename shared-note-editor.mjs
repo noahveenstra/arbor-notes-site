@@ -1,338 +1,205 @@
-const ink = [
-  ["code", "code"], ["bold", "strong"], ["italic", "em"],
-  ["underline", "u"], ["strikethrough", "s"],
-];
-const segmenter = new Intl.Segmenter();
+import Delta from "./vendor/collaboration/quill-delta.mjs";
+import { readEditorDocument, paintSharedNoteBody } from "./shared-note-document.mjs";
 
-function styledText(document, part, attributes) {
-  let node = document.createTextNode(part);
-  for (const [attr, tag] of ink) {
-    if (attributes[attr] !== true && !(attr === "strikethrough" && attributes.strike === true)) continue;
-    const mark = document.createElement(tag);
-    mark.append(node);
-    node = mark;
-  }
-  const link = attributes.link;
-  if (typeof link === "string" && /^(https?:|mailto:|tel:)/iu.test(link)) {
-    const anchor = document.createElement("a");
-    anchor.href = link;
-    anchor.target = "_blank";
-    anchor.rel = "noopener noreferrer";
-    anchor.append(node);
-    node = anchor;
-  }
-  const level = attributes.heading ?? attributes.header;
-  if ((Number.isInteger(level) && level >= 1 && level <= 6) || attributes.blockquote || attributes.list) {
-    const span = document.createElement("span");
-    if (Number.isInteger(level) && level >= 1 && level <= 6) span.dataset.heading = level;
-    if (attributes.blockquote === true) span.dataset.quote = "";
-    if (["bullet", "unordered", "ordered"].includes(attributes.list)) span.dataset.list = attributes.list;
-    span.append(node);
-    node = span;
-  }
-  return node;
-}
+export { paintSharedNoteBody };
 
-export function paintSharedNoteBody(element, delta) {
-  const document = element.ownerDocument;
-  const fragment = document.createDocumentFragment();
-  for (const { insert, attributes } of delta) {
-    if (typeof insert === "string") fragment.append(styledText(document, insert, attributes || {}));
-  }
-  element.replaceChildren(fragment);
-}
-
-function selectionAt(element) {
-  const selection = element.ownerDocument.getSelection();
-  if (!selection?.anchorNode || !element.contains(selection.anchorNode)
-      || !element.contains(selection.focusNode)) return null;
-  const range = element.ownerDocument.createRange();
-  range.selectNodeContents(element);
-  const offset = (node, index) => {
-    range.setEnd(node, index);
-    return range.toString().length;
-  };
-  return {
-    anchor: offset(selection.anchorNode, selection.anchorOffset),
-    head: offset(selection.focusNode, selection.focusOffset),
-    anchorAffinity: -1,
-    headAffinity: -1,
-  };
-}
-
-function locate(element, offset) {
-  const walker = element.ownerDocument.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (offset <= node.length) return [node, Math.max(0, offset)];
-    offset -= node.length;
-  }
-  return [element, element.childNodes.length];
-}
-
-function restoreSelection(element, selection) {
-  if (!selection) return;
-  const document = element.ownerDocument;
-  document.getSelection().setBaseAndExtent(...locate(element, selection.anchor), ...locate(element, selection.head));
-}
-
-const cursorColors = ["#3568c9", "#a04075", "#237763", "#924c2a"];
-function cursorColor(id) {
-  let seed = 0;
-  for (const character of id) seed = (seed + character.charCodeAt(0)) % cursorColors.length;
-  return cursorColors[seed];
-}
-
-function attrsAt(snapshot, offset) {
-  for (const { insert, attributes } of snapshot.bodyDelta) {
-    if (offset < insert.length) return attributes || {};
-    offset -= insert.length;
-  }
-  return {};
-}
-
-function boundary(text, offset, backward) {
-  const grapheme = segmenter.segment(text).containing(backward ? offset - 1 : offset);
-  if (!grapheme) return offset;
-  return backward ? grapheme.index : grapheme.index + grapheme.segment.length;
-}
-
-function changedText(previous, next) {
-  const before = Array.from(previous);
-  const after = Array.from(next);
-  let first = 0;
-  while (first < before.length && first < after.length && before[first] === after[first]) first++;
-  let tail = 0;
-  while (tail < before.length - first && tail < after.length - first
-         && before.at(-1 - tail) === after.at(-1 - tail)) tail++;
-  const start = before.slice(0, first).join("").length;
-  const end = previous.length - before.slice(before.length - tail).join("").length;
-  return { start, end, text: after.slice(first, after.length - tail).join("") };
-}
-
-export function bindSharedNoteEditor({ element, title, cursors, session, editable, onLocalChange, onStorageError }) {
-  const signal = new AbortController();
-  const options = { signal: signal.signal };
-  let snapshot;
+export function bindSharedNoteEditor({ element, title, cursors, session, editable, onLocalChange, onStorageError, onTitle }) {
+  let documentValue;
+  let beforeInputSelection;
+  let titleValue;
+  let pending = [];
+  let working = false;
+  let paused = false;
   let composing = false;
-  let remote = false;
-  let pending = false;
-  let disposed = false;
-  let storagePaused = false;
-  let deferredPaint;
-  let capturedText = "";
-  let compositionOverlappedEdit = false;
-  const actions = [];
+  let closed = false;
+  let receiving;
+  let deferredReceive;
   let peers = [];
-
-  function paintCursors() {
-    if (!cursors || disposed) return;
-    const area = cursors.getBoundingClientRect();
-    const view = element.getBoundingClientRect();
-    const document = element.ownerDocument;
-    const fragment = document.createDocumentFragment();
-    for (const peer of peers) {
-      const range = document.createRange();
-      range.setStart(...locate(element, peer.position.head));
-      range.collapse(true);
-      const { top, left, bottom, height } = range.getBoundingClientRect();
-      if (!height || bottom <= view.top || top >= view.bottom) continue;
-      const cursor = document.createElement("div");
-      cursor.className = "shared-note-cursor";
-      cursor.style.left = `${left - area.left}px`;
-      cursor.style.top = `${top - area.top}px`;
-      cursor.classList.toggle("label-below", top - area.top < 17);
-      cursor.style.height = `${height}px`;
-      cursor.style.setProperty("--shared-note-cursor-color", cursorColor(peer.id));
-      const name = document.createElement("span");
-      name.textContent = peer.name;
-      cursor.append(name);
-      fragment.append(cursor);
-    }
-    cursors.replaceChildren(fragment);
-  }
-  element.addEventListener("scroll", paintCursors, options);
-  window.addEventListener("resize", paintCursors, options);
+  const events = new AbortController();
+  const options = { signal: events.signal };
 
   function paint(next, selection) {
-    if (!next || disposed) return;
-    if (composing) { deferredPaint = { next, selection }; return; }
-    snapshot = next;
-    capturedText = next.bodyPlainText;
-    title.textContent = next.title || "Untitled";
+    if (closed) return;
+    if (title.value !== next.title) title.value = next.title;
+    titleValue = title.value;
+    onTitle(titleValue);
     paintSharedNoteBody(element, next.bodyDelta);
-    peers = [];
+    if (!editable) element.querySelectorAll("input").forEach(control => { control.disabled = true; });
+    const dom = readEditorDocument(element);
+    documentValue = dom.delta;
+    if (selection && document.activeElement === element) {
+      document.getSelection().setBaseAndExtent(...dom.locate(selection.anchor), ...dom.locate(selection.head));
+    }
     paintCursors();
-    if (selection) restoreSelection(element, selection);
   }
 
-  function enqueue(action) {
-    actions.push(action);
+  function paintCursors() {
+    if (closed) return;
+    cursors.replaceChildren();
+    if (!peers.length) return;
+    const dom = readEditorDocument(element);
+    const area = cursors.getBoundingClientRect();
+    for (const peer of peers) {
+      const range = document.createRange();
+      range.setStart(...dom.locate(peer.position.head));
+      range.collapse(true);
+      const rect = range.getBoundingClientRect();
+      if (!rect.height) continue;
+      const cursor = document.createElement("div");
+      cursor.className = "shared-note-cursor";
+      cursor.style.left = (rect.left - area.left) + "px";
+      cursor.style.top = (rect.top - area.top) + "px";
+      cursor.style.height = rect.height + "px";
+      const colors = ["#3568c9", "#a04075", "#237763", "#924c2a"];
+      const colorIndex = Array.from(peer.id).reduce((sum, char) => sum + char.charCodeAt(0), 0) % colors.length;
+      cursor.style.setProperty("--shared-note-cursor-color", colors[colorIndex]);
+      cursor.classList.toggle("label-below", rect.top - area.top < 17);
+      const label = document.createElement("span");
+      label.textContent = peer.name;
+      cursor.append(label);
+      cursors.append(cursor);
+    }
+  }
+
+  // Each CloudKit operation has a byte limit. Split large rich-text pastes
+  // at UTF-16 boundaries and retain the cursor position across chunks.
+  function editsFor(delta, selection, before = selection) {
+    const jobs = [];
+    let part = new Delta();
+    let position = 0;
+    let size = 0;
+    const flush = () => {
+      jobs.push({ method: "edit", args: [part.ops, before, selection] });
+      part = new Delta().retain(position);
+      size = 0;
+    };
+    for (const op of delta.ops) {
+      if (typeof op.insert !== "string") {
+        part.push(op);
+        position += op.retain || 0;
+      } else {
+        let start = 0;
+        while (start < op.insert.length) {
+          let end = Math.min(start + 48_000 - size, op.insert.length);
+          if (end < op.insert.length && /[\uD800-\uDBFF]/u.test(op.insert[end - 1])) end--;
+          if (end === start) { flush(); continue; }
+          part.insert(op.insert.slice(start, end), op.attributes);
+          size += end - start;
+          position += end - start;
+          start = end;
+          if (size >= 47_999 && start < op.insert.length) flush();
+        }
+      }
+      if (part.ops.length >= 256 || size >= 47_999) flush();
+    }
+    if (part.chop().ops.length) flush();
+    return jobs;
+  }
+
+  function change() {
+    if (!editable || closed || !documentValue || composing) return;
+    const dom = readEditorDocument(element);
+    const selection = dom.selection();
+    const delta = documentValue.diff(dom.delta, selection?.head);
+    documentValue = dom.delta;
+    pending.push(...editsFor(delta, selection, beforeInputSelection || selection));
+    beforeInputSelection = null;
+    if (title.value !== titleValue) {
+      titleValue = title.value;
+      onTitle(titleValue);
+      pending.push({ method: "updateTitle", args: [titleValue, selection] });
+    }
+    void drain();
+  }
+
+  // Input may arrive during the worker round trip for remote changes or Undo.
+  // Transform those local edits onto the new text before sending them to Yjs.
+  function beforeReceive() {
+    if (working || pending.length || composing || receiving) return false;
+    receiving = { doc: documentValue, title: titleValue };
+    return readEditorDocument(element).selection();
+  }
+
+  function afterReceive(next, selection) {
+    if (composing && next) { deferredReceive = { next, selection }; return; }
+    const before = receiving;
+    receiving = null;
+    if (closed || !before) return;
+    if (next) {
+      // Read the DOM again for input that arrived while the worker was busy.
+      const local = readEditorDocument(element);
+      const localTitle = title.value;
+      const caret = local.selection();
+      const localChange = before.doc.diff(local.delta, caret?.head);
+      const scratch = document.createElement("div");
+      paintSharedNoteBody(scratch, next.bodyDelta);
+      const remoteChange = before.doc.diff(readEditorDocument(scratch).delta);
+      const rebased = remoteChange.transform(localChange, true);
+      pending = pending.filter(job => job.method === "undo" || job.method === "redo");
+      const shift = localChange.transform(remoteChange, false);
+      const mapped = caret && { ...caret, anchor: shift.transformPosition(caret.anchor), head: shift.transformPosition(caret.head) };
+      pending.unshift(...editsFor(rebased, mapped));
+      const changedTitle = localTitle !== before.title;
+      if (changedTitle) pending.push({ method: "updateTitle", args: [localTitle, mapped] });
+      paint({ title: changedTitle ? localTitle : next.title, bodyDelta: new Delta(next.bodyDelta).compose(rebased).ops }, localChange.ops.length ? mapped : selection);
+    }
     void drain();
   }
 
   async function drain() {
-    if (disposed || pending || remote || composing || storagePaused || !snapshot) return;
-    const action = actions.shift();
-    if (!action) return;
-    pending = true;
+    if (closed || working || paused || receiving || !pending.length) return;
+    const job = pending.shift();
+    const history = job.method === "undo" || job.method === "redo";
+    if (history) receiving = job.baseline;
+    working = true;
     try {
-      const before = selectionAt(element) || { anchor: snapshot.bodyPlainText.length, head: snapshot.bodyPlainText.length };
-      if (action.kind === "undo" || action.kind === "redo") {
-        const result = await session[action.kind](before);
-        paint(result, result.selection || before);
-        if (result.durable === false) { storagePaused = true; onStorageError(); }
-        else if (result.didChange) onLocalChange();
-        return;
-      }
-      const selectedStart = Math.min(before.anchor, before.head);
-      const selectedEnd = Math.max(before.anchor, before.head);
-      let start = action.start ?? selectedStart;
-      let end = action.end ?? selectedEnd;
-      const text = action.text || "";
-      if (start === end && action.kind === "delete") {
-        if (action.backward) start = boundary(snapshot.bodyPlainText, start, true);
-        else end = boundary(snapshot.bodyPlainText, end, false);
-      }
-      if (start === end && !text && !action.mark) return;
-      const delta = start ? [{ retain: start }] : [];
-      if (action.mark) {
-        if (start === end) return;
-        const active = attrsAt(snapshot, start)[action.mark] === true;
-        delta.push({ retain: end - start, attributes: { [action.mark]: active ? null : true } });
-      } else {
-        if (end > start) delta.push({ delete: end - start });
-        if (text) {
-          const attributes = text.includes("\n") ? {} : attrsAt(snapshot, Math.max(start - 1, 0));
-          delta.push({ insert: text, attributes });
-        }
-      }
-      const caret = start + text.length;
-      const after = action.mark ? before : { anchor: caret, head: caret, anchorAffinity: -1, headAffinity: -1 };
-      const next = await session.edit(delta, before, after);
-      paint(next, after);
-      if (next.durable === false) { storagePaused = true; onStorageError(); }
-      else if (next.didChange) onLocalChange();
-    } catch (_) {
-      if (disposed) return;
-      actions.unshift(action);
-      storagePaused = true;
-      onStorageError();
+      const result = await session[job.method](...job.args);
+      if (closed) return;
+      if (history) afterReceive(result, result.selection);
+      if (result.durable === false) { paused = true; onStorageError(); }
+      else if (result.didChange) onLocalChange();
+    } catch {
+      receiving = null;
+      pending.unshift(job);
+      paused = true;
+      if (!closed) onStorageError();
     } finally {
-      pending = false;
+      working = false;
       void drain();
     }
   }
 
-  if (editable) {
-    element.contentEditable = "plaintext-only";
-    element.setAttribute("role", "textbox");
-    element.setAttribute("aria-label", "Shared note text");
-    element.setAttribute("aria-multiline", "true");
-    element.addEventListener("beforeinput", event => {
-      if (event.isComposing || composing || !event.cancelable) return;
-      const kind = event.inputType;
-      event.preventDefault();
-      if (kind === "insertText" || kind === "insertReplacementText") {
-        if (event.data) enqueue({ text: event.data });
-      } else if (kind === "insertParagraph" || kind === "insertLineBreak") {
-        enqueue({ text: "\n" });
-      } else if (kind.startsWith("delete")) {
-        enqueue({ kind: "delete", backward: kind.endsWith("Backward") });
-      } else if (kind === "historyUndo" || kind === "historyRedo") {
-        enqueue({ kind: kind === "historyUndo" ? "undo" : "redo" });
-      }
-    }, options);
-    element.addEventListener("input", event => {
-      if (event.isComposing || composing || !snapshot || deferredPaint) return;
-      const next = element.textContent;
-      if (next === capturedText) return;
-      const change = changedText(capturedText, next);
-      capturedText = next;
-      enqueue(change);
-    }, options);
-    element.addEventListener("paste", event => {
-      event.preventDefault();
-      const text = event.clipboardData?.getData("text/plain").replace(/\r\n?/gu, "\n");
-      if (!text) return;
-      const maxChunk = 48_000;
-      for (let start = 0; start < text.length;) {
-        let end = Math.min(text.length, start + maxChunk);
-        const last = text.charCodeAt(end - 1);
-        if (end < text.length && last >= 0xd800 && last <= 0xdbff) end--;
-        enqueue({ text: text.slice(start, end) });
-        start = end;
-      }
-    }, options);
-    element.addEventListener("drop", event => { event.preventDefault(); }, options);
-    element.addEventListener("compositionstart", () => {
-      composing = true;
-      compositionOverlappedEdit = pending || remote;
-    }, options);
-    element.addEventListener("compositionend", () => {
+  function undoRedo(method) {
+    if (!editable || composing) return;
+    pending.push({ method, baseline: { doc: documentValue, title: titleValue }, args: [readEditorDocument(element).selection()] });
+    void drain();
+  }
+
+  for (const target of [element, title]) {
+    target.addEventListener("compositionstart", () => { composing = true; }, options);
+    target.addEventListener("compositionend", () => {
       composing = false;
-      const next = element.textContent;
-      if (snapshot && next !== capturedText) {
-        const change = changedText(capturedText, next);
-        capturedText = next;
-        if (deferredPaint) {
-          // A replica update completed while IME owned the DOM. Move the
-          // composed text to the restored caret before submitting it.
-          const { next: deferred, selection } = deferredPaint;
-          deferredPaint = null;
-          paint(deferred, selection);
-          capturedText = element.textContent;
-          enqueue(selection ? { text: change.text } : change);
-        } else enqueue(compositionOverlappedEdit ? { text: change.text } : change);
-      } else {
-        if (deferredPaint) paint(deferredPaint.next, deferredPaint.selection);
-        deferredPaint = null;
-        void drain();
-      }
+      if (deferredReceive) {
+        const { next, selection } = deferredReceive;
+        deferredReceive = null;
+        afterReceive(next, selection);
+      } else change();
     }, options);
-    element.addEventListener("keydown", event => {
-      if ((!event.metaKey && !event.ctrlKey) || event.altKey) return;
-      const key = event.key.toLowerCase();
-      const mark = { b: "bold", i: "italic", u: "underline" }[key];
-      if (mark || key === "z" || key === "y") {
+    target.addEventListener("beforeinput", event => {
+      beforeInputSelection = readEditorDocument(element).selection();
+      if (event.inputType === "historyUndo" || event.inputType === "historyRedo") {
         event.preventDefault();
-        enqueue(mark ? { mark } : { kind: event.shiftKey || key === "y" ? "redo" : "undo" });
+        undoRedo(event.inputType === "historyUndo" ? "undo" : "redo");
       }
     }, options);
   }
-
+  window.addEventListener("resize", paintCursors, options);
   return {
-    paint,
-    beforeReceive() {
-      if (pending || actions.length || composing) return false;
-      remote = true;
-      return selectionAt(element);
-    },
-    afterReceive(next, selection) {
-      paint(next, selection);
-      remote = false;
-      void drain();
-    },
-    localSelection() {
-      return element.ownerDocument.activeElement === element ? selectionAt(element) : null;
-    },
-    showPresence(presence) {
-      peers = presence;
-      paintCursors();
-    },
-    resumeStorage() {
-      storagePaused = false;
-      void drain();
-    },
-    canClose() {
-      return !pending && !composing && !storagePaused && actions.length === 0;
-    },
-    close() {
-      disposed = true;
-      signal.abort();
-      actions.length = 0;
-      cursors?.replaceChildren();
-      element.removeAttribute("contenteditable");
-      for (const attr of ["role", "aria-label", "aria-multiline"]) element.removeAttribute(attr);
-    },
+    paint, change, beforeReceive, afterReceive, undoRedo,
+    localSelection: () => document.activeElement === element ? readEditorDocument(element).selection() : null,
+    showPresence(value) { peers = value; paintCursors(); },
+    resumeStorage() { paused = false; void drain(); },
+    canClose() { return !working && !composing && !paused && !pending.length; },
+    close() { closed = true; events.abort(); cursors.replaceChildren(); },
   };
 }

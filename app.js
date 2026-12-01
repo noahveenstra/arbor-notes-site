@@ -30,6 +30,60 @@
   const savedNoteTabs = loadPreference("arbor.web.open-tabs.v1", { recordNames: [], activeRecordName: "" });
   const frame = $("app-frame");
   let sharedNoteDialog;
+  const invitedNoteTabs = new Map();
+  let sharedPage = null;
+  let sharedPageGeneration = 0;
+
+  function sharedNoteController(createSharedNoteDialog) {
+    sharedNoteDialog ||= createSharedNoteDialog({
+      currentSession: sharedNoteSession, markdownHTML,
+      async enterInvitation(invite, snapshotTitle) {
+        if (!(await prepareEditorNavigation())) return false;
+        selectNote(null);
+        let tab = [...invitedNoteTabs.values()].find(item => item.invite === invite);
+        if (!tab) {
+          tab = { recordName: crypto.randomUUID(), invite, title: snapshotTitle };
+          invitedNoteTabs.set(tab.recordName, tab);
+        }
+        sharedPage = { guest: true };
+        state.selectedRecordName = tab.recordName;
+        state.dirty = false;
+        applyNoteFontStyle(tab);
+        registerOpenNote(tab);
+        renderOpenNoteTabs();
+        $("empty-state").hidden = true;
+        $("note-workspace").hidden = false;
+        $("note-actions-button").hidden = false;
+        $("modified-at").textContent = "";
+        $("note-title").value = "";
+        frame.classList.add("mobile-note-open", "mobile-editor-open");
+        return true;
+      },
+      mount(editable) {
+        if (editable) createEditor("");
+        else {
+          state.editor?.destroy();
+          state.editor = null;
+          $("rich-editor").replaceChildren(createNoteBody());
+        }
+        const body = $("note-body");
+        body.contentEditable = editable ? "true" : "false";
+        if (!editable) body.removeAttribute("role");
+        $("note-title").readOnly = !editable;
+        return body;
+      },
+      onTitle(value) {
+        fitTitle();
+        const note = invitedNoteTabs.get(state.selectedRecordName) || state.notes.find(n => n.recordName === state.selectedRecordName);
+        if (note && note.title !== value) {
+          note.title = value;
+          renderOpenNoteTabs();
+          updatePreviewRow(note.recordName);
+        }
+      },
+    });
+    return sharedNoteDialog;
+  }
   let pendingSharedInvite = readSharedInvite();
   let sharedInviteLoad = 0;
   let sharedOwnerPromise;
@@ -1617,6 +1671,9 @@
 
   function resetSharedNote() {
     sharedInviteLoad += 1;
+    ++sharedPageGeneration;
+    invitedNoteTabs.clear();
+    sharedPage = null;
     if (sharedNoteDialog) sharedNoteDialog.close();
   }
 
@@ -1627,8 +1684,7 @@
     try {
       const { createSharedNoteDialog } = await import("./shared-note-dialog.mjs");
       if (generation !== sharedInviteLoad || sharedNoteSession()?.id !== session.id) return;
-      sharedNoteDialog ||= createSharedNoteDialog({ currentSession: sharedNoteSession, markdownHTML });
-      sharedNoteDialog.open(invite);
+      sharedNoteController(createSharedNoteDialog).open(invite);
     } catch (_) {
       if (generation === sharedInviteLoad) showToast("Arbor couldn’t open the sharing panel.", true);
     }
@@ -1666,22 +1722,22 @@
     return true;
   }
 
-  function showOwnedShareState(note) {
-    const recordName = note.recordName;
-    const panel = document.createElement("div");
-    panel.className = "editor-load-state";
-    const message = document.createElement("p");
-    message.textContent = "This note opens in the shared editor.";
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "editor-retry-button";
-    button.textContent = "Open shared editor";
-    button.disabled = !sharedNoteSession();
-    button.addEventListener("click", () => {
-      if (state.selectedRecordName === recordName) void openOwnedSharing();
-    });
-    panel.append(message, button);
-    $("rich-editor").replaceChildren(panel);
+  async function openSharedPage(note) {
+    const account = sharedNoteSession();
+    const generation = sharedPageGeneration;
+    const id = sharedDocumentID(note.record);
+    sharedPage = { id };
+    renderNoteBodySkeleton("Opening note…", note);
+    try {
+      if (!account) throw new Error();
+      const [owner, { createSharedNoteDialog }] = await Promise.all([
+        ownerForSession(account), import("./shared-note-dialog.mjs"),
+      ]);
+      if (generation !== sharedPageGeneration || sharedNoteSession()?.id !== account.id) return;
+      sharedNoteController(createSharedNoteDialog).openOwned(owner, { noteID: id });
+    } catch {
+      if (generation === sharedPageGeneration) renderUnavailableNoteBody(note.recordName);
+    }
   }
 
   function renderNoteOwnership() {
@@ -1787,6 +1843,10 @@
     const record = state.selectedRecord;
     const recordName = state.selectedRecordName;
     const id = sharedDocumentID(record);
+    if (sharedPage && sharedNoteDialog?.hasPage()) {
+      sharedNoteDialog.showOptions();
+      return;
+    }
     if (!account || !id || sharePreparingRecord || (isArchived(record) && !ownedShareRecord(record))) return;
     const current = () => sharedNoteSession()?.id === account.id && state.selectedRecordName === recordName;
     sharingError = "";
@@ -1814,11 +1874,11 @@
       rememberOwnedRoot(id);
       if (!current()) return;
       const note = state.notes.find(item => item.recordName === recordName);
-      if (note) selectNote(note);
-      const { createSharedNoteDialog } = await import("./shared-note-dialog.mjs");
-      if (!current()) return;
-      sharedNoteDialog ||= createSharedNoteDialog({ currentSession: sharedNoteSession, markdownHTML });
-      sharedNoteDialog.openOwned(owner, prepared);
+      if (note) {
+        selectNote(note);
+        await sharedPage?.loading;
+        if (current()) sharedNoteDialog?.showOptions();
+      }
     } catch (error) {
       if (current()) {
         sharingError = error?.operation === "assets/transfer" && error.code === "NETWORK_ERROR"
@@ -3230,7 +3290,7 @@
     }
 
     const notesByName = new Map(state.notes.map(function (note) { return [note.recordName, note]; }));
-    const openNotes = state.openNoteTabs.map(function (recordName) { return notesByName.get(recordName); }).filter(Boolean);
+    const openNotes = state.openNoteTabs.map(function (recordName) { return invitedNoteTabs.get(recordName) || notesByName.get(recordName); }).filter(Boolean);
     const notePage = $("note-page");
     const notePane = $("note-pane");
     if (notePage) notePage.removeAttribute("aria-labelledby");
@@ -3336,7 +3396,7 @@
     );
     state.openNoteTabs = state.openNoteTabs.filter(function (recordName, index, list) {
       const note = notesByName.get(recordName);
-      return note && !isArchived(note.record) && list.indexOf(recordName) === index;
+      return (invitedNoteTabs.has(recordName) || (note && !isArchived(note.record))) && list.indexOf(recordName) === index;
     });
     if (!state.preferences.tabsEnabled) {
       state.openNoteTabs = [];
@@ -4121,7 +4181,7 @@
   function persistOpenNoteTabs() {
     try {
       if (!state.openNoteTabs.length && !state.activeNoteTabName) localStorage.removeItem(OPEN_NOTE_TABS_KEY);
-      else localStorage.setItem(OPEN_NOTE_TABS_KEY, JSON.stringify({ recordNames: state.openNoteTabs, activeRecordName: state.activeNoteTabName }));
+      else localStorage.setItem(OPEN_NOTE_TABS_KEY, JSON.stringify({ recordNames: state.openNoteTabs.filter(name => !invitedNoteTabs.has(name)), activeRecordName: invitedNoteTabs.has(state.activeNoteTabName) ? "" : state.activeNoteTabName }));
     } catch (_) {}
   }
 
@@ -4373,6 +4433,7 @@
   }
 
   function openNoteVersionConfirmation(noteId, version) {
+    if (sharedPage) { showToast("This version belongs to the private note before sharing."); return; }
     if (state.selectedRecordName !== noteId || !state.editor || $("note-title").readOnly) return;
     if (state.recoveredEditNames.has(noteId)) {
       showToast("Review the unsynced edit before restoring a version.", true);
@@ -6817,15 +6878,20 @@
     placePlainTypingCaret(block, checkbox ? checkbox.nextSibling : block.firstChild);
   }
 
+  function createNoteBody() {
+    const body = document.createElement("div");
+    body.id = "note-body"; body.className = "note-body"; body.contentEditable = "true";
+    body.setAttribute("role", "textbox"); body.setAttribute("aria-label", "Note body"); body.setAttribute("aria-multiline", "true"); body.spellcheck = false;
+    return body;
+  }
+
   function createEditor(value) {
     inspectorSelection = null;
     cancelAutomaticSpellingContextRequests();
     state.autoCorrectionReturnBoundary = null;
     if (state.editor) { state.editor.destroy(); state.editor = null; }
     const container = $("rich-editor"); container.replaceChildren();
-    const body = document.createElement("div");
-    body.id = "note-body"; body.className = "note-body"; body.contentEditable = "true";
-    body.setAttribute("role", "textbox"); body.setAttribute("aria-label", "Note body"); body.setAttribute("aria-multiline", "true"); body.spellcheck = false;
+    const body = createNoteBody();
     renderEditableMarkdown(body, value);
     syncDuplicateTitleHeading(body, $("note-title") && $("note-title").value);
     const markdownTyping = trackMarkdownTyping(body);
@@ -8974,6 +9040,7 @@
   }
 
   function selectRestoredNote(note) {
+    if (sharedPage?.guest || (sharedPage && note?.recordName === state.selectedRecordName)) return;
     if (!note) {
       if (noteEditInProgress(state.selectedRecordName)) return;
       selectNote(null);
@@ -9040,6 +9107,14 @@
   }
 
   function selectNote(note, listUnchanged) {
+    if (sharedPage && sharedNoteDialog && !sharedNoteDialog.canLeave() && sharedNoteSession()) {
+      showToast("Finishing your edit…");
+      return;
+    }
+    ++sharedPageGeneration;
+    if (sharedPage) sharedNoteDialog?.close();
+    sharedPage = null;
+    $("shared-page-feedback").hidden = true;
     if (noteVersionBurst?.noteId && noteVersionBurst.noteId !== note?.recordName) captureActiveNoteVersion();
     window.clearTimeout(state.proofreadingTimer);
     window.clearTimeout(state.capitalizationContextTimer);
@@ -9108,7 +9183,8 @@
     const sharedOwner = ownedShareRecord(note.record);
     $("note-title").readOnly = needsBody || sharedOwner;
     if (sharedOwner) {
-      showOwnedShareState(note);
+      const loading = openSharedPage(note);
+      sharedPage.loading = loading;
     } else if (needsBody && draftFor(note.recordName) && revealRecoveredDraft(note, false)) {
       $("note-title").readOnly = false;
     } else if (needsBody && (!state.database || browserOffline())) {
@@ -9150,6 +9226,7 @@
   }
 
   async function prepareEditorNavigation() {
+    if (sharedPage && sharedNoteDialog) return sharedNoteDialog.prepareToLeave();
     captureActiveNoteVersion();
     const recordName = state.selectedRecordName;
     const saves = state.noteSaveFlights.get(recordName) || [];
@@ -9168,6 +9245,7 @@
   }
 
   async function openNote(recordName, options) {
+    sharedNoteDialog?.cancelOpeningLink();
     const request = ++noteOpenRequest;
     const tabIntent = options && options.tabIntent === "new" ? "new" : "replace";
     const session = state.accountSession;
@@ -9186,6 +9264,12 @@
       const hasSavedLibrary = state.paintedFromCache && state.cacheKey;
       if (request !== noteOpenRequest || session !== state.accountSession || state.accountCacheSuspended || (!state.database && !hasSavedLibrary)) return false;
       if (eligible && !eligible()) return false;
+      const invited = invitedNoteTabs.get(recordName);
+      if (invited) {
+        selectNote(null);
+        sharedNoteDialog.openAccepted(invited.invite);
+        return true;
+      }
       const note = state.notes.find(function (item) { return item.recordName === recordName; });
       if (!note) return false;
       prepareNoteTabOpen(recordName, tabIntent);
@@ -9218,6 +9302,7 @@
       syncDerivedCollections();
     }
     state.openNoteTabs.splice(index, 1);
+    invitedNoteTabs.delete(recordName);
     if (wasActive) state.activeNoteTabName = nextName;
     persistOpenNoteTabs();
     renderOpenNoteTabs();
@@ -9401,6 +9486,7 @@
   }
 
   function selectLoadedLibraryNote() {
+    if (sharedPage) return;
     const restoredState = restoreOpenTabsForLoadedNotes();
     const first = noteSorting.sortNotes(state.notes.filter(function (note) { return !isArchived(note.record); }), state.preferences.noteSortOrder)[0];
     const current = state.notes.find(function (note) { return note.recordName === state.selectedRecordName && !isArchived(note.record); });
@@ -9415,6 +9501,7 @@
   }
 
   function replaceActiveEditorDocument(recordName, documentValue) {
+    if (sharedPage) return false;
     if (state.selectedRecordName !== recordName || !state.editor) return false;
     const note = state.notes.find(function (item) { return item.recordName === recordName; });
     if (!note) return false;
@@ -10999,6 +11086,7 @@
   }
 
   function currentEditorBodyMarkdown() {
+    if (sharedPage && state.editor) return state.editor.getMarkdown();
     const selectedNote = state.notes.find(function (note) { return note.recordName === state.selectedRecordName; });
     if (!state.bodyDirty || !state.editor) {
       // A library refresh can replace the list entry while its text is being saved.
@@ -11807,6 +11895,7 @@
   }
 
   function scheduleSave(bodyChanged, historyOptions) {
+    if (sharedPage) { sharedNoteDialog?.change(); return; }
     if (!state.selectedRecord) return;
     const history = historyOptions || {};
     const recordName = state.selectedRecordName;
@@ -12068,7 +12157,7 @@
   }
 
   async function saveRecord(record, body, options, historyContext, mergeAttempt, operationContext) {
-    if (ownedShareRecord(record)) throw new Error("Continue editing this note in its shared editor.");
+    if (ownedShareRecord(record)) throw new Error("This note saves through iCloud collaboration.");
     const opts = Object.assign({}, options);
     opts.editedAt = opts.editedAt === undefined ? Date.now() : noteSync.editMillis(opts.editedAt);
     const attempt = Number(mergeAttempt) || 0;
@@ -14735,6 +14824,7 @@
   }
 
   function performHistoryCommand(direction) {
+    if (sharedPage) { sharedNoteDialog?.undoRedo(direction); return; }
     const requestedHistory = state.undoHistory;
     const requestedSession = state.accountSession;
     const requestedDatabase = state.database;
@@ -15574,6 +15664,11 @@
     if (!id) return;
     if (id === "undo" || id === "redo") {
       const target = event.target;
+      if (sharedPage && (target?.id === "note-title" || target?.closest?.("#note-body"))) {
+        event.preventDefault();
+        sharedNoteDialog?.undoRedo(id);
+        return;
+      }
       const noteEditor = target && ((target.id === "note-title") || (target.closest && target.closest("#note-body")));
       if (isNativeTextEditingTarget(target) && !noteEditor) return;
       const history = state.undoHistory;
@@ -15640,6 +15735,7 @@
     wireNoteFontControls();
     setAboutTab("information", false);
     $("note-actions-button").addEventListener("click", function (event) {
+      if (sharedPage?.guest) { sharedNoteDialog?.showOptions(); return; }
       toggleAboutPanel(undefined, { focus: event.detail === 0 });
     });
     $("about-share-button").addEventListener("click", function () { void openOwnedSharing(); });

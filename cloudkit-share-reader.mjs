@@ -1,6 +1,7 @@
 export const containerIdentifier = "iCloud.com.noahveenstra.arbor";
 
 export class ArborShareAccessError extends Error {}
+export class ArborShareInvitationPending extends ArborShareAccessError {}
 
 export const collaborationZoneName = "ArborCollaborativeNotes-v1";
 export const viewingZoneName = "ArborNoteViews-v1";
@@ -121,6 +122,7 @@ export async function inspectArborShare(container, input, { accept } = {}) {
   }
   const canAccept = before.participantStatus === "INVITED"
     || (publishedView && (!before.participantStatus || before.participantStatus === "UNKNOWN"));
+  if (canAccept && !accept) throw new ArborShareInvitationPending("Open the invitation to accept it.");
   const info = accept && canAccept ? shareInfo(await container.acceptShares(request)) : before;
   if (info.rootRecordName !== before.rootRecordName || info.zoneID.ownerRecordName !== before.zoneID.ownerRecordName
       || info.zoneID.zoneName !== before.zoneID.zoneName) {

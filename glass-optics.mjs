@@ -272,7 +272,7 @@ export function sampleWorkspace(root, box, width, height, skip) {
         const lines = range.getClientRects();
         if (!lines.length || !intersects(range.getBoundingClientRect())) continue;
         pen.fillStyle = style.color;
-        pen.font = `${style.fontWeight} ${parseFloat(style.fontSize) / scale}px ${style.fontFamily}`;
+        pen.font = `${style.fontWeight} ${parseFloat(style.fontSize) * (element.currentCSSZoom || 1)}px ${style.fontFamily}`;
         pen.textBaseline = "middle";
         for (const [index, line] of Array.from(lines).entries()) {
           if (!intersects(line)) continue;

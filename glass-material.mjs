@@ -1,6 +1,6 @@
-import { backdropLens, drawLens, sampleWorkspace } from "./glass-optics.mjs?v=arb-307-glisse-engine";
+import { backdropLens, drawLens, sampleWorkspace } from "./glass-optics.mjs?v=arb-305-recall-toolbar";
 
-const surfaceSelector = ".note-tab-group, .note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover";
+const surfaceSelector = ".note-tab-group, .note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover, .recall-results";
 const root = document.documentElement;
 const frame = document.getElementById("app-frame");
 const settings = document.getElementById("settings-modal");
@@ -160,7 +160,12 @@ function applyBackdrop(surface, shape, material, lift, record) {
 function applyCanvas(surface, shape, box, material, lift, record) {
   const scene = surface.closest(".settings-glass-scene") || frame;
   if (!scene) return;
-  const { width, height, radius } = shape;
+  const large = surface.classList.contains("recall-results");
+  // A large, mostly frosted panel can use a smaller backdrop texture.
+  // Glisse still renders the rim at the panel's displayed size.
+  const scale = large ? Math.min(1, 480 / Math.max(shape.width, shape.height)) : 1;
+  const width = Math.max(1, Math.round(shape.width * scale));
+  const height = Math.max(1, Math.round(shape.height * scale));
   const source = sampleWorkspace(scene, box, width, height, surfaceSelector);
   if (!source) return;
   if (!record.canvas) {
@@ -189,7 +194,7 @@ function applyCanvas(surface, shape, box, material, lift, record) {
     record.source = null;
   }
   if (!record.face?.mount.querySelector('.lg-glass[data-drawn="whole"]')) {
-    drawLens(record.canvas, source, { x: 0, y: 0, width, height }, radius, material, lift);
+    drawLens(record.canvas, source, { x: 0, y: 0, width, height }, shape.radius * scale, { ...material, blur: material.blur * scale }, lift);
   }
   surface.style.removeProperty("--glass-optical-filter");
   record.filter = null;
@@ -214,7 +219,7 @@ function refresh() {
       sizes.observe(surface);
       clips.observe(surface);
       if (!surface.matches(".note-tab-group")) {
-        state.observe(surface, { attributes: true, attributeFilter: ["hidden", "class"] });
+        state.observe(surface, { attributes: true, attributeFilter: ["hidden", "class", "open"] });
       }
     }
     const width = surface.offsetWidth;
@@ -223,7 +228,8 @@ function refresh() {
     const viewport = surface.closest(".note-tab-track")?.getBoundingClientRect();
     const offscreen = box.right <= (viewport?.left ?? 0) || box.left >= (viewport?.right ?? innerWidth) ||
       box.bottom <= 0 || box.top >= innerHeight;
-    if (disabled || !width || !height || width * height > 80_000 || offscreen ||
+    const large = surface.classList.contains("recall-results");
+    if (disabled || !width || !height || (!large && width * height > 80_000) || offscreen ||
         getComputedStyle(surface).visibility !== "visible") {
       unmount(surface);
       continue;
@@ -237,7 +243,9 @@ function refresh() {
     const record = records.get(surface) || {};
     records.set(surface, record);
     loadGlisse();
-    if (!engine && nativeBackdrop) applyBackdrop(surface, shape, material, lift, record);
+    if (!engine && nativeBackdrop) {
+      if (!large) applyBackdrop(surface, shape, material, lift, record);
+    }
     else applyCanvas(surface, shape, box, material, lift, record);
   }
 
@@ -424,6 +432,7 @@ for (const preference of [reduced, forced, reducedMotion, matchMedia("(prefers-c
 }
 document.addEventListener("pointerdown", event => {
   pressed = event.target.closest(surfaceSelector);
+  if (pressed?.matches(".recall-results")) pressed = null;
   if (pressed) schedule();
 }, true);
 for (const event of ["pointerup", "pointercancel"]) {

@@ -5,7 +5,7 @@
 export const SHORTCUT_BINDINGS = [
   { id: "new-note", label: "New note", key: "p", code: "KeyP", alt: true, shift: false, appleShift: true, typing: "allow", repeat: false, help: "primary" },
   { id: "new-folder", label: "New folder", key: "g", code: "KeyG", alt: true, shift: false, appleShift: true, typing: "allow", repeat: false, help: "primary" },
-  { id: "focus-search", label: "Search", key: "f", code: "KeyF", alt: true, shift: false, appleShift: true, typing: "allow", repeat: false, help: "primary" },
+  { id: "focus-search", label: "Search", key: "k", code: "KeyK", alt: false, shift: false, typing: "allow", repeat: false, help: "primary" },
   { id: "settings", label: "Settings", key: ",", code: "Comma", alt: true, shift: false, typing: "allow", repeat: false, help: "primary" },
   { id: "archive-note", label: "Archive selected note", key: "x", code: "KeyX", alt: true, shift: false, appleShift: true, typing: "allow", repeat: false, help: "primary" },
   { id: "save", label: "Save", key: "s", code: "KeyS", alt: true, shift: false, appleShift: true, typing: "allow", repeat: false, help: "primary" },

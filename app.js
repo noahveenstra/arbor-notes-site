@@ -178,7 +178,6 @@
     searchVisits: new Map(),
     searchRestoreSelection: null,
     searchActiveIndex: -1,
-    searchPage: false,
     searchQuery: "",
     semanticSearchQuery: "",
     semanticLoadingQuery: "",
@@ -242,9 +241,6 @@
     semanticRequestId: 0,
     semanticRequestedQuery: "",
     semanticTimer: 0,
-    searchPromptTimer: 0,
-    searchPromptIndex: 0,
-    searchPromptActive: false,
     showCreatedDate: false,
     aboutActiveTab: "information",
     aboutCloseTimer: 0
@@ -632,7 +628,6 @@
     state.searchQuery = "";
     state.searchVisits.clear();
     state.searchRestoreSelection = null;
-    state.searchPage = false;
     state.searchItems = [];
     state.searchActiveIndex = -1;
     state.titleQueryRequest += 1;
@@ -650,10 +645,8 @@
     state.semanticQueryVectors = null;
     state.showCreatedDate = false;
     stopSemanticWorker();
-    const searchInput = $("global-search-input");
-    if (searchInput) searchInput.value = "";
-    const searchDialog = $("search-dialog");
-    if (searchDialog && searchDialog.open) searchDialog.close();
+    closeSearchResults(false);
+    collapseSearchField({ clear: true, restoreFocus: false });
     const title = $("note-title");
     if (title) title.value = "";
     if ($("note-workspace") && $("empty-state") && $("rich-editor")) selectNote(null);
@@ -1180,7 +1173,7 @@
     if (current) refreshLexicalNote(current);
     if (arborsBeta && isActiveArborNote(recordName)) arborsBeta.libraryChanged();
     if (background) return;
-    if (state.searchPage || ($("search-dialog") && $("search-dialog").open)) rerenderActiveSearch();
+    rerenderActiveSearch();
     if (!state.cacheKey) return;
     scheduleLibraryCacheWrite();
   }
@@ -2624,7 +2617,7 @@
     const owner = state.demo ? "sample-preview" : String(state.connectionUserID || "signed-out");
     const label = archive ? "Archive" : (folder ? "folder " + folder : "All Notes");
     return {
-      key: owner + "\u001f" + String(state.accountSession) + "\u001f" + (state.searchPage ? "search" : "library") + "\u001f" + (archive ? "archive" : "notes") + "\u001f" + folder,
+      key: owner + "\u001f" + String(state.accountSession) + "\u001f" + "library\u001f" + (archive ? "archive" : "notes") + "\u001f" + folder,
       label: label,
       ids: (visible || orderedVisibleNotes()).map(function (note) { return note.recordName; })
     };
@@ -2947,18 +2940,17 @@
       newButton.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v14M3 10h14"></path></svg>';
       newButton.addEventListener("click", createPendingBlankNote);
     }
-    newButton.hidden = state.showingArchive || !state.preferences.tabsEnabled || state.searchPage;
+    newButton.hidden = state.showingArchive || !state.preferences.tabsEnabled;
     if (!historyControls.parentNode) strip.appendChild(historyControls);
     if (!track.parentNode) strip.appendChild(track);
     if (!tabList.parentNode) track.appendChild(tabList);
     if (!newButton.parentNode) track.appendChild(newButton);
-    historyControls.hidden = state.searchPage;
     $("note-history-back").disabled = state.noteHistory.index <= 0;
     $("note-history-forward").disabled = state.noteHistory.index < 0 || state.noteHistory.index >= state.noteHistory.recordNames.length - 1;
-    track.hidden = !state.preferences.tabsEnabled || state.searchPage;
-    strip.hidden = state.searchPage || (!state.selectedRecordName && !state.preferences.tabsEnabled);
+    track.hidden = !state.preferences.tabsEnabled;
+    strip.hidden = !state.selectedRecordName && !state.preferences.tabsEnabled;
     const listNewNoteButton = $("new-note-button");
-    if (listNewNoteButton) listNewNoteButton.hidden = state.showingArchive || state.searchPage || state.preferences.tabsEnabled;
+    if (listNewNoteButton) listNewNoteButton.hidden = state.showingArchive || state.preferences.tabsEnabled;
 
     if (!track.dataset.highlightEvents) {
       track.dataset.highlightEvents = "true";
@@ -2985,7 +2977,7 @@
     const notePage = $("note-page");
     const notePane = $("note-pane");
     if (notePage) notePage.removeAttribute("aria-labelledby");
-    if (!state.preferences.tabsEnabled || state.searchPage) {
+    if (!state.preferences.tabsEnabled) {
       if (notePane) notePane.classList.remove("has-open-tabs");
       reconcileNoteChildren(tabList, [highlight]);
       return;
@@ -3137,27 +3129,18 @@
           : (state.notes.length ? "Refreshing your notes…" : "Loading your notes…");
       } else emptyStateCopy.textContent = "Choose a note to read it.";
     }
-    const showingAllNotes = !frame.classList.contains("is-arbors-open") && !state.searchPage && !state.showingArchive && state.selectedFolder === "";
+    const showingAllNotes = !frame.classList.contains("is-arbors-open") && !state.showingArchive && state.selectedFolder === "";
     $("all-notes-button").classList.toggle("is-selected", showingAllNotes);
     $("all-notes-button").classList.toggle("is-active", showingAllNotes);
     if (showingAllNotes) $("all-notes-button").setAttribute("aria-current", "page");
     else $("all-notes-button").removeAttribute("aria-current");
-    $("search-nav-button").classList.toggle("is-selected", state.searchPage);
-    if (state.searchPage) $("search-nav-button").setAttribute("aria-current", "page");
-    else $("search-nav-button").removeAttribute("aria-current");
     $("archive-notes-button").classList.toggle("is-selected", state.showingArchive);
     $("archive-notes-button").classList.toggle("is-active", state.showingArchive);
     if (state.showingArchive) $("archive-notes-button").setAttribute("aria-current", "page");
     else $("archive-notes-button").removeAttribute("aria-current");
-    $("new-note-button").hidden = state.showingArchive || state.searchPage || state.preferences.tabsEnabled;
+    $("new-note-button").hidden = state.showingArchive || state.preferences.tabsEnabled;
     $("empty-new-note-button").hidden = state.showingArchive;
-    $("note-actions-button").hidden = !state.selectedRecordName || state.searchPage;
-    if (state.searchPage) {
-      $("empty-state").hidden = true;
-      $("note-workspace").hidden = false;
-      setMotionVisibility($("search-page-view"), true);
-      renderSearchPage();
-    } else setMotionVisibility($("search-page-view"), false);
+    $("note-actions-button").hidden = !state.selectedRecordName;
     if (!layoutMotionReadyScheduled) {
       layoutMotionReadyScheduled = true;
       window.requestAnimationFrame(function () { frame.classList.add("is-motion-ready"); });
@@ -4355,8 +4338,7 @@
   }
 
   function rerenderActiveSearch() {
-    if (state.searchPage) renderSearchPage();
-    else if ($("search-dialog") && $("search-dialog").open) renderSearchSuggestions($("global-search-input").value);
+    if ($("search-dialog").open) renderSearchResults();
   }
 
   function rankedLexicalNotes(query) {
@@ -4373,8 +4355,7 @@
     outcome.promise.then(function () {
       if (generation !== lexicalSearchGeneration) return;
       activeLexicalQuery = null;
-      const input = state.searchPage ? $("expanded-search-input") : $("global-search-input");
-      const text = input && input.value || "";
+      const text = state.searchQuery;
       const request = state.semanticCurrentRequest;
       if (request && String(request.query || "") === text) {
         const ready = lexicalIndex.search(text);
@@ -4409,8 +4390,7 @@
     const request = state.semanticCurrentRequest;
     if (!request || !semanticSearchIsCurrent(request)) return;
     state.semanticLoadingQuery = request.normalized;
-    if (state.searchPage) renderSearchPage();
-    else if ($("search-dialog").open) renderSearchSuggestions($("global-search-input").value);
+    rerenderActiveSearch();
     if (state.semanticWorkerUnavailable || state.semanticErrorQuery === request.normalized) return;
     if (state.semanticWorkerBusy) {
       state.semanticPendingRequest = request;
@@ -4490,7 +4470,7 @@
     if (!semanticSearchIsCurrent(request)) return;
     if (state.semanticWorkerUnavailable) {
       state.semanticLoadingQuery = ""; state.semanticErrorQuery = request.normalized;
-      if (state.searchPage) renderSearchPage(); else if ($("search-dialog").open) renderSearchSuggestions(request.query);
+      rerenderActiveSearch();
     } else sendSemanticSearch(request);
   }
 
@@ -4521,8 +4501,7 @@
         if (!added) return;
         syncDerivedCollections();
         scheduleLibraryCacheWrite();
-        if (state.searchPage) renderSearchPage();
-        else if ($("search-dialog").open) renderSearchSuggestions(text);
+        rerenderActiveSearch();
       }).catch(function () {});
     }, 250);
   }
@@ -4608,19 +4587,8 @@
     return "Related results checked across all " + progress.total + " notes.";
   }
 
-  function renderSemanticSearchUpdate(request) {
-    if (deferPressedSearchRender()) return;
-    const selected = state.searchItems[state.searchActiveIndex] && state.searchItems[state.searchActiveIndex].id;
-    state.searchItems = searchNotes(request.query, state.searchPage ? 100 : 8);
-    if (selected) {
-      const index = state.searchItems.findIndex(function (note) { return note.id === selected; });
-      state.searchActiveIndex = index >= 0 ? index : -1;
-    }
-    if (state.searchPage) renderSearchPage();
-    else if ($("search-dialog").open) renderSearchSuggestions(request.query);
-  }
-
   let semanticIndexPromise;
+
   function loadSemanticIndex() {
     if (!semanticIndexPromise) semanticIndexPromise = import("./semantic-search-index.js?v=arb-158-hybrid-ranking");
     return semanticIndexPromise;
@@ -4664,10 +4632,7 @@
     state.semanticPassages = new Map();
     state.semanticProgress = null; state.semanticQueryVectors = null;
     state.semanticResultRevisions = new Map(); state.semanticPendingNoteIds = new Set(); state.semanticCurrentRequest = null;
-    const input = $(state.searchPage ? "expanded-search-input" : "global-search-input");
-    const query = input && input.value || state.searchQuery || "";
-    if (state.searchPage) renderSearchPage();
-    else if ($("search-dialog").open) renderSearchSuggestions(query);
+    rerenderActiveSearch();
     loadSemanticIndex().then(function (index) { return index.resetSemanticIndex(); }).catch(function () {});
   }
 
@@ -4679,7 +4644,7 @@
     window.clearTimeout(state.semanticIndexTimer);
     if (state.semanticWorker) { state.semanticWorker.terminate(); state.semanticWorker = null; }
     state.semanticLoadingQuery = ""; state.semanticErrorQuery = state.semanticRequestedQuery;
-    if (state.searchPage) renderSearchPage(); else if ($("search-dialog").open) renderSearchSuggestions($("global-search-input").value);
+    rerenderActiveSearch();
   }
 
   function startSemanticWorker() {
@@ -4823,7 +4788,7 @@
         state.semanticSearchQuery = request.normalized;
         state.semanticLoadingQuery = completion.coverage.remaining ? request.normalized : "";
         state.semanticErrorQuery = "";
-        renderSemanticSearchUpdate(request);
+        rerenderActiveSearch();
         if (completion.coverage.remaining) scheduleNextSemanticBatch(request);
       }
       sendPendingSemanticSearch();
@@ -4846,7 +4811,7 @@
           state.semanticResultRevisions = new Map();
           state.semanticPendingNoteIds = new Set();
           state.semanticSearchQuery = request.normalized; state.semanticLoadingQuery = ""; state.semanticErrorQuery = "";
-          renderSemanticSearchUpdate(request);
+          rerenderActiveSearch();
         }
         sendPendingSemanticSearch();
         return;
@@ -4885,102 +4850,50 @@
     return text.indexOf("Related results") === 0 ? text : "";
   }
 
-  function renderSearchSuggestions(query) {
+  function updateSearchResultSelection(scroll) {
+    const list = $("expanded-search-results");
+    const rows = list.querySelectorAll("[role=option]");
+    rows.forEach(function (row, index) {
+      const active = index === state.searchActiveIndex;
+      row.classList.toggle("is-active", active);
+      row.setAttribute("aria-selected", String(active));
+    });
+    const active = rows[state.searchActiveIndex];
+    if (active) {
+      list.setAttribute("aria-activedescendant", active.id);
+      if (scroll) active.scrollIntoView({ block: "nearest" });
+    } else list.removeAttribute("aria-activedescendant");
+  }
+
+  function renderSearchResults() {
     if (deferPressedSearchRender()) return;
-    const list = $("search-suggestions"); const input = $("global-search-input"); const text = String(query || "").trim();
-    scheduleSemanticSearch(text); scheduleCloudKitTitleSearch(text); state.searchItems = text ? searchNotes(text, 8) : [];
-    restoreSearchSelection(text);
-    if (!text) { state.searchActiveIndex = -1; input.removeAttribute("aria-activedescendant"); setMotionVisibility(list, false); list.innerHTML = ""; return; }
-    if (!state.searchItems.length && lexicalIndex && lexicalIndex.isQueryPending()) {
-      state.searchActiveIndex = -1;
-      input.removeAttribute("aria-activedescendant");
-      setMotionVisibility(list, false);
-      list.innerHTML = "";
-      return;
-    }
-    if (state.searchActiveIndex >= state.searchItems.length) state.searchActiveIndex = -1;
-    const status = semanticProgressText(text);
-    const errorStatus = status.indexOf("Related-note search unavailable") === 0 ? status : "";
-    if (!state.searchItems.length) {
-      const message = state.semanticLoadingQuery === text.toLocaleLowerCase() ? "Looking for related notes…" : state.semanticErrorQuery === text.toLocaleLowerCase() ? "Related-note search unavailable" : "No matching notes";
-      list.innerHTML = '<div class="search-suggestions-empty" aria-live="polite">' + escapeHTML(errorStatus || message) + "</div>";
-    } else {
-      const label = relatedGroupLabel(text);
-      let opened = false;
-      list.innerHTML = state.searchItems.map(function (note, index) {
-        let prefix = "";
-        if (note._related && !opened) {
-          opened = true;
-          prefix = '<div class="search-related-group" role="group" aria-label="Related">' + (label ? '<p class="search-suggestions-empty search-related-label">' + escapeHTML(label) + "</p>" : "");
-        }
-        const folder = note.folder ? '<span class="search-suggestion-folder"><img src="./icons/folder-stroke.svg" alt="">' + escapeHTML(note.folder) + "</span>" : "";
-        const excerpt = note._passageCandidate && note._passageCandidate.excerpt || searchExcerpt(note, text);
-        return prefix + '<button id="search-suggestion-' + index + '" class="search-suggestion' + (index === state.searchActiveIndex ? " is-active" : "") + '" type="button" role="option" aria-selected="' + (index === state.searchActiveIndex) + '" data-search-note-id="' + escapeHTML(note.id) + '" data-search-index="' + index + '"><span class="search-suggestion-title">' + highlightMatch(note.title, text) + '</span><span class="search-suggestion-excerpt">' + highlightMatch(excerpt, text) + '</span><span class="search-suggestion-footer">' + folder + '<span class="search-suggestion-date">' + escapeHTML(formatDate(new Date(note.updatedAt))) + "</span></span></button>";
-      }).join("") + (opened ? "</div>" : "");
-    }
-    setMotionVisibility(list, true);
-    const active = list.querySelector(".is-active");
-    if (active) input.setAttribute("aria-activedescendant", active.id); else input.removeAttribute("aria-activedescendant");
-  }
-
-  function moveSearchSelection(delta) {
-    if (!state.searchItems.length) return;
-    const count = state.searchItems.length;
-    state.searchActiveIndex = state.searchActiveIndex < 0 ? (delta > 0 ? 0 : count - 1) : (state.searchActiveIndex + delta + count) % count;
-    renderSearchSuggestions($("global-search-input").value);
-    const active = $("search-suggestions").querySelector(".is-active"); if (active) active.scrollIntoView({ block: "nearest" });
-  }
-
-  function stopSearchPrompt() { window.clearTimeout(state.searchPromptTimer); state.searchPromptTimer = 0; }
-
-  function startSearchPrompt() {
-    stopSearchPrompt(); state.searchPromptIndex = 0; state.searchPromptActive = true;
-    const prompts = ["Search for a word…", "Search for a thought…", "Search for a note…", "Search for a place…", "Search for an idea…"];
-    const prompt = $("search-prompt"); const input = $("global-search-input");
-    prompt.textContent = prompts[state.searchPromptIndex]; prompt.hidden = false; prompt.classList.remove("is-fading");
-    const advance = function () {
-      if (!state.searchPromptActive || !$("search-dialog").open || input.value) return;
-      state.searchPromptTimer = window.setTimeout(function () {
-        prompt.classList.add("is-fading");
-        state.searchPromptTimer = window.setTimeout(function () {
-          state.searchPromptIndex = (state.searchPromptIndex + 1) % prompts.length;
-          prompt.textContent = prompts[state.searchPromptIndex]; prompt.classList.remove("is-fading"); advance();
-        }, 420);
-      }, 2200);
-    };
-    advance();
-  }
-
-  function renderSearchPage() {
-    if (deferPressedSearchRender()) return;
-    const input = $("expanded-search-input");
-    if (document.activeElement !== input) input.value = state.searchQuery;
-    const query = input.value.trim(); state.searchQuery = input.value; scheduleSemanticSearch(query); scheduleCloudKitTitleSearch(query);
+    const query = state.searchQuery;
+    const selected = state.searchItems[state.searchActiveIndex]?.id;
+    scheduleSemanticSearch(query);
     state.searchItems = searchNotes(query, 100);
+    state.searchActiveIndex = selected ? state.searchItems.findIndex(note => note.id === selected) : -1;
     restoreSearchSelection(query);
     const results = $("expanded-search-results");
-    const waitingForIndex = query && lexicalIndex && lexicalIndex.isQueryPending();
-    results.setAttribute("role", query && !waitingForIndex && state.searchItems.length ? "listbox" : "group");
-    if (waitingForIndex) {
-      $("expanded-search-count").textContent = "";
-      results.innerHTML = "";
-      return;
-    }
-    if (!query) {
-      $("expanded-search-count").textContent = "";
-      results.innerHTML = '<div class="search-page-empty">Search your notes by a word or phrase.</div>';
-      return;
-    }
+    const waitingForIndex = Boolean(lexicalIndex && lexicalIndex.isQueryPending());
+    const hasResults = !waitingForIndex && state.searchItems.length > 0;
+    results.setAttribute("role", hasResults ? "listbox" : "group");
+    results.setAttribute("aria-busy", String(waitingForIndex));
     const status = semanticProgressText(query);
     const label = relatedGroupLabel(query);
-    const countStatus = !label && status.indexOf("Related-note search unavailable") === 0 ? status : "";
-    $("expanded-search-count").textContent = state.searchItems.length + (state.searchItems.length === 1 ? " result" : " results") + " for “" + query + "”" + (countStatus ? " · " + countStatus : "");
-    if (!state.searchItems.length) {
-      const message = state.semanticLoadingQuery === query.toLocaleLowerCase() ? "Looking for related notes…" : state.semanticErrorQuery === query.toLocaleLowerCase() ? "Related-note search unavailable." : "No notes match this search.";
-      results.innerHTML = '<div class="search-page-empty">' + message + "</div>"; return;
+    const fallback = status.startsWith("Related-note search unavailable") ? status : "";
+    const count = state.searchItems.length;
+    $("expanded-search-count").textContent = waitingForIndex ? "" :
+      count + (count === 1 ? " result" : " results") + (fallback ? ". " + fallback : "");
+    if (!hasResults) {
+      const normalized = query.toLocaleLowerCase();
+      const message = waitingForIndex ? "Searching notes…" : state.semanticLoadingQuery === normalized ? "Looking for related notes…" :
+        state.semanticErrorQuery === normalized ? "No exact matches. Related-note search unavailable." : "No notes match this search.";
+      results.innerHTML = '<p class="recall-results-status" role="status">' + message + "</p>";
+      updateSearchResultSelection(false);
+      return;
     }
     let openedRelated = false;
-    $("expanded-search-results").innerHTML = state.searchItems.map(function (note, index) {
+    results.innerHTML = state.searchItems.map(function (note, index) {
       let prefix = "";
       if (note._related && !openedRelated) {
         openedRelated = true;
@@ -4988,8 +4901,15 @@
       }
       const folder = note.folder || "Unfiled";
       const excerpt = note._passageCandidate && note._passageCandidate.excerpt || searchExcerpt(note, query);
-      return prefix + '<button class="search-page-row' + (index === state.searchActiveIndex ? " is-active" : "") + '" type="button" role="option" aria-selected="' + (index === state.searchActiveIndex) + '" data-search-note-id="' + escapeHTML(note.id) + '"><span class="search-page-row-title">' + highlightMatch(note.title, query) + '</span><span class="search-page-row-meta"><span class="search-page-row-date">' + escapeHTML(formatDate(new Date(note.updatedAt))) + '</span><span class="search-page-row-excerpt">' + highlightMatch(excerpt, query) + '</span></span><span class="search-page-row-folder"><img src="./icons/folder-stroke.svg" alt="">' + escapeHTML(folder) + "</span></button>";
+      return prefix + '<button id="search-result-' + index + '" class="search-page-row" tabindex="-1" type="button" role="option" aria-selected="false" data-search-note-id="' + escapeHTML(note.id) + '"><span class="search-page-row-title">' + highlightMatch(note.title, query) + '</span><span class="search-page-row-meta"><span class="search-page-row-date">' + escapeHTML(formatDate(new Date(note.updatedAt))) + '</span><span class="search-page-row-excerpt">' + highlightMatch(excerpt, query) + '</span></span><span class="search-page-row-folder"><img src="./icons/folder-stroke.svg" alt="">' + escapeHTML(folder) + "</span></button>";
     }).join("") + (openedRelated ? "</div>" : "");
+    if (fallback) {
+      const message = document.createElement("p");
+      message.className = "recall-results-status";
+      message.textContent = fallback;
+      results.append(message);
+    }
+    updateSearchResultSelection(false);
   }
 
   function browserLibraryOwner() {
@@ -5129,35 +5049,87 @@
     }
   }
 
-  function openSearch() {
-    $("global-search-input").value = ""; state.searchActiveIndex = -1; state.searchItems = [];
-    renderSearchSuggestions("");
-    if (!$("search-dialog").open) $("search-dialog").showModal();
-    startSearchPrompt(); window.requestAnimationFrame(function () { $("global-search-input").focus(); });
+  let searchInvoker = null;
+
+  function sizeSearchField() {
+    const input = $("global-search-input");
+    const measure = $("search-measure");
+    measure.textContent = input.value || input.placeholder;
+    $("search-form").style.setProperty("--search-text-width", measure.offsetWidth + "px");
   }
 
-  function openExpandedSearch(query) {
-    arborsBeta?.leave();
-    const text = String(query || "").trim();
-    state.noteSelectionNavigationRevision += 1;
-    state.showingArchive = false;
-    state.selectedFolder = "";
-    state.searchPage = true; state.searchQuery = text; state.searchActiveIndex = text ? 0 : -1; state.searchItems = [];
-    if ($("search-dialog").open) $("search-dialog").close();
-    frame.classList.add("is-search-expanded"); renderAll();
+  function openSearch(invoker = document.activeElement) {
+    if ($("search-dialog").open) closeSearchResults(false);
+    const input = $("global-search-input");
+    if (input.hidden) searchInvoker = invoker;
     closeMobileNavigation();
-    window.requestAnimationFrame(function () {
-      const input = $("expanded-search-input");
-      if (!state.searchPage || document.activeElement === input) return;
-      input.focus();
-      input.setSelectionRange(input.value.length, input.value.length);
-    });
+    input.hidden = false;
+    sizeSearchField();
+    $("search-open").setAttribute("aria-expanded", "true");
+    input.focus({ preventScroll: true });
   }
 
-  function closeExpandedSearch() {
-    state.noteSelectionNavigationRevision += 1;
-    state.searchPage = false; frame.classList.remove("is-search-expanded"); renderAll();
-    window.requestAnimationFrame(function () { $("search-nav-button").focus({ preventScroll: true }); });
+  function collapseSearchField({ clear = false, restoreFocus = true } = {}) {
+    const input = $("global-search-input");
+    input.hidden = true;
+    if (clear) {
+      input.value = "";
+      $("search-measure").textContent = "";
+    }
+    $("search-open").setAttribute("aria-expanded", "false");
+    if (restoreFocus) {
+      const target = searchInvoker?.getClientRects().length && !searchInvoker.closest("[inert]") ? searchInvoker : $("search-open");
+      target.focus({ preventScroll: true });
+    }
+    searchInvoker = null;
+  }
+
+  function positionSearchResults() {
+    const dialog = $("search-dialog");
+    if (!dialog.open) return;
+    const editor = $("note-pane").getBoundingClientRect();
+    const workspace = frame.getBoundingClientRect();
+    const pane = editor.width ? editor : workspace;
+    const scale = workspace.width / frame.offsetWidth || 1;
+    dialog.style.setProperty("--search-center", (pane.left + pane.width / 2) / scale + "px");
+    dialog.style.setProperty("--search-pane-width", pane.width / scale + "px");
+  }
+
+  function openSearchResults(query) {
+    const text = String(query || "").trim();
+    if (!text) return;
+    const dialog = $("search-dialog");
+    state.searchQuery = text;
+    state.searchActiveIndex = -1;
+    state.searchItems = [];
+    $("search-results-query").textContent = "“" + text + "”";
+    if (!dialog.open) dialog.showModal();
+    positionSearchResults();
+    const list = $("expanded-search-results");
+    list.scrollTop = 0;
+    renderSearchResults();
+    scheduleCloudKitTitleSearch(text);
+    list.focus({ preventScroll: true });
+  }
+
+  function closeSearchResults(restoreFocus = true) {
+    const dialog = $("search-dialog");
+    if (!dialog.open) return;
+    dialog.close();
+    const results = $("expanded-search-results");
+    results.replaceChildren();
+    results.removeAttribute("aria-activedescendant");
+    $("search-results-query").textContent = "";
+    $("expanded-search-count").textContent = "";
+    state.searchQuery = "";
+    state.searchItems = [];
+    state.searchActiveIndex = -1;
+    state.searchRestoreSelection = null;
+    searchPress = null;
+    searchRenderPending = false;
+    scheduleCloudKitTitleSearch("");
+    scheduleSemanticSearch("");
+    if (restoreFocus) openSearch();
   }
 
   function restoreSearchSelection(query) {
@@ -5175,10 +5147,9 @@
   // stay in this tab and are discarded on library or account changes.
   function rememberSearchVisit(recordName) {
     const key = crypto.randomUUID();
-    const quick = $("search-dialog").open;
-    const query = $(quick ? "global-search-input" : "expanded-search-input").value;
+    const query = state.searchQuery;
     if (state.searchVisits.size >= 32) state.searchVisits.delete(state.searchVisits.keys().next().value);
-    state.searchVisits.set(key, { query, recordName, quick });
+    state.searchVisits.set(key, { query, recordName });
     window.history.replaceState({ ...window.history.state, arborSearchVisit: key, view: "results" }, "");
     window.history.pushState({ ...window.history.state, view: "note" }, "");
   }
@@ -5191,30 +5162,23 @@
       openSearchResult(visit.recordName, true);
       return;
     }
-    if (visit.quick) {
-      openSearch();
-      const input = $("global-search-input");
-      input.value = visit.query;
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    } else {
-      openExpandedSearch(visit.query);
-    }
+    openSearch();
+    $("global-search-input").value = visit.query;
+    sizeSearchField();
     state.searchRestoreSelection = visit;
-    if (visit.quick) renderSearchSuggestions(visit.query);
-    else renderSearchPage();
+    openSearchResults(visit.query);
   });
 
   function openSearchResult(recordName, fromHistory) {
     const result = state.searchItems.find(function (item) { return item.id === recordName; });
-    if (result && !fromHistory && (state.searchPage || $("search-dialog").open)) rememberSearchVisit(recordName);
+    if (result && !fromHistory && $("search-dialog").open) rememberSearchVisit(recordName);
     const candidate = result && result._passageCandidate;
     const session = state.accountSession;
-    if ($("search-dialog").open) $("search-dialog").close();
-    const leavingSearchPage = state.searchPage;
-    if (leavingSearchPage) { state.searchPage = false; frame.classList.remove("is-search-expanded"); }
+    closeSearchResults(false);
+    collapseSearchField({ clear: true, restoreFocus: false });
+    arborsBeta?.leave();
     state.showingArchive = false;
     state.selectedFolder = "";
-    if (leavingSearchPage) renderAll();
     openNote(recordName).then(async function (opened) {
       if (!opened || !candidate || !accountSessionCurrent(session)) { renderAll(); return; }
       const note = state.notes.find(function (item) { return item.recordName === recordName; });
@@ -5242,7 +5206,7 @@
         archived: isArchived(note.record),
         body: body
       });
-      if (!accountSessionCurrent(session) || state.selectedRecordName !== recordName || state.searchPage || $("search-dialog").open) return;
+      if (!accountSessionCurrent(session) || state.selectedRecordName !== recordName || $("search-dialog").open) return;
       if (currentEditorBodyMarkdown() !== body) {
         showToast("This passage changed while the note was opening.", true);
         return;
@@ -8819,7 +8783,7 @@
     state.selectedRecordName = note.recordName;
     applyNoteFontStyle(note);
     registerOpenNote(note);
-    $("note-actions-button").hidden = Boolean(state.searchPage);
+    $("note-actions-button").hidden = false;
     state.dirty = false;
     state.bodyDirty = false;
     state.showCreatedDate = false;
@@ -9738,7 +9702,7 @@
         }
         scheduleLibraryCacheWrite();
         if (progress) progress();
-        else if (state.searchPage || $("search-dialog").open) rerenderActiveSearch();
+        else rerenderActiveSearch();
       } catch (_) {
         break;
       } finally {
@@ -13420,7 +13384,7 @@
   }
 
   function enterNoteSelection(recordName, rangeEnd) {
-    if (state.searchPage || state.noteSelectionBusy) return;
+    if (state.noteSelectionBusy) return;
     const visible = orderedVisibleNotes();
     const scope = currentNoteSelectionScope(visible);
     const target = rangeEnd || recordName;
@@ -14192,7 +14156,7 @@
         state.bodyDirty = false;
         renderNoteDate(note);
         renderNotes();
-        if (state.searchPage) renderSearchPage();
+        rerenderActiveSearch();
         restoreEditorSnapshotSelection(desired, liveEditorState);
       } else {
         assertHistoryContext(context);
@@ -14634,7 +14598,7 @@
     $("settings-open-setup").disabled = !state.database && !state.demo;
     const modal = $("settings-modal");
     if (!modal.hidden) { focusSettingsStart(); return; }
-    $("export-note-markdown").disabled = !state.selectedRecordName || state.searchPage;
+    $("export-note-markdown").disabled = !state.selectedRecordName;
     $("export-folder-markdown").disabled = !state.selectedFolder || state.showingArchive;
     pushFocus();
     renderRecoveredEdits();
@@ -15130,7 +15094,7 @@
     folderButton.hidden = archived;
     folderButton.disabled = selected && (state.noteSelectionBusy || !state.database);
     archiveButton.hidden = selected;
-    $("context-select-note").hidden = selected || !fromRail || state.searchPage;
+    $("context-select-note").hidden = selected || !fromRail;
     $("context-select-note").disabled = state.noteSelectionBusy;
     const scope = noteSelection.snapshot();
     const selectAll = $("note-selection-select-all");
@@ -15191,7 +15155,8 @@
     if ($("shortcut-help").open) { closeShortcutHelp(); return true; }
     if (!$("settings-modal").hidden) { closeSettings(); return true; }
     if ($("capture-dialog").open) { $("capture-dialog").close(); return true; }
-    if ($("search-dialog").open) { $("search-dialog").close(); return true; }
+    if ($("search-dialog").open) { closeSearchResults(); return true; }
+    if (!$("global-search-input").hidden) { collapseSearchField(); return true; }
     const contextMenu = $("note-context-menu");
     if (contextMenu && !contextMenu.hidden) {
       if (!$("note-folder-submenu").hidden) closeFolderSubmenu(true);
@@ -15208,7 +15173,6 @@
     }
     const menu = $("note-action-menu");
     if (menu && !menu.hidden) { closeNoteActions(true); return true; }
-    if (state.searchPage) { closeExpandedSearch(); return true; }
     if (frame.classList.contains("mobile-sidebar-open") || frame.classList.contains("sidebar-open")) {
       closeMobileNavigation();
       return true;
@@ -15277,22 +15241,19 @@
       return;
     }
     if (id === "dismiss") {
+      if (!$("global-search-input").hidden || $("search-dialog").open) { dismissTopSurface(); event.preventDefault(); return; }
       if (noteSelection.snapshot().active) { exitNoteSelection(); event.preventDefault(); return; }
       if (dismissTopSurface()) event.preventDefault();
       return;
     }
     if (id !== "list-previous" && id !== "list-next" && id !== "open-note") event.preventDefault();
-    if (id === "focus-search" && $("search-dialog").open) { $("search-dialog").close(); return; }
+    if (id === "focus-search" && $("search-dialog").open) { openSearch(); return; }
     if (surfaceBlocksCommands() && id !== "help" && id !== "save") return;
     if (id === "help") { toggleShortcutHelp(); return; }
     if (id === "save") { flushSave().catch(function () {}); return; }
     if (id === "new-note") { openCapture(); return; }
     if (id === "new-folder") { createFolder(undefined, { fromKeyboard: true }); return; }
-    if (id === "focus-search") {
-      if ($("search-dialog").open) $("search-dialog").close();
-      else openSearch();
-      return;
-    }
+    if (id === "focus-search" && !frame.hidden) { openSearch(); return; }
     if (id === "settings") { openSettings(); return; }
     if (id === "archive-note") { archiveCurrentNote(archiveTargetName()); return; }
     if (id === "list-previous" || id === "list-next") {
@@ -15311,13 +15272,11 @@
   }
 
   function wireEvents() {
-    for (const results of [$("search-suggestions"), $("expanded-search-results")]) {
-      results.addEventListener("pointerdown", function (event) {
-        if (!event.isPrimary || event.button !== 0) return;
-        const row = event.target.closest("[data-search-note-id]");
-        if (row) searchPress = { row: row, session: state.accountSession, pointerId: event.pointerId };
-      });
-    }
+    $("expanded-search-results").addEventListener("pointerdown", function (event) {
+      if (!event.isPrimary || event.button !== 0) return;
+      const row = event.target.closest("[data-search-note-id]");
+      if (row) searchPress = { row: row, session: state.accountSession, pointerId: event.pointerId };
+    });
     window.addEventListener("pointerup", releaseSearchPress, true);
     window.addEventListener("pointercancel", releaseSearchPress, true);
     window.addEventListener("blur", releaseSearchPress);
@@ -15386,7 +15345,6 @@
       flushSave().finally(function () {
         state.showingArchive = false;
         state.selectedFolder = "";
-        state.searchPage = false; frame.classList.remove("is-search-expanded");
         closeNoteActions();
         if (!state.preferences.tabsEnabled) selectNote(null);
         renderAll();
@@ -15398,7 +15356,6 @@
       flushSave().finally(function () {
         state.showingArchive = true;
         state.selectedFolder = "";
-        state.searchPage = false; frame.classList.remove("is-search-expanded");
         closeNoteActions();
         if (!state.preferences.tabsEnabled) selectNote(null);
         renderAll();
@@ -15722,9 +15679,8 @@
         if (state.dirty) flushSave().catch(function () {});
         return;
       }
-      const searchIsOpen = state.searchPage || $("search-dialog").open;
-      const input = $(state.searchPage ? "expanded-search-input" : "global-search-input");
-      const query = input && input.value || state.searchQuery || "";
+      const searchIsOpen = $("search-dialog").open;
+      const query = state.searchQuery;
       if (searchIsOpen && query.trim().length >= 2 && !state.semanticWorkerUnavailable) scheduleSemanticSearch(query);
       requestSemanticPreparation();
       flushPendingEdits().then(() => queueNoteVersionSync(0)).catch(() => {});
@@ -15734,15 +15690,13 @@
       persistCurrentDraft();
       if (state.dirty) flushSave().catch(function () {});
     });
-    $("search-nav-button").addEventListener("click", function () { openExpandedSearch(""); });
+    $("search-nav-button").addEventListener("click", function () { openSearch(this); });
     document.addEventListener("input", noteSemanticActivity, true);
     document.addEventListener("scroll", noteSemanticActivity, true);
     document.addEventListener("pointerdown", noteSemanticActivity, true);
     window.addEventListener("arbor:semantic-index-reset", function () {
       stopSemanticWorker();
-      const input = $(state.searchPage ? "expanded-search-input" : "global-search-input");
-      const query = String(input && input.value || state.searchQuery || "").trim();
-      state.semanticRequestedQuery = query.toLocaleLowerCase();
+      state.semanticRequestedQuery = "";
       state.semanticSearchQuery = "";
       state.semanticLoadingQuery = "";
       state.semanticErrorQuery = "";
@@ -15753,10 +15707,8 @@
       state.semanticResultRevisions = new Map();
       state.semanticPendingNoteIds = new Set();
       state.semanticCurrentRequest = null;
-      if (state.searchPage) renderSearchPage();
-      else if ($("search-dialog").open) renderSearchSuggestions(query);
+      rerenderActiveSearch();
     });
-    $("search-page-new-note").addEventListener("click", openCapture);
     $("capture-form").addEventListener("submit", function (event) { event.preventDefault(); commitCapture(); });
     $("capture-input").addEventListener("input", function () {
       resizeCaptureInput();
@@ -15778,49 +15730,53 @@
         captureResizeAnimation = null;
       }
     });
-    $("search-form").addEventListener("submit", function (event) {
+    const searchForm = $("search-form");
+    const searchInput = $("global-search-input");
+    const searchDialog = $("search-dialog");
+    const searchResults = $("expanded-search-results");
+    searchForm.addEventListener("submit", function (event) {
       event.preventDefault();
-      const selected = state.searchItems[state.searchActiveIndex];
-      if (selected) openSearchResult(selected.id); else openExpandedSearch($("global-search-input").value);
+      if (searchInput.hidden || !searchInput.value.trim()) openSearch($("search-open"));
+      else openSearchResults(searchInput.value);
     });
-    $("search-dialog").addEventListener("click", function (event) { if (event.target === $("search-dialog")) $("search-dialog").close(); });
-    $("search-dialog").addEventListener("close", function () {
-      stopSearchPrompt(); state.searchPromptActive = false; $("search-prompt").hidden = true; $("search-suggestions").hidden = true;
-    });
-    $("global-search-input").addEventListener("input", function () {
-      if ($("global-search-input").value) { state.searchPromptActive = false; stopSearchPrompt(); $("search-prompt").hidden = true; }
-      state.searchActiveIndex = -1; renderSearchSuggestions($("global-search-input").value);
-    });
-    $("global-search-input").addEventListener("keydown", function (event) {
-      if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); moveSearchSelection(event.key === "ArrowDown" ? 1 : -1); }
-    });
-    $("search-suggestions").addEventListener("click", function (event) {
-      const result = event.target.closest("[data-search-note-id]");
-      if (result) openSearchResult(result.dataset.searchNoteId);
-    });
-    $("search-suggestions").addEventListener("mousemove", function (event) {
-      const result = event.target.closest("[data-search-index]");
-      if (!result) return;
-      const index = Number(result.dataset.searchIndex);
-      if (!Number.isInteger(index) || index === state.searchActiveIndex) return;
-      state.searchActiveIndex = index;
-      $("search-suggestions").querySelectorAll("[data-search-index]").forEach(function (item) {
-        const active = Number(item.dataset.searchIndex) === index;
-        item.classList.toggle("is-active", active); item.setAttribute("aria-selected", String(active));
+    searchInput.addEventListener("input", sizeSearchField);
+    searchForm.addEventListener("focusout", function () {
+      window.requestAnimationFrame(function () {
+        if (!searchDialog.open && !searchForm.contains(document.activeElement) && !searchInput.hidden) {
+          collapseSearchField({ restoreFocus: false });
+        }
       });
     });
-    $("expanded-search-form").addEventListener("submit", function (event) {
-      event.preventDefault(); const selected = state.searchItems[state.searchActiveIndex]; if (selected) openSearchResult(selected.id);
+    document.fonts.ready.then(sizeSearchField);
+    const searchPosition = new ResizeObserver(positionSearchResults);
+    searchPosition.observe(frame);
+    searchPosition.observe($("note-pane"));
+    window.addEventListener("resize", positionSearchResults);
+    $("search-results-close").addEventListener("click", function () { closeSearchResults(); });
+    searchDialog.addEventListener("cancel", function (event) {
+      event.preventDefault();
+      closeSearchResults();
     });
-    $("expanded-search-input").addEventListener("input", function () { state.searchActiveIndex = 0; renderSearchPage(); });
-    $("expanded-search-input").addEventListener("keydown", function (event) {
-      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-      event.preventDefault(); if (!state.searchItems.length) return;
-      state.searchActiveIndex = (state.searchActiveIndex + (event.key === "ArrowDown" ? 1 : -1) + state.searchItems.length) % state.searchItems.length;
-      renderSearchPage();
-      const active = $("expanded-search-results").querySelector(".is-active"); if (active) active.scrollIntoView({ block: "nearest" });
+    searchDialog.addEventListener("click", function (event) {
+      if (event.target !== searchDialog) return;
+      const box = searchDialog.getBoundingClientRect();
+      if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) closeSearchResults();
     });
-    $("expanded-search-results").addEventListener("click", function (event) {
+    searchResults.addEventListener("keydown", function (event) {
+      if (event.isComposing || event.target !== searchResults) return;
+      const count = state.searchItems.length;
+      if (!count) return;
+      if (event.key === "Enter") {
+        event.preventDefault();
+        openSearchResult(state.searchItems[Math.max(0, state.searchActiveIndex)].id);
+      } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const delta = event.key === "ArrowDown" ? 1 : -1;
+        state.searchActiveIndex = state.searchActiveIndex < 0 ? (delta > 0 ? 0 : count - 1) : (state.searchActiveIndex + delta + count) % count;
+        updateSearchResultSelection(true);
+      }
+    });
+    searchResults.addEventListener("click", function (event) {
       const result = event.target.closest("[data-search-note-id]");
       if (result) openSearchResult(result.dataset.searchNoteId);
     });
@@ -16333,10 +16289,9 @@
     frame.inert = false;
     $("capture-dialog").inert = false;
     $("search-dialog").inert = false;
-    if (state.semanticLoadingQuery && (state.searchPage || $("search-dialog").open)) {
-      const input = $(state.searchPage ? "expanded-search-input" : "global-search-input");
+    if (state.semanticLoadingQuery && $("search-dialog").open) {
       state.semanticRequestedQuery = "";
-      scheduleSemanticSearch(input.value);
+      scheduleSemanticSearch(state.searchQuery);
     }
     requestSemanticPreparation();
   }
@@ -16413,7 +16368,7 @@
     if (!source) return false;
     const verified = await index.resolvePassageAnchor(anchor, { exists: true, noteId: anchor.noteId, body: source.body });
     if (!eligible() || verified.resolutionStatus !== "resolved") return false;
-    if (state.searchPage) closeExpandedSearch();
+    closeSearchResults(false);
     state.showingArchive = false;
     state.selectedFolder = "";
     if (!await openNote(anchor.noteId, { eligible }) || !eligible()) return false;
@@ -16516,11 +16471,7 @@
         openSource: openArborSource
       });
       closeMobileNavigation();
-      if (state.searchPage) {
-        state.searchPage = false;
-        frame.classList.remove("is-search-expanded");
-        renderAll();
-      }
+      closeSearchResults(false);
       arborsBeta.open();
     } catch (_) {
       arborsBetaModule = null;

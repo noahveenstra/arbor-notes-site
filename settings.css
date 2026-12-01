@@ -381,6 +381,10 @@ body.settings-open { overflow: hidden; }
   touch-action: none;
   transition: scale .45s cubic-bezier(.3, 1.4, .5, 1);
 }
+.settings-lens-control:not([data-glass-optics]) {
+  -webkit-backdrop-filter: blur(var(--glass-setting-blur, 0px)) saturate(var(--glass-setting-saturation, 100%));
+  backdrop-filter: blur(var(--glass-setting-blur, 0px)) saturate(var(--glass-setting-saturation, 100%));
+}
 .settings-lens-control::after {
   position: absolute;
   inset: 0;
@@ -388,17 +392,15 @@ body.settings-open { overflow: hidden; }
   content: "";
   pointer-events: none;
 }
-.settings-lens-control:has(> canvas:not([hidden])):not(:has(.arbor-glisse-face[data-drawn="whole"]))::after {
+.settings-lens-control[data-glass-optics="webgl"]::after {
   background-color: var(--glass-preview-coat);
 }
-.settings-lens-control .arbor-glisse-face { --lg-glass: var(--glass-preview-coat); }
-.settings-lens-control:has(.arbor-glisse-face[data-drawn="whole"]) > canvas { visibility: hidden; }
 .settings-lens-control[data-held] { cursor: grabbing; scale: 1.06; }
 @media (prefers-reduced-motion: reduce) {
   .settings-lens-control[data-held] { scale: 1; }
 }
-@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
-  .settings-lens-control { background: var(--surface-elevated); }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .settings-lens-control:not([data-glass-optics]) { background: var(--surface-elevated); -webkit-backdrop-filter: none; backdrop-filter: none; }
   .settings-lens-control canvas { display: none; }
 }
 

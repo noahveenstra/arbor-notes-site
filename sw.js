@@ -6,11 +6,8 @@ importScripts("./shell-release.js");
 const APP_SHELL_CACHE = self.ARBOR_SHELL_RELEASE.cacheName;
 const RUNTIME_ASSET_CACHE = "arbor-runtime-v1";
 const SHELL_ASSETS = self.ARBOR_SHELL_RELEASE.assets;
-const SHELL_ASSET_BY_URL = new Map(SHELL_ASSETS.map(function (asset) {
-  return [asset.url, asset];
-}));
-const SHELL_PATHS = new Set(SHELL_ASSETS.map(function (asset) {
-  return new URL(asset.url, self.registration.scope).pathname;
+const SHELL_ASSET_BY_PATH = new Map(SHELL_ASSETS.map(function (asset) {
+  return [new URL(asset.url, self.registration.scope).pathname, asset];
 }));
 const APP_SCOPE_PATH = new URL(self.registration.scope).pathname;
 const APP_ROOT_PATH = APP_SCOPE_PATH === "/" ? "" : APP_SCOPE_PATH.replace(/\/$/, "");
@@ -158,11 +155,12 @@ function offlineShellResponse() {
 }
 
 function readShellAsset(url) {
-  const key = `${url.pathname}${url.search}`;
-  const asset = SHELL_ASSET_BY_URL.get(key);
+  // A static file can be imported with or without a cache-busting query.
+  // Serve the verified bytes for this release, using its canonical cache key.
+  const asset = SHELL_ASSET_BY_PATH.get(url.pathname);
   if (!asset) return Promise.resolve(offlineShellResponse());
   return caches.open(APP_SHELL_CACHE).then(function (cache) {
-    return cache.match(new URL(key, self.registration.scope).href).then(function (cached) {
+    return cache.match(new URL(asset.url, self.registration.scope).href).then(function (cached) {
       if (cached) return cached;
       if (isOptionalWritingAsset(asset)) return cacheShellAsset(cache, asset).catch(offlineShellResponse);
       return offlineShellResponse();
@@ -219,7 +217,7 @@ self.addEventListener("fetch", function (event) {
     event.respondWith(shellNavigate());
     return;
   }
-  if (SHELL_PATHS.has(url.pathname)) {
+  if (SHELL_ASSET_BY_PATH.has(url.pathname)) {
     event.respondWith(readShellAsset(url));
     return;
   }

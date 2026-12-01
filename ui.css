@@ -327,6 +327,8 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
   --glass-base: color-mix(in srgb, var(--list) var(--glass-frost), transparent);
   --glass-tint: calc(var(--glass-setting-tint, 12%) * 7 / 12);
   --glass-shadow: inset 0 0 0 1px var(--glass-edge), 0 2px 6px rgb(0 0 0 / calc(var(--glass-setting-shadow, 28%) * .45));
+  -webkit-backdrop-filter: var(--glass-filter, none);
+  backdrop-filter: var(--glass-filter, none);
 }
 .note-tab-group.is-active, .note-tab-group:hover, .note-tab-group:focus-within { --glass-tint: calc(var(--glass-setting-tint, 12%) * 13 / 12); }
 :is(.note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover, .recall-results, .about-note-panel) {
@@ -342,21 +344,10 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
     --glass-filter: blur(var(--glass-setting-blur, 0px)) saturate(var(--glass-setting-saturation, 100%));
   }
   :is(.recall-results, .about-note-panel) { --glass-base: color-mix(in srgb, var(--surface-elevated) calc(82% + var(--glass-frost) * .18), transparent); }
+  .note-tab-group { --glass-filter: blur(var(--glass-setting-blur, 0px)) saturate(var(--glass-setting-saturation, 100%)); }
   .correction-popover { --glass-frost: min(100%, var(--glass-setting-frost, 3%) + 12%); }
 }
-.glass-filter-defs {
-  position: absolute;
-  inline-size: 0;
-  block-size: 0;
-  overflow: hidden;
-  pointer-events: none;
-}
-[data-glass-optics="backdrop"] {
-  --glass-live-filter: var(--glass-optical-filter) blur(var(--glass-setting-blur, 0px)) saturate(var(--glass-setting-saturation, 100%));
-  -webkit-backdrop-filter: var(--glass-live-filter);
-  backdrop-filter: var(--glass-live-filter);
-}
-[data-glass-optics="canvas"] {
+[data-glass-optics="webgl"] {
   isolation: isolate;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -365,8 +356,7 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
   position: absolute;
   inset: 0;
   z-index: -1;
-  width: 100%;
-  height: 100%;
+  block-size: 100%;
   overflow: hidden;
   border-radius: inherit;
   pointer-events: none;
@@ -382,31 +372,7 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
   background: var(--glass-finish), var(--glass-coat);
   content: "";
 }
-.arbor-glisse-source {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  pointer-events: none;
-}
-.arbor-glisse-mount,
-.arbor-glisse-mount > .arbor-glisse-face {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-}
-.arbor-glisse-mount > .arbor-glisse-face {
-  --lg-glass: var(--glass-coat);
-  --lg-drop: transparent;
-  --lg-edge: transparent;
-  visibility: hidden;
-}
-.arbor-glisse-mount > .arbor-glisse-face[data-drawn="whole"] { visibility: visible; }
-.glass-optical-plate:has(.arbor-glisse-face[data-drawn="whole"]) > canvas:first-child { visibility: hidden; }
-.glass-optical-plate:has(.arbor-glisse-face[data-drawn="whole"])::after { background: var(--glass-finish); }
-@media (prefers-reduced-transparency: reduce) {
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   :is(.note-tab-group, .note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover, .recall-results, .about-note-panel) {
     --glass-frost: 100%;
     --glass-filter: none;
@@ -557,7 +523,7 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
   --glass-tint: calc(var(--glass-setting-tint, 12%) * .24);
   box-shadow: var(--glass-shadow);
 }
-:is(.recall-results, .about-note-panel):has(.arbor-glisse-face[data-drawn="whole"]) { border-color: transparent; }
+
 
 .recall-results {
   position: fixed;
@@ -891,7 +857,7 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 .folder-dialog::backdrop, .quick-dialog::backdrop {
   background: var(--scrim);
 }
-@media (prefers-reduced-transparency: reduce) {
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .folder-dialog::backdrop, .quick-dialog::backdrop {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;

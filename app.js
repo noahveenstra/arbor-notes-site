@@ -6956,6 +6956,10 @@
     // A delimiter beside an existing one is a spacing edit, not a newly
     // completed word. Leave the surrounding text alone.
     if (!context || /^[ \t\u00a0\p{P}]/u.test(context.after)) return null;
+    // The closing bracket of a checked task is part of its Markdown marker.
+    // Leave it literal until the following space can format the item.
+    if (event.data === "]" && (/^[ \t]*(?:[-*+] +)?\[[xX]\]$/.test(context.before) ||
+        matchTypedPrefix(context.before)?.id === "checkDone")) return null;
     const match = context.before.match(/([\p{L}]+(?:['’][\p{L}]+)*)([\p{White_Space}\p{P}])$/u);
     if (!match) return null;
     if (/^['’]$/u.test(match[2])) return null;

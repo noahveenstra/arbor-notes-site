@@ -294,6 +294,7 @@ body.settings-open { overflow: hidden; }
   inline-size: 2.5rem;
   block-size: 2.5rem;
   border-radius: 50%;
+  corner-shape: round;
   object-fit: cover;
 }
 

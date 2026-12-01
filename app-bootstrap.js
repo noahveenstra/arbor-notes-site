@@ -21,7 +21,7 @@ const CLOUDKIT_WEB_ZONE_URL = "./cloudkit-web-zone.mjs?v=arb-17-native-field-con
 const CLOUDKIT_WEB_SERVICES_URL = "./cloudkit-encrypted-web-services.mjs?v=arb-235-batched-archive-20261128-a";
 const NOTE_SELECTION_URL = "./note-selection.mjs?v=arb-221-post370-20261127-a";
 const NOTE_METADATA_URL = "./note-metadata.mjs?v=arb-288-delete-marker";
-const APP_SCRIPT_URL = "./app.js?v=ready-shared-editor";
+const APP_SCRIPT_URL = "./app.js?v=instant-owner-library";
 const PROOFREADING_SCHEDULE_URL = "./proofreading-schedule.mjs?v=arb-260-coverage";
 let startupStatusTimer = null;
 
@@ -215,6 +215,17 @@ async function startApp() {
   );
   const preview = new URLSearchParams(window.location.search).get("preview");
   const isSamplePreview = preview === "sample" || preview === "large";
+  // Known shared notes use the regular editor immediately after launch. Load
+  // their code alongside sign-in, before the first library row can be clicked.
+  if (!isSamplePreview) {
+    let warmSharing = window.location.hash.startsWith("#share");
+    try {
+      const account = localStorage.getItem("arbor.web.account-id");
+      const roots = account && localStorage.getItem("arbor.web.outbox.shared-owner.v1." + encodeURIComponent(account));
+      warmSharing ||= Boolean(roots && roots !== "[]");
+    } catch {}
+    if (warmSharing) void importModule("./shared-note-dialog.mjs").catch(() => {});
+  }
   let cloudKitLoaded = isSamplePreview;
   const cloudKitLoad = isSamplePreview
     ? Promise.resolve(null)

@@ -40,7 +40,7 @@
       hasOpenInvitation: invite => state.preferences.tabsEnabled && state.openNoteTabs.some(id => invitedNoteTabs.get(id)?.invite === invite),
       async enterInvitation(invite, snapshotTitle) {
         if (!(await prepareEditorNavigation())) return false;
-        selectNote(null);
+        if (state.selectedRecordName || sharedPage) selectNote(null);
         let tab = [...invitedNoteTabs.values()].find(item => item.invite === invite);
         if (!tab) {
           tab = { recordName: crypto.randomUUID(), invite, title: snapshotTitle };
@@ -1724,6 +1724,7 @@
     const known = loadOwnedRoots();
     if (known.has(noteID)) return false;
     known.add(noteID);
+    void import("./shared-note-dialog.mjs").catch(() => {});
     if (ownedRootsKey) {
       try { window.localStorage.setItem(ownedRootsKey, JSON.stringify([...known])); } catch (_) {}
     }
@@ -1734,7 +1735,7 @@
     const account = sharedNoteSession();
     const generation = sharedPageGeneration;
     const id = sharedDocumentID(note.record);
-    sharedPage = { id };
+    sharedPage = { id, awaitingAccount: !account };
     const body = createNoteBody();
     body.contentEditable = "false";
     body.removeAttribute("role");
@@ -1750,7 +1751,7 @@
     }
     $("rich-editor").replaceChildren(body);
     try {
-      if (!account) throw new Error();
+      if (!account) return;
       const [owner, { createSharedNoteDialog }] = await Promise.all([
         ownerForSession(account), import("./shared-note-dialog.mjs"),
       ]);
@@ -1932,6 +1933,10 @@
     $("setup-screen").hidden = true;
     frame.hidden = false;
     showPendingSharedInvite();
+    if (!launchingInvitation && sharedPage?.awaitingAccount && sharedNoteSession()) {
+      const note = state.notes.find(item => item.recordName === state.selectedRecordName);
+      if (note && ownedShareRecord(note.record)) sharedPage.loading = openSharedPage(note);
+    }
     void refreshOwnedShares();
     void refreshAccountProfilePhoto(true);
   }

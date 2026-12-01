@@ -4,57 +4,70 @@ const zone = { zoneName: "ArborNoteVersionsV1" };
 const recordType = "ArborMetadataState";
 const recordName = "account-profile-photo-v1";
 const field = "payloadJSON";
-const missingRecord = new Set(["UNKNOWN_ITEM", "RECORD_NOT_FOUND", "NOT_FOUND"]);
+const nativeZone = { zoneName: "ArborPrivateProfile-v1" };
+const missingRecord = new Set(["UNKNOWN_ITEM", "RECORD_NOT_FOUND", "NOT_FOUND", "ZONE_NOT_FOUND"]);
 
-export function createAccountProfilePhoto(client, current) {
+export function createAccountProfilePhoto(client, current, accountID) {
+  if (client.databaseScope !== "private" || typeof accountID !== "string" || !accountID) {
+    throw new TypeError("A signed-in private account is required.");
+  }
   function checkCurrent() {
     if (!current()) throw new Error("The Apple account changed.");
   }
 
-  async function lookup() {
+  async function fetchRecord(name, keys, recordZone, type) {
     checkCurrent();
     let record;
     try {
-      record = await client.lookupRecord(recordName, [field], zone);
+      record = await client.lookupRecord(name, keys, recordZone);
     } catch (error) {
       checkCurrent();
-      if (missingRecord.has(error.code) || error.code === "ZONE_NOT_FOUND") return { bytes: null, record: null };
+      if (missingRecord.has(error.code)) return null;
       throw error;
     }
     checkCurrent();
-    const payload = record.fields?.[field]?.value;
-    if (record.recordName !== recordName || record.recordType !== recordType || !record.recordChangeTag
-        || typeof payload !== "string" || payload.length > 33_000) {
+    if (record.recordName !== name || record.recordType !== type || !record.recordChangeTag) {
       throw new Error("iCloud couldn’t read the profile photo.");
     }
-    const { version, avatar } = JSON.parse(payload);
-    if (version !== 1 || !profilePhotoURL(avatar)) throw new Error("iCloud couldn’t read the profile photo.");
-    return { bytes: avatar, record };
+    return record;
+  }
+
+  async function readPhotos() {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(accountID));
+    const nativeName = "profile-photo-" + Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, "0")).join("");
+    const [web, native] = await Promise.all([
+      fetchRecord(recordName, [field], zone, recordType),
+      fetchRecord(nativeName, ["avatar"], nativeZone, "ArborCollaborativeProfile"),
+    ]);
+    checkCurrent();
+    let bytes = null;
+    if (native && (!web || (native.modified?.timestamp ?? 0) > (web.modified?.timestamp ?? 0))) {
+      bytes = native.fields?.avatar?.value ?? null;
+    } else if (web) {
+      const payload = web.fields?.[field]?.value;
+      if (typeof payload !== "string" || payload.length > 33_000) throw new Error("Invalid profile photo record.");
+      const { version, avatar } = JSON.parse(payload);
+      if (version !== 1) throw new Error("Invalid profile photo version.");
+      bytes = avatar;
+    }
+    if (bytes !== null && !profilePhotoURL(bytes)) throw new Error("Invalid profile photo.");
+    return { web, bytes };
   }
 
   return {
-    async read() { return (await lookup()).bytes; },
+    async read() { return (await readPhotos()).bytes; },
     async save(bytes) {
       if (bytes !== null && !profilePhotoURL(bytes)) throw new TypeError("Invalid profile photo.");
-      if (bytes !== null) {
-        checkCurrent();
-        await client.ensureRecordZone(zone);
-      }
-      const { record } = await lookup();
-      if (bytes === null && !record) return;
-      if (bytes === null) {
-        const { records } = await client.modifyRecords([{
-          operationType: "delete",
-          record: { recordName, recordChangeTag: record.recordChangeTag },
-        }], zone, true);
-        if (records?.[0]?.recordName !== recordName || records[0].serverErrorCode) throw new Error("iCloud couldn’t remove the profile photo.");
-      } else {
-        const payload = JSON.stringify({ version: 1, avatar: bytes });
-        if (record) await client.updateEncryptedStringRecord(recordType, recordName, field, payload, record.recordChangeTag, zone);
-        else await client.createEncryptedStringRecord(recordType, recordName, field, payload, zone);
-      }
+      const { web, bytes: previous } = await readPhotos();
+      if (bytes === null && previous === null) return;
+      if (!web) await client.ensureRecordZone(zone);
       checkCurrent();
-      if ((await lookup()).bytes !== bytes) throw new Error("iCloud couldn’t confirm the profile photo change.");
+      // A timestamped removal also supersedes an older private iPhone upload.
+      const payload = JSON.stringify({ version: 1, avatar: bytes });
+      if (web) await client.updateEncryptedStringRecord(recordType, recordName, field, payload, web.recordChangeTag, zone);
+      else await client.createEncryptedStringRecord(recordType, recordName, field, payload, zone);
+      checkCurrent();
+      if ((await readPhotos()).bytes !== bytes) throw new Error("iCloud couldn’t confirm the profile photo change.");
     },
   };
 }

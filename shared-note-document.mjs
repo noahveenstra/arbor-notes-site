@@ -4,6 +4,7 @@ import Delta from "./vendor/collaboration/quill-delta.mjs";
 
 const inlineMarks = { B: "bold", STRONG: "bold", EM: "italic", I: "italic", CODE: "code", U: "underline", STRIKE: "strikethrough", S: "strikethrough", DEL: "strikethrough" };
 const block = /^(P|DIV|H[1-6]|LI|UL|OL|BLOCKQUOTE|PRE)$/u;
+const nativeListMarker = /^([ \t]*)([●○•◦☐☑–-]|\d+[.)]|[a-z]\.|[ivxlcdm]{2,}\.)[ \t]/u;
 
 export function readEditorDocument(root) {
   const delta = new Delta();
@@ -35,7 +36,17 @@ export function readEditorDocument(root) {
     if (tag === "MARK") attrs.highlight = node.dataset.arborColor || "yellow";
     if (node.dataset?.arborFont) attrs.font = node.dataset.arborFont;
     if (tag === "A") attrs.link = node.getAttribute("href");
-    if (tag === "LI") {
+    if (tag === "LI" && node.dataset.nativeListPrefix) {
+      // The iPhone stores the marker in Y.Text. Keep its UTF-16 offsets even
+      // though the browser draws a list marker outside the editable text.
+      attrs.blockquote = true;
+      let prefix = node.dataset.nativeListPrefix;
+      if (node.parentElement.dataset.checklist === "true") {
+        prefix = prefix.replace(/[☐☑]/u, node.querySelector("input")?.checked ? "☑" : "☐");
+      }
+      insert(prefix, attrs);
+      offsets[0] = length;
+    } else if (tag === "LI") {
       attrs.list = node.parentElement.tagName === "OL" ? "ordered" : "bullet";
       const indent = Number(node.dataset.indentLevel || 0);
       if (indent) attrs.indent = indent;
@@ -81,26 +92,48 @@ export function paintSharedNoteBody(element, operations) {
   function flush(attrs = {}) {
     const line = runs[0]?.attributes || attrs;
     const level = line.heading || line.header;
-    const listTag = line.list === "ordered" ? "ol" : "ul";
-    const row = doc.createElement(line.list ? "li" : Number.isInteger(level) && level >= 1 && level <= 6 ? "h"+level : line.pre ? "pre" : line.blockquote ? "blockquote" : "p");
-    if (line.list) {
-      if (!list || list.localName !== listTag || (list.dataset.checklist === "true") !== ("checked" in line)) {
+    // Earlier iPhone snapshots tagged every hanging indent as a quotation.
+    const native = line.blockquote === true && !line.list && !level && !line.pre
+      ? nativeListMarker.exec(runs.map(run => run.text).join("")) : null;
+    const marker = native?.[2];
+    const ordered = marker && /[.)]$/u.test(marker);
+    const listKind = line.list || (native && (ordered ? "ordered" : "bullet"));
+    const checklist = "checked" in line || marker === "☑" || marker === "☐";
+    const listTag = listKind === "ordered" ? "ol" : "ul";
+    const row = doc.createElement(listKind ? "li" : Number.isInteger(level) && level >= 1 && level <= 6 ? "h"+level : line.pre ? "pre" : line.blockquote ? "blockquote" : "p");
+    if (listKind) {
+      if (!list || list.localName !== listTag || (list.dataset.checklist === "true") !== checklist) {
         list = doc.createElement(listTag);
-        if ("checked" in line) list.dataset.checklist = "true";
+        if (checklist) list.dataset.checklist = "true";
         fragment.append(list);
       }
       if (line.indent) row.dataset.indentLevel = line.indent;
-      if ("checked" in line) {
+      if (native) {
+        row.dataset.nativeListPrefix = native[0];
+        const spaces = native[1].replace(/\t/gu, "  ").length;
+        const depth = Math.max(Math.ceil(spaces / 2), /[◦○]/u.test(marker) ? 1 : 0);
+        if (depth) {
+          row.dataset.indent = native[1] || "  ";
+          row.dataset.indentLevel = String(depth);
+          row.style.marginLeft = (depth * 1.35) + "em";
+        }
+        if (ordered || marker === "–" || marker === "-") row.dataset.nativeMarker = marker;
+      }
+      if (checklist) {
         const box = doc.createElement("input");
         box.type = "checkbox";
-        box.checked = line.checked;
+        box.checked = marker === "☑" || line.checked === true;
         box.contentEditable = "false";
         row.append(box);
       }
       list.append(row);
     } else { list = null; fragment.append(row); }
+    let skip = native ? native[0].length : 0;
     for (const { text, attributes: a } of runs) {
-      let child = doc.createTextNode(text);
+      const content = text.slice(skip);
+      skip = Math.max(0, skip - text.length);
+      if (!content) continue;
+      let child = doc.createTextNode(content);
       function wrap(tag) { const parent = doc.createElement(tag); parent.append(child); child = parent; }
       for (const [key, tag] of Object.entries({ bold:"strong", italic:"em", code:"code", underline:"u", strikethrough:"s" })) {
         if (a[key] === true || (key === "strikethrough" && a.strike)) wrap(tag);
@@ -112,7 +145,7 @@ export function paintSharedNoteBody(element, operations) {
       }
       row.append(child);
     }
-    if (!runs.length) row.append(doc.createElement("br"));
+    if (!row.textContent) row.append(doc.createElement("br"));
     runs = [];
   }
   for (const { insert, attributes = {} } of operations) {

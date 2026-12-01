@@ -320,11 +320,11 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
         title.value = result.snapshot.title || "";
         onTitle(title.value);
         retry.hidden = false;
+        if (result.publishedView || result.snapshot.bodyDelta.length || !result.snapshot.bodyMarkdown) paintSharedNoteBody(body, result.snapshot.bodyDelta);
+        else body.innerHTML = markdownHTML(result.snapshot.bodyMarkdown, false);
         if (result.publishedView) {
-          paintSharedNoteBody(body, result.snapshot.bodyDelta);
           setStatus("View only · Latest published snapshot");
         } else {
-          body.innerHTML = markdownHTML(result.snapshot.bodyMarkdown, false);
           setStatus(result.permission === "READ_WRITE" ? "Edit permission · Saved snapshot" : "View only · Saved snapshot");
         }
         body.querySelectorAll("input").forEach(control => { control.disabled = true; });
@@ -355,7 +355,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
       if (client) profiles.open({
         client, share: result, accountID: session.accountID, current: isCurrent, members: result.members || [],
         readProfilePhoto: () => createAccountProfilePhoto(
-          client.databaseScope === "private" ? client : cloudKitClient(session, "private"), isCurrent
+          client.databaseScope === "private" ? client : cloudKitClient(session, "private"), isCurrent, session.accountID
         ).read(),
       });
       inputRow.hidden = true;

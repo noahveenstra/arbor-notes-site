@@ -1,6 +1,7 @@
 import { cloudKitAssetURL, containerIdentifier } from "./cloudkit-share-reader.mjs";
 
 const recordType = "ArborCollaborativeOperation";
+const existingRecordCodes = new Set(["ALREADY_EXISTS", "EXISTS", "CONFLICT", "SERVER_RECORD_CHANGED"]);
 const fields = ["payload", "payloadAsset", "documentID", "operationID"];
 const maxInlineBytes = 400 * 1024;
 const maxOperationBytes = 4 * 1024 * 1024;
@@ -59,7 +60,9 @@ export function createSharedNoteOperations({ client, noteID, zoneID, permission,
       && record.parent?.recordName === noteID;
   }
   function ownZone(zone) {
-    return zone.zoneID?.zoneName === zoneID.zoneName && zone.zoneID?.ownerRecordName === zoneID.ownerRecordName;
+    const returned = zone.zoneID;
+    return returned?.zoneName === zoneID.zoneName && (returned.ownerRecordName === zoneID.ownerRecordName
+      || (databaseScope === "private" && returned.ownerRecordName == null));
   }
 
   async function lookup(names) {
@@ -94,7 +97,8 @@ export function createSharedNoteOperations({ client, noteID, zoneID, permission,
           || (zone.moreComing && zone.syncToken === syncToken)) {
         throw new Error("CloudKit could not advance the shared edit cursor.");
       }
-      const names = [...new Set((zone.records || []).filter(inNote).map(record => record.recordName))];
+      const names = [...new Set((zone.records || []).filter(record => !record.deleted && record.recordType === recordType
+        && operationName(record.recordName) && (!record.parent || inNote(record))).map(record => record.recordName))];
       const records = names.length ? await lookup(names) : [];
       const updates = [];
       for (const record of records) {
@@ -133,12 +137,14 @@ export function createSharedNoteOperations({ client, noteID, zoneID, permission,
           },
         },
       }];
-      const response = await client.modifyRecords(operations, zoneID, true);
-      checkCurrent();
-      const saved = response.records?.[0];
-      if (!saved || saved.recordName !== recordName
-          || (saved.serverErrorCode && !["ALREADY_EXISTS", "EXISTS"].includes(saved.serverErrorCode))) {
-        throw new Error("CloudKit did not confirm the shared edit write.");
+      try {
+        const response = await client.modifyRecords(operations, zoneID, true);
+        const saved = response.records?.[0];
+        if (saved?.recordName !== recordName || (saved.serverErrorCode && !existingRecordCodes.has(saved.serverErrorCode))) {
+          throw new Error("CloudKit did not confirm the shared edit write.");
+        }
+      } catch (error) {
+        if (!existingRecordCodes.has(error.code)) throw error;
       }
       const [record] = await lookup([recordName]);
       if (record.fields.payload?.value !== update) throw new Error("CloudKit stored a different shared edit.");

@@ -763,6 +763,8 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 .note-body ol li[data-indent-level="1"] { list-style-type: lower-alpha; }
 .note-body ol li[data-indent-level="2"] { list-style-type: lower-roman; }
 .note-body li { padding-left: 2px; }
+.note-body [data-checklist="true"] > li[data-native-list-prefix] { list-style: none; }
+.note-body li[data-native-marker]::marker { content: attr(data-native-marker) " "; }
 .note-body li + li { margin-top: 4px; }
 .note-body li input[type="checkbox"] { margin: 0 7px 0 0; accent-color: var(--cyan); }
 .note-body blockquote { margin: 0 0 18px; padding-left: 14px; border-left: 2px solid var(--separator); color: var(--secondary-label); }

@@ -15015,7 +15015,7 @@
           apiToken: account.apiToken,
           authTokenStore: account.transport.authTokenStore,
           fetchImpl: account.transport.fetch,
-        }), current),
+        }), current, account.accountID),
         showSidebarProfilePhoto
       );
       void accountPhotoControls.refresh(oncePerSession);
@@ -16126,6 +16126,7 @@
         if (state.dirty) flushSave().catch(function () {});
         return;
       }
+      if (accountPhotoSession()) void refreshAccountProfilePhoto();
       const searchIsOpen = $("search-dialog").open;
       const query = state.searchQuery;
       if (searchIsOpen && query.trim().length >= 2 && !state.semanticWorkerUnavailable) scheduleSemanticSearch(query);
@@ -16140,7 +16141,7 @@
     $("search-nav-button").addEventListener("click", function () { openSearch(this); });
     $("shared-note-dialog").addEventListener("close", () => { void loadAboutMembership(true); });
     $("settings-avatar-photo").addEventListener("error", () => showSidebarProfilePhoto(""));
-    window.addEventListener("online", () => { void refreshAccountProfilePhoto(true); });
+    window.addEventListener("online", () => { if (accountPhotoSession()) void refreshAccountProfilePhoto(); });
     window.addEventListener("focus", function () { void refreshOwnedShares(); void loadAboutMembership(true); });
     window.addEventListener("hashchange", function () {
       const invite = readSharedInvite();

@@ -1,5 +1,9 @@
 import { sampleWorkspace } from "./glass-scene.mjs?v=arb-313";
-import { drawGlass } from "./liquid-glass-renderer.mjs?v=0.1.4";
+import { drawGlass } from "./liquid-glass-renderer.mjs?v=arb-315";
+
+import { readGlassMaterial } from "./glass-preferences.mjs?v=arb-315";
+import { drawGlassPreviewScene } from "./glass-preview-scenes.mjs?v=arb-315";
+import { gelatinousPull, glassDeformationForSize } from "./vendor/liquid-glass-web/motion.mjs";
 
 const largeSurfaceSelector = ".recall-results, .about-note-panel";
 const surfaceSelector = ".note-tab-group, .note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover, " + largeSurfaceSelector;
@@ -17,27 +21,14 @@ let scrollTimer = 0;
 const watched = new Set();
 
 function glassDisabled(material) {
-  return reduced.matches || forced.matches || moreContrast.matches || material.frost >= 100;
+  return reduced.matches || forced.matches || moreContrast.matches || material.engine === "frost";
 }
 
-function readMaterial() {
-  const style = getComputedStyle(root);
-  const value = (name, fallback) => {
-    const number = parseFloat(style.getPropertyValue("--glass-setting-" + name));
-    return Number.isFinite(number) ? number : fallback;
-  };
-  return {
-    frost: value("frost", 3),
-    blur: value("blur", 0),
-    saturation: value("saturation", 100),
-    depth: value("depth", .55),
-    bend: value("bend", 1.7),
-    dispersion: value("dispersion", 1.4),
-    zoom: value("zoom", 1.29),
-    rim: value("rim", 100),
-    angle: value("angle", 155),
-    size: value("size", 150),
-  };
+function markRendered(surface, result) {
+  if (result) surface.dataset.glassOptics = "webgl";
+  else surface.removeAttribute("data-glass-optics");
+  if (result?.polarity) surface.dataset.glassPolarity = result.polarity;
+  else surface.removeAttribute("data-glass-polarity");
 }
 
 function radiusOf(surface, width, height) {
@@ -77,15 +68,15 @@ if (tabs) {
 }
 
 function unmount(surface) {
-  surface.removeAttribute("data-glass-optics");
+  markRendered(surface, false);
   records.get(surface)?.plate.remove();
   records.delete(surface);
 }
 
-function applyGlass(surface, shape, box, material, lift) {
+function applyGlass(surface, shape, box, material) {
   const scene = surface.closest(".settings-glass-scene") || frame;
   if (!scene) return;
-  const { width, height, radius } = shape;
+  const { width, height } = shape;
   const scale = Math.min(1, 540 / Math.max(width, height));
   const source = sampleWorkspace(scene, box, Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)), surfaceSelector);
   if (!source) return;
@@ -100,15 +91,22 @@ function applyGlass(surface, shape, box, material, lift) {
     records.set(surface, record);
   }
   record.plate.style.insetBlockStart = surface.scrollTop + "px";
-  if (drawGlass(record.canvas, source, { x: 0, y: 0, width: source.width, height: source.height }, radius, material, lift, shape)) {
-    surface.dataset.glassOptics = "webgl";
-    if (!record.plate.isConnected) surface.append(record.plate);
-  } else unmount(surface);
+  const interaction = { previousPolarity: surface.dataset.glassPolarity };
+  if (surface === pressed?.surface && !reducedMotion.matches) {
+    interaction.press = 1;
+    interaction.x = (pressed.x - box.left) * width / box.width;
+    interaction.y = (pressed.y - box.top) * height / box.height;
+  }
+  const result = drawGlass(record.canvas, source, { x: 0, y: 0, width: source.width, height: source.height },
+    shape, material, interaction);
+  markRendered(surface, result);
+  if (result && !record.plate.isConnected) surface.append(record.plate);
+  if (!result) unmount(surface);
 }
 
 function refresh() {
   pending = 0;
-  const material = readMaterial();
+  const material = readGlassMaterial();
   const disabled = glassDisabled(material);
   const surfaces = new Set(document.querySelectorAll(surfaceSelector));
   for (const surface of watched) {
@@ -144,43 +142,31 @@ function refresh() {
       continue;
     }
     const shape = { width, height, radius: radiusOf(surface, width, height) };
-    const lift = surface === pressed && !reducedMotion.matches ? 1 : 0;
-    applyGlass(surface, shape, box, material, lift);
+    applyGlass(surface, shape, box, material);
   }
-  preview?.redraw();
+  preview?.redraw(material);
 }
 
-function drawPreviewArtwork(canvas, width, height) {
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext("2d", { alpha: false });
-  if (!ctx) return null;
-  ctx.fillStyle = "#092636";
-  ctx.fillRect(0, 0, width, height);
-  const step = Math.max(26, width / 12);
-  // Offset curved bands give the lens both color and fine edges to reveal.
-  for (let i = -3; i < 13; i++) {
-    const left = i * step;
-    const color = ctx.createLinearGradient(left, 0, left + step * 2, height);
-    color.addColorStop(0, i % 3 === 0 ? "#71bdd5" : "#153c54");
-    color.addColorStop(.23, "#d4f2eb");
-    color.addColorStop(.42, "#63a9c4");
-    color.addColorStop(.64, "#15465f");
-    color.addColorStop(.89, "#081a28");
-    color.addColorStop(1, "#57b7bf");
-    ctx.beginPath();
-    ctx.moveTo(left - width * .2, -2);
-    ctx.bezierCurveTo(left + step * 1.3, height * .1, left - step * 2.5, height * .6, left + step * 3, height + 2);
-    ctx.lineTo(left + step * 3.87, height + 2);
-    ctx.bezierCurveTo(left + step * .1, height * .6, left + step * 3.75, height * .1, left - width * .2 + step * .87, -2);
-    ctx.closePath();
-    ctx.fillStyle = color;
-    ctx.fill();
-    ctx.strokeStyle = "rgb(210 251 242 / 33%)";
-    ctx.lineWidth = 1;
-    ctx.stroke();
-  }
-  return canvas;
+function springFrames(spring, startScale) {
+  const omega = Math.sqrt(spring.stiffness / spring.mass);
+  const decay = spring.damping / (2 * spring.mass);
+  const frequency = Math.sqrt(Math.max(0, omega ** 2 - decay ** 2));
+  const duration = Math.ceil(6 / decay * 1000);
+  const frames = Array.from({ length: 25 }, (_, index) => {
+    const seconds = index * duration / 24000;
+    const displacement = frequency ? Math.cos(frequency * seconds) + decay / frequency * Math.sin(frequency * seconds) :
+      1 + decay * seconds;
+    return { scale: String(1 + (startScale - 1) * Math.exp(-decay * seconds) * displacement) };
+  });
+  frames[frames.length - 1].scale = "1";
+  return { frames, duration };
+}
+
+function settleGlass(element, material, width, height) {
+  if (reducedMotion.matches || !element?.animate || !material.interactive || !material.pressCompression) return;
+  const { pressScale } = glassDeformationForSize(width, height);
+  const { frames, duration } = springFrames(material.motion.springs.interactive, pressScale);
+  element.animate(frames, { duration });
 }
 
 function wireLensPreview() {
@@ -190,66 +176,74 @@ function wireLensPreview() {
   const lens = stage.querySelector(".settings-lens-control");
   const canvas = lens.querySelector("canvas");
   let source;
-  let size = 0;
+  const backdrop = document.getElementById("settings-glass-backdrop");
+  const rendererStatus = document.getElementById("settings-glass-renderer-status");
+  let scene = "";
+  let sampleWidth = 0;
+  let sampleHeight = 80;
+  let material = readGlassMaterial();
   let x = 0;
   let y = 0;
   let grab;
-  let lift = 0;
+
   let nextFrame = 0;
 
-  function redraw() {
+  function redraw(nextMaterial) {
+    if (nextMaterial) material = nextMaterial;
     if (nextFrame) return;
     nextFrame = requestAnimationFrame(() => {
       nextFrame = 0;
-      draw(readMaterial());
+      draw();
     });
   }
 
   function move(toX, toY) {
-    const spare = 2 + .04 * size;
-    const roomX = Math.max(0, (stage.clientWidth - size) / 2 - spare);
-    const roomY = Math.max(0, (stage.clientHeight - size) / 2 - spare);
+    const roomX = Math.max(0, (stage.clientWidth - sampleWidth) / 2 - 12);
+    const roomY = Math.max(0, (stage.clientHeight - sampleHeight) / 2 - 12);
     x = Math.max(-roomX, Math.min(roomX, toX));
     y = Math.max(-roomY, Math.min(roomY, toY));
   }
 
-  function draw(material) {
+  function draw() {
     const width = stage.clientWidth;
     const height = stage.clientHeight;
     if (!width || !height) {
-      lens.removeAttribute("data-glass-optics");
+      markRendered(lens, false);
       canvas.hidden = true;
       return;
     }
-    const resized = !source || source.width !== width || source.height !== height;
-    if (resized) source = drawPreviewArtwork(artwork, width, height);
+    if (!source || source.width !== width || source.height !== height || scene !== backdrop.value) {
+      scene = backdrop.value;
+      source = drawGlassPreviewScene(artwork, width, height, scene);
+    }
     if (!source) return;
-    size = Math.min(material.size, width - 18, height - 18);
+    sampleWidth = Math.min(220, width - 24);
+    sampleHeight = Math.min(80, height - 24);
     move(x, y);
-    const left = (width - size) / 2 + x;
-    const top = (height - size) / 2 + y;
-    lens.style.width = size + "px";
-    lens.style.height = size + "px";
-    // Layout offsets and the artwork both follow Arbor's CSS zoom, including
-    // in WebKit where a translated panel can use a different coordinate scale.
+    const left = (width - sampleWidth) / 2 + x;
+    const top = (height - sampleHeight) / 2 + y;
+    lens.style.width = sampleWidth + "px";
+    lens.style.height = sampleHeight + "px";
     lens.style.left = left + "px";
     lens.style.top = top + "px";
-    const to = grab && !reducedMotion.matches ? 1 : 0;
-    lift = Math.abs(to - lift) < .01 || reducedMotion.matches ? to : lift + (to - lift) * .18;
-    if (glassDisabled(material)) {
-      lens.removeAttribute("data-glass-optics");
-      canvas.hidden = true;
-      return;
-    }
-    const rendered = inView.has(lens) &&
-      drawGlass(canvas, source, { x: left, y: top, width: size, height: size }, size / 2, material, lift);
-    canvas.hidden = !rendered;
-    if (rendered) lens.dataset.glassOptics = "webgl";
-    else lens.removeAttribute("data-glass-optics");
-    if (lift !== to) {
-      // Only animate this small, explicit backdrop while the lens is lifting.
-      redraw();
-    }
+    const pressing = grab && !reducedMotion.matches && material.interactive;
+    if (pressing) {
+      const pull = gelatinousPull(x - grab.startX, y - grab.startY, sampleWidth, sampleHeight, material.motion.elasticity);
+      const { pressScale } = glassDeformationForSize(sampleWidth, sampleHeight);
+      const compression = material.pressCompression ? pressScale : 1;
+      lens.style.scale = `${pull.sx * compression} ${pull.sy * compression}`;
+    } else lens.style.removeProperty("scale");
+    const shape = { width: sampleWidth, height: sampleHeight, radius: sampleHeight / 2 };
+    const result = !glassDisabled(material) && inView.has(lens) &&
+      drawGlass(canvas, source, { ...shape, x: left, y: top }, shape, material, {
+        press: pressing ? 1 : 0,
+        previousPolarity: lens.dataset.glassPolarity,
+      });
+    canvas.hidden = !result;
+    markRendered(lens, result);
+    const mode = result ? "WebGL2" :
+      reduced.matches || forced.matches || moreContrast.matches || root.dataset.glassEngine === "solid" ? "Solid" : "CSS frost";
+    if (rendererStatus.value !== mode) rendererStatus.value = mode;
   }
 
   lens.addEventListener("pointerdown", event => {
@@ -269,6 +263,7 @@ function wireLensPreview() {
     redraw();
   });
   lens.addEventListener("lostpointercapture", () => {
+    settleGlass(lens, material, sampleWidth, sampleHeight);
     grab = null;
     lens.removeAttribute("data-held");
     redraw();
@@ -282,6 +277,7 @@ function wireLensPreview() {
     move(x + direction[0] * step, y + direction[1] * step);
     redraw();
   });
+  backdrop.addEventListener("change", () => redraw());
   sizes.observe(stage);
   clips.observe(lens);
   return { redraw };
@@ -298,13 +294,36 @@ for (const preference of [reduced, forced, moreContrast, reducedMotion, matchMed
   preference.addEventListener("change", schedule);
 }
 document.addEventListener("pointerdown", event => {
-  pressed = event.target.closest(surfaceSelector);
-  if (pressed?.matches(largeSurfaceSelector)) pressed = null;
-  if (pressed) schedule();
+  if (event.button !== 0) return;
+  const surface = event.target.closest(surfaceSelector);
+  if (!surface || surface.matches(largeSurfaceSelector)) return;
+  const material = readGlassMaterial();
+  if (!material.interactive || reducedMotion.matches) return;
+  pressed = { surface, material, x: event.clientX, y: event.clientY, id: event.pointerId };
+  schedule();
 }, true);
+document.addEventListener("pointermove", event => {
+  if (event.pointerId !== pressed?.id) return;
+  const { surface, material, x, y } = pressed;
+  const plate = records.get(surface)?.plate;
+  if (!plate) return;
+  const width = surface.offsetWidth;
+  const height = surface.offsetHeight;
+  const { tx, ty, sx, sy } = gelatinousPull(event.clientX - x, event.clientY - y, width, height, material.motion.elasticity);
+  const compression = material.pressCompression ? glassDeformationForSize(width, height).pressScale : 1;
+  plate.style.translate = `${tx}px ${ty}px`;
+  plate.style.scale = `${sx * compression} ${sy * compression}`;
+}, { passive: true });
 for (const event of ["pointerup", "pointercancel"]) {
-  window.addEventListener(event, () => {
-    if (!pressed) return;
+  window.addEventListener(event, pointer => {
+    if (pointer.pointerId !== pressed?.id) return;
+    const { surface, material } = pressed;
+    const plate = records.get(surface)?.plate;
+    if (plate) {
+      settleGlass(plate, material, surface.offsetWidth, surface.offsetHeight);
+      plate.style.removeProperty("translate");
+      plate.style.removeProperty("scale");
+    }
     pressed = null;
     schedule();
   }, true);

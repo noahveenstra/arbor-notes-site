@@ -34,9 +34,9 @@
   <link rel="preload" href="./vendor/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./fonts.css?v=arb-271-averia">
   <link rel="stylesheet" href="./styles.css?v=arb-276-formatting">
-  <link rel="stylesheet" href="./ui.css?v=arb-312-313-recall-glass">
+  <link rel="stylesheet" href="./ui.css?v=arb-315-glass-lab">
   <link rel="stylesheet" href="./arbor-view.css">
-  <link rel="stylesheet" href="./settings.css?v=arb-313-liquid-glass-web">
+  <link rel="stylesheet" href="./settings.css?v=arb-315-glass-lab">
   <link rel="stylesheet" href="./pwa.css?v=arb-270-ui-scale">
   <link rel="stylesheet" href="./shortcuts.css?v=arb-305-recall-toolbar">
   <script src="./cloudkit-config.js?v=arb-215-popup-20261128-b" data-required-global="ARBOR_CLOUDKIT_CONFIG"></script>
@@ -57,8 +57,8 @@
   <script src="./search-logic.js?v=arb-related-margin-20261125-a" data-required-global="ArborSearchLogic" defer></script>
   <script src="./note-sync.js?v=arb-287-newest-edit" data-required-global="ArborNoteSync" defer></script>
   <script src="./launch-library.js?v=arb-14-edit-journal" data-required-global="ArborLaunchLibrary" defer></script>
-  <script type="module" src="./glass-material.mjs?v=arb-313-liquid-glass-web"></script>
-  <script src="./app-bootstrap.js?v=arb-308-browser-appearance" defer></script>
+  <script type="module" src="./glass-material.mjs?v=arb-315-glass-lab"></script>
+  <script src="./app-bootstrap.js?v=arb-315-glass-lab" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -676,14 +676,14 @@
               </div>
             </div>
           </div>
-          <div class="settings-group" data-setting-label="Liquid Glass" data-setting-search="glass material opaque frosted clear transparency blur tint saturation rim shine light angle shadow preview">
+          <div class="settings-group" data-setting-label="Liquid Glass" data-setting-search="glass material regular clear tinted frost opacity refraction refractive index bezel thickness dispersion lighting motion preview">
             <h3>Liquid Glass</h3>
             <div class="settings-card">
               <div class="settings-setting-row">
-                <div class="settings-setting-copy"><span id="settings-glass-label">Material</span><small id="settings-glass-help">Set how much shows through tabs, context menus, and proofreading popups. Saved in this browser.</small></div>
+                <div class="settings-setting-copy"><span id="settings-glass-label">Material</span><small id="settings-glass-help">Applies to tabs, menus, proofreading, search results, and About this Note. Saved in this browser.</small></div>
                 <div class="settings-segment" role="radiogroup" aria-labelledby="settings-glass-label" aria-describedby="settings-glass-help">
-                  <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="glassPreset" data-setting-value="opaque">Opaque</button>
-                  <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="glassPreset" data-setting-value="frosted">Frosted</button>
+                  <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="glassPreset" data-setting-value="tinted">Tinted</button>
+                  <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="glassPreset" data-setting-value="regular">Regular</button>
                   <button type="button" role="radio" aria-checked="true" tabindex="0" data-setting-group="glassPreset" data-setting-value="clear">Clear</button>
                 </div>
               </div>
@@ -691,21 +691,29 @@
                 <div class="settings-glass-preview-header">
                   <label for="settings-glass-preview">Live preview</label>
                   <select id="settings-glass-preview">
-                    <option value="lens">Optical lens</option>
+                    <option value="lens">Material sample</option>
                     <option value="tabs">Note tabs</option>
                     <option value="menu">Context menu</option>
                     <option value="proofreading">Proofreading</option>
                   </select>
+                  <label id="settings-glass-backdrop-label">Backdrop
+                    <select id="settings-glass-backdrop">
+                      <option value="plasma">Plasma</option>
+                      <option value="grid">Grid</option>
+                      <option value="split">Light and dark</option>
+                    </select>
+                  </label>
                 </div>
                 <p class="settings-glass-reduced">Reduce Transparency is on. Glass uses an opaque base.</p>
                 <div class="settings-glass-scene settings-lens-scene" data-glass-preview="lens">
                   <div class="settings-lens-stage">
                     <canvas class="settings-lens-backdrop" aria-hidden="true"></canvas>
-                    <div class="settings-lens-control" tabindex="0" role="img" aria-label="Optical lens. Move with the arrow keys.">
+                    <div class="settings-lens-control" tabindex="0" role="img" aria-label="Glass sample. Move with the arrow keys.">
                       <canvas aria-hidden="true"></canvas>
+                      <span aria-hidden="true">Notes</span>
                     </div>
                   </div>
-                  <p>Drag the lens or move it with the arrow keys.</p>
+                  <p class="settings-lens-caption"><span>Drag the glass or use the arrow keys.</span><output id="settings-glass-renderer-status"></output></p>
                 </div>
                 <div class="settings-glass-scene" data-glass-preview="tabs" aria-hidden="true" hidden>
                   <div class="settings-glass-tabs">

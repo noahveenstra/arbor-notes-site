@@ -264,22 +264,8 @@
   const SEMANTIC_BACKGROUND_BATCH_NOTES = 4;
   const SEMANTIC_BACKGROUND_BATCH_PASSAGES = 64;
   const ONBOARDING_ACCENTS = ["teal", "cobalt", "purple", "sienna", "rose"];
-  const GLASS_PRESETS = { opaque: 100, frosted: 48, clear: 3 };
-  const GLASS_CONTROLS = {
-    depth: { label: "Depth", min: 0, max: 1, value: .55, unit: "", step: .01 },
-    bend: { label: "Bend", min: 0, max: 3, value: 1.7, unit: "", step: .01 },
-    dispersion: { label: "Dispersion", min: 0, max: 2, value: 1.4, unit: "", step: .01 },
-    zoom: { label: "Magnification", min: 1, max: 2, value: 1.29, unit: "×", cssUnit: "", step: .01 },
-    frost: { label: "Frost", min: 0, max: 100, unit: "%" },
-    blur: { label: "Backdrop blur", min: 0, max: 24, value: 0, unit: "px" },
-    tint: { label: "Accent tint", min: 0, max: 32, value: 12, unit: "%" },
-    saturation: { label: "Backdrop saturation", min: 0, max: 200, value: 100, unit: "%" },
-    rim: { label: "Rim shine", min: 0, max: 160, value: 100, unit: "%" },
-    sheen: { label: "Surface shine", min: 0, max: 160, value: 100, unit: "%" },
-    angle: { label: "Light angle", min: 0, max: 360, value: 155, unit: "°", cssUnit: "deg" },
-    shadow: { label: "Shadow", min: 0, max: 60, value: 28, unit: "%" },
-    size: { label: "Preview lens size", min: 90, max: 200, value: 150, unit: "px" },
-  };
+  const { GLASS_GROUPS, GLASS_CONTROLS, GLASS_MOTION_PRESETS, glassDefaults,
+    normalizeGlassMaterial, selectGlassPreset, setGlassMaterial, parseGlassTint } = window.ArborGlassPreferences;
   const MARGIN_OPTIONS = { condensed: 84, compact: 70, normal: 64, roomy: 58, spacious: 52 };
   const TEXT_SIZE_OPTIONS = { xsmall: 14, small: 18, medium: 20, large: 22, xlarge: 24 };
   const OPEN_NOTE_TABS_KEY = "arbor.web.open-tabs.v1";
@@ -405,20 +391,6 @@
       const value = JSON.parse(window.localStorage.getItem(key) || "null");
       return Array.isArray(value) ? value : [];
     } catch (_) { return []; }
-  }
-
-  function normalizeGlassMaterial(saved) {
-    const preset = Object.hasOwn(GLASS_PRESETS, saved?.preset) ? saved.preset : "clear";
-    const material = { preset, version: 2 };
-    const priorDefaults = { frost: { opaque: 100, frosted: 82, clear: 42 }[preset], blur: 12, saturation: 135 };
-    for (const [name, control] of Object.entries(GLASS_CONTROLS)) {
-      const value = saved?.[name];
-      const changed = saved?.version === 2 || value !== priorDefaults[name];
-      material[name] = Number.isFinite(value) && changed
-        ? Math.min(control.max, Math.max(control.min, Math.round(value * 100) / 100))
-        : control.value ?? GLASS_PRESETS[preset];
-    }
-    return material;
   }
 
   function normalizeSettingsPreferences() {
@@ -3222,7 +3194,7 @@
       document.documentElement.style.getPropertyValue("--note-body-size") !== noteSize;
     document.documentElement.dataset.uiScale = state.appearance.uiScale;
     document.documentElement.dataset.accent = state.appearance.accent;
-    applyGlassMaterial(state.appearance.glass);
+    setGlassMaterial(state.appearance.glass);
     document.documentElement.style.setProperty("--note-body-width", state.appearance.bodyWidth + "%");
     document.documentElement.style.setProperty("--note-body-size", noteSize);
     applyFontVariables("header", "default", state.appearance.headerFont);
@@ -3676,34 +3648,25 @@
     saveNoteFontOverrides(note, { header: null, body: null });
   }
 
-  function glassValue(name, value) {
-    return value + GLASS_CONTROLS[name].unit;
-  }
-
-  function applyGlassMaterial(material) {
-    const style = document.documentElement.style;
-    let changed = false;
-    for (const [name, control] of Object.entries(GLASS_CONTROLS)) {
-      const property = "--glass-setting-" + name;
-      const value = material[name] + (control.cssUnit ?? control.unit);
-      if (style.getPropertyValue(property) === value) continue;
-      style.setProperty(property, value);
-      changed = true;
-    }
-    if (changed) document.dispatchEvent(new Event("arbor:glass-material"));
-  }
-
   function syncGlassControls(material) {
-    const preset = normalizeGlassMaterial({ preset: material.preset });
+    const preset = glassDefaults(material.preset);
     const customized = Object.keys(GLASS_CONTROLS).some(name => material[name] !== preset[name]);
     $("settings-glass-custom").hidden = !customized;
     $("settings-glass-reset").disabled = !customized;
-    for (const input of $("settings-glass-controls").querySelectorAll('input[type="range"]')) {
+    for (const input of $("settings-glass-controls").querySelectorAll("input, select")) {
       const value = material[input.name];
-      const formatted = glassValue(input.name, value);
-      if (input.valueAsNumber !== value) input.value = value;
-      input.setAttribute("aria-valuetext", formatted);
-      input.labels[0].querySelector("output").value = formatted;
+      if (input.type === "checkbox") input.checked = value;
+      else if (input.type === "range") {
+        input.value = value;
+        const unit = GLASS_CONTROLS[input.name].unit;
+        const formatted = (unit === "%" ? Math.round(value * 100) : value) + unit;
+        input.setAttribute("aria-valuetext", formatted);
+        input.labels[0].querySelector("output").value = formatted;
+      } else if (input.value !== value) {
+        input.value = value;
+        input.setCustomValidity("");
+      }
+      if (input.name === "tintColor") input.labels[0].hidden = material.tintMode !== "custom";
     }
   }
 
@@ -3711,50 +3674,84 @@
     const before = capturePreferences();
     state.appearance.glass = material;
     persistAppearance();
-    applyGlassMaterial(material);
+    setGlassMaterial(material);
     syncGlassControls(material);
     syncSettingGroup("glassPreset");
     recordPreferenceChange(before, label, group);
   }
 
+  function createGlassSetting(name, control) {
+    const label = document.createElement("label");
+    const caption = document.createElement("span");
+    caption.textContent = control.label;
+    label.append(caption);
+    const input = document.createElement(control.options ? "select" : "input");
+    input.name = name;
+    input.id = "settings-glass-" + name;
+    label.htmlFor = input.id;
+    caption.id = input.id + "-label";
+    input.setAttribute("aria-labelledby", caption.id);
+    if (control.options) {
+      for (const [value, text] of Object.entries(control.options)) input.add(new Option(text, value));
+    } else {
+      input.type = control.type ?? "range";
+      if (input.type === "range") {
+        input.min = control.min;
+        input.max = control.max;
+        input.step = control.step;
+        const output = document.createElement("output");
+        output.setAttribute("for", input.id);
+        output.setAttribute("aria-hidden", "true");
+        label.append(output);
+        input.addEventListener("input", function () {
+          const material = { ...state.appearance.glass, [name]: input.valueAsNumber };
+          setGlassMaterial(material);
+          syncGlassControls(material);
+        });
+      } else if (input.type === "text") {
+        input.maxLength = 100;
+        input.spellcheck = false;
+        input.placeholder = "#0e121c or CSS color";
+        input.addEventListener("input", () => input.setCustomValidity(""));
+      }
+    }
+    input.addEventListener("change", function () {
+      const value = input.type === "range" ? input.valueAsNumber :
+        input.type === "checkbox" ? input.checked : input.value;
+      if (name === "tintColor" && !parseGlassTint(value)) {
+        input.setCustomValidity("Enter a valid CSS color.");
+        input.reportValidity();
+        return;
+      }
+      const material = { ...state.appearance.glass, [name]: value };
+      if (name === "motionPreset") Object.assign(material, GLASS_MOTION_PRESETS[value]);
+      saveGlassMaterial(normalizeGlassMaterial(material), "Adjust glass " + control.label.toLowerCase(), input.id);
+    });
+    label.append(input);
+    return label;
+  }
+
   function wireGlassControls() {
     const controls = $("settings-glass-controls");
-    for (const [name, control] of Object.entries(GLASS_CONTROLS)) {
-      const label = document.createElement("label");
-      const input = document.createElement("input");
-      input.type = "range";
-      input.name = name;
-      input.id = "settings-glass-" + name;
-      input.min = control.min;
-      input.max = control.max;
-      input.step = control.step ?? 1;
-      label.htmlFor = input.id;
-      const caption = document.createElement("span");
-      caption.textContent = control.label;
-      const output = document.createElement("output");
-      output.setAttribute("for", input.id);
-      output.setAttribute("aria-hidden", "true");
-      label.append(caption, output, input);
-      controls.append(label);
-
-      input.addEventListener("input", function () {
-        const material = { ...state.appearance.glass, [name]: input.valueAsNumber };
-        applyGlassMaterial(material);
-        syncGlassControls(material);
-      });
-      input.addEventListener("change", function () {
-        const material = { ...state.appearance.glass, [name]: input.valueAsNumber };
-        saveGlassMaterial(material, "Adjust glass " + control.label.toLowerCase(), "settings-glass-" + name);
-      });
+    for (const [group, settings] of Object.entries(GLASS_GROUPS)) {
+      const section = document.createElement("fieldset");
+      const heading = document.createElement("legend");
+      heading.textContent = group;
+      const fields = document.createElement("div");
+      fields.className = "settings-glass-fields";
+      for (const [name, control] of Object.entries(settings)) fields.append(createGlassSetting(name, control));
+      section.append(heading, fields);
+      controls.append(section);
     }
     $("settings-glass-reset").addEventListener("click", function () {
-      saveGlassMaterial(normalizeGlassMaterial({ preset: state.appearance.glass.preset }), "Reset glass material");
+      saveGlassMaterial(glassDefaults(state.appearance.glass.preset), "Reset glass material");
       $("settings-glass-details").querySelector("summary").focus();
     });
     $("settings-glass-preview").addEventListener("change", function () {
       for (const scene of document.querySelectorAll("[data-glass-preview]")) {
         scene.hidden = scene.dataset.glassPreview !== this.value;
       }
+      $("settings-glass-backdrop-label").hidden = this.value !== "lens";
       document.dispatchEvent(new Event("arbor:glass-material"));
     });
   }
@@ -16031,8 +16028,8 @@
         const group = button.dataset.settingGroup;
         const value = button.dataset.settingValue;
         if (group === "glassPreset") {
-          if (state.appearance.glass.preset === value && state.appearance.glass.frost === GLASS_PRESETS[value]) return;
-          const material = { ...state.appearance.glass, preset: value, frost: GLASS_PRESETS[value] };
+          if (state.appearance.glass.preset === value) return;
+          const material = selectGlassPreset(state.appearance.glass, value);
           saveGlassMaterial(material, "Change glass preset", "settings-glass-preset");
           return;
         }

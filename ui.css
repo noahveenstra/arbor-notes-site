@@ -302,55 +302,41 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
     border-radius: 0;
   }
 }
-/* Keep the tint and finish separate from the optical background. */
-:is(.note-tab-group, .note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover, .recall-results, .about-note-panel) {
-  --glass-secondary-label: var(--secondary-label);
+/* CSS material for browsers without WebGL2, and while a surface is opening. */
+:is(.note-tab-group, .note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover, .recall-results, .about-note-panel, .settings-lens-control) {
   --glass-secondary-label: color-mix(in srgb, var(--secondary-label), var(--label) 24%);
-  --glass-sheen: rgb(255 255 255 / calc(var(--glass-setting-sheen, 100%) * .13));
-  --glass-sheen: light-dark(rgb(255 255 255 / calc(var(--glass-setting-sheen, 100%) * .52)), rgb(255 255 255 / calc(var(--glass-setting-sheen, 100%) * .13)));
-  --glass-rim: rgb(255 255 255 / calc(var(--glass-setting-rim, 100%) * .23));
-  --glass-rim: light-dark(rgb(255 255 255 / calc(var(--glass-setting-rim, 100%) * .9)), rgb(255 255 255 / calc(var(--glass-setting-rim, 100%) * .23)));
-  --glass-edge: color-mix(in srgb, var(--opaque-separator), var(--workspace-accent) calc(var(--glass-setting-tint, 12%) * 2.167));
-  --glass-frost: var(--glass-setting-frost, 3%);
-  --glass-coat: color-mix(in srgb, var(--glass-base, var(--surface-elevated)), var(--workspace-accent) var(--glass-tint, var(--glass-setting-tint, 12%)));
-  --glass-finish: linear-gradient(var(--glass-setting-angle, 155deg), var(--glass-sheen), transparent 54%);
+  --glass-edge: color-mix(in srgb, var(--label) 20%, transparent);
+  --glass-css-tint: color-mix(in srgb, var(--glass-body-color, var(--workspace-accent)) calc(var(--glass-body-opacity, .06) * 100%), transparent);
+  --glass-backdrop: blur(var(--glass-frost, .8px)) saturate(var(--glass-saturate, 1.32))
+    brightness(var(--glass-brightness, 1.04)) contrast(var(--glass-contrast, 1.02));
+  --glass-shadow: 0 10px 28px rgb(0 0 0 / var(--glass-shadow-strength, .12));
   background-color: var(--surface-elevated);
-  background-color: var(--glass-coat);
-  background-image: var(--glass-finish);
   border-color: var(--glass-edge);
-  box-shadow:
-    inset 0 1px var(--glass-rim),
-    inset 0 -1px rgb(0 0 0 / calc(var(--glass-setting-rim, 100%) * .07)),
-    var(--glass-shadow, 0 0 0 0 transparent);
+  box-shadow: var(--glass-shadow);
+}
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  :is(.note-tab-group, .note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover, .recall-results, .about-note-panel, .settings-lens-control) {
+    background-color: color-mix(in srgb, var(--surface-elevated) 42%, var(--glass-css-tint));
+    -webkit-backdrop-filter: var(--glass-backdrop);
+    backdrop-filter: var(--glass-backdrop);
+  }
 }
 .note-tab-group {
-  --glass-base: color-mix(in srgb, var(--list) var(--glass-frost), transparent);
-  --glass-tint: calc(var(--glass-setting-tint, 12%) * 7 / 12);
-  --glass-shadow: inset 0 0 0 1px var(--glass-edge), 0 2px 6px rgb(0 0 0 / calc(var(--glass-setting-shadow, 28%) * .45));
-  -webkit-backdrop-filter: var(--glass-filter, none);
-  backdrop-filter: var(--glass-filter, none);
-}
-.note-tab-group.is-active, .note-tab-group:hover, .note-tab-group:focus-within { --glass-tint: calc(var(--glass-setting-tint, 12%) * 13 / 12); }
-:is(.note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover, .recall-results, .about-note-panel) {
-  --glass-shadow: 0 10px 28px rgb(0 0 0 / var(--glass-setting-shadow, 28%));
-  -webkit-backdrop-filter: var(--glass-filter, none);
-  backdrop-filter: var(--glass-filter, none);
+  --glass-shadow: 0 2px 8px rgb(0 0 0 / var(--glass-shadow-strength, .12));
+  box-shadow: inset 0 0 0 var(--hairline) var(--glass-edge), var(--glass-shadow);
 }
 :is(.note-context-menu, .note-folder-submenu) svg { stroke: var(--glass-secondary-label); }
 .note-folder-item-count, .note-folder-empty { color: var(--glass-secondary-label); }
-@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-  :is(.note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover, .recall-results, .about-note-panel) {
-    --glass-base: color-mix(in srgb, var(--surface-elevated) var(--glass-frost), transparent);
-    --glass-filter: blur(var(--glass-setting-blur, 0px)) saturate(var(--glass-setting-saturation, 100%));
-  }
-  :is(.recall-results, .about-note-panel) { --glass-base: color-mix(in srgb, var(--surface-elevated) calc(82% + var(--glass-frost) * .18), transparent); }
-  .note-tab-group { --glass-filter: blur(var(--glass-setting-blur, 0px)) saturate(var(--glass-setting-saturation, 100%)); }
-  .correction-popover { --glass-frost: min(100%, var(--glass-setting-frost, 3%) + 12%); }
-}
 [data-glass-optics="webgl"] {
   isolation: isolate;
+  background-color: transparent;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+}
+[data-glass-polarity="light"] { --label: #fff; --ink: #fff; --secondary-label: #dce0eb; }
+[data-glass-polarity="dark"] { --label: #0a0c12; --ink: #0a0c12; --secondary-label: #383e50; }
+[data-glass-polarity] :is(.context-menu-item, .note-folder-item, .search-page-row):is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--label) 12%, transparent);
 }
 .glass-optical-plate {
   position: absolute;
@@ -366,25 +352,28 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
   width: 100%;
   height: 100%;
 }
-.glass-optical-plate::after {
-  position: absolute;
-  inset: 0;
-  background: var(--glass-finish), var(--glass-coat);
-  content: "";
+:root[data-glass-engine="solid"] {
+  --glass-body-opacity: 1;
+}
+:root[data-glass-engine="solid"] :is(.note-tab-group, .note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover, .recall-results, .about-note-panel, .settings-lens-control) {
+  background-color: var(--surface-elevated);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  :is(.note-tab-group, .note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover, .recall-results, .about-note-panel) {
-    --glass-frost: 100%;
-    --glass-filter: none;
+  :is(.note-tab-group, .note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover, .recall-results, .about-note-panel, .settings-lens-control) {
+    background-color: var(--surface-elevated);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
-  [data-glass-optics] { -webkit-backdrop-filter: none; backdrop-filter: none; }
   .glass-optical-plate { display: none; }
 }
 @media (forced-colors: active) {
-  :is(.note-tab-group, .note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover, .recall-results, .about-note-panel) {
+  :is(.note-tab-group, .note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover, .recall-results, .about-note-panel, .settings-lens-control) {
     background: Canvas;
     border-color: CanvasText;
-    --glass-filter: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
   .note-tab-highlight { border-color: Highlight; }
 }
@@ -517,13 +506,6 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
   .app-frame .list-header { padding-inline-end: calc(58px / var(--app-scale)); }
   .workspace-toolbar { min-height: calc(52px / var(--app-scale)); }
 }
-
-:is(.recall-results, .about-note-panel) {
-  --glass-edge: color-mix(in srgb, var(--label) 26%, transparent);
-  --glass-tint: calc(var(--glass-setting-tint, 12%) * .24);
-  box-shadow: var(--glass-shadow);
-}
-
 
 .recall-results {
   position: fixed;

@@ -1847,6 +1847,7 @@
     frame.hidden = false;
     showPendingSharedInvite();
     void refreshOwnedShares();
+    void refreshAccountProfilePhoto(true);
   }
 
   function setWelcomeStatus(text, pending) {
@@ -2416,6 +2417,9 @@
   function updateArborName() {
     const accountName = $("settings-display-name");
     if (accountName && document.activeElement !== accountName) accountName.value = settingsAccountName();
+    const words = accountDisplayName().split(/\s+/u).filter(Boolean);
+    $("settings-avatar-initials").textContent = words.slice(0, 2)
+      .map(word => Array.from(word)[0].toLocaleUpperCase()).join("") || "S";
     renderAccountGreeting();
   }
 
@@ -14895,24 +14899,36 @@
     if (selected) selected.focus();
   }
 
-  async function refreshAccountProfilePhoto() {
+  function accountPhotoSession() {
+    const account = sharedNoteSession();
+    return account?.transport?.hasToken() ? account : null;
+  }
+
+  function showSidebarProfilePhoto(url) {
+    const photo = $("settings-avatar-photo");
+    photo.hidden = !url;
+    $("settings-avatar-initials").hidden = Boolean(url);
+    if (url) photo.src = url;
+    else photo.removeAttribute("src");
+  }
+
+  async function refreshAccountProfilePhoto(oncePerSession = false) {
+    if (oncePerSession && !accountPhotoSession()) return;
     try {
       const { bindAccountProfilePhoto, createAccountProfilePhoto } = await import("./account-profile-photo.mjs");
       accountPhotoControls ||= bindAccountProfilePhoto(
         $("settings-profile-photo"),
-        () => {
-          const account = sharedNoteSession();
-          return account?.transport?.hasToken() ? account : null;
-        },
+        accountPhotoSession,
         (account, current) => createAccountProfilePhoto(new window.ArborCloudKitWebServices.CloudKitEncryptedWebServices({
           containerIdentifier: config.containerIdentifier,
           environment: config.environment,
           apiToken: account.apiToken,
           authTokenStore: account.transport.authTokenStore,
           fetchImpl: account.transport.fetch,
-        }), current)
+        }), current),
+        showSidebarProfilePhoto
       );
-      void accountPhotoControls.refresh();
+      void accountPhotoControls.refresh(oncePerSession);
     } catch (_) {
       $("settings-profile-photo-status").textContent = "Couldn’t open profile photos. Reopen Account to try again.";
     }
@@ -16027,6 +16043,8 @@
     });
     $("search-nav-button").addEventListener("click", function () { openSearch(this); });
     $("shared-note-dialog").addEventListener("close", () => { void loadAboutMembership(true); });
+    $("settings-avatar-photo").addEventListener("error", () => showSidebarProfilePhoto(""));
+    window.addEventListener("online", () => { void refreshAccountProfilePhoto(true); });
     window.addEventListener("focus", function () { void refreshOwnedShares(); void loadAboutMembership(true); });
     window.addEventListener("hashchange", function () {
       const invite = readSharedInvite();
@@ -16501,7 +16519,7 @@
     settingsName.addEventListener("input", function () {
       state.accountSettings.name = this.value.slice(0, 80);
       persistAccountSettings();
-      renderAccountGreeting();
+      updateArborName();
       scheduleNameDictionaryReconcile();
     });
     settingsName.addEventListener("change", function () {

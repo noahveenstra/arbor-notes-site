@@ -59,7 +59,7 @@ export function createAccountProfilePhoto(client, current) {
   };
 }
 
-export function bindAccountProfilePhoto(row, getSession, storeFor) {
+export function bindAccountProfilePhoto(row, getSession, storeFor, onPhoto) {
   const input = row.querySelector("input");
   const choose = row.querySelector("#settings-profile-photo-choose");
   const remove = row.querySelector("#settings-profile-photo-remove");
@@ -67,6 +67,7 @@ export function bindAccountProfilePhoto(row, getSession, storeFor) {
   const status = row.querySelector("#settings-profile-photo-status");
   let pending;
   let shownSession;
+  let loaded = false;
 
   function showPhoto(bytes) {
     const url = profilePhotoURL(bytes);
@@ -75,6 +76,7 @@ export function bindAccountProfilePhoto(row, getSession, storeFor) {
     else image.removeAttribute("src");
     remove.hidden = !url;
     choose.textContent = url ? "Change photo" : "Upload photo";
+    onPhoto(url);
   }
 
   function busy(value) {
@@ -84,20 +86,21 @@ export function bindAccountProfilePhoto(row, getSession, storeFor) {
   function clear() {
     pending = null;
     shownSession = null;
+    loaded = false;
     input.value = "";
     status.textContent = "";
     showPhoto(null);
     busy(true);
   }
 
-  async function run(operation) {
+  async function run(operation, oncePerSession = false) {
     const account = getSession();
     if (!account) {
       clear();
       status.textContent = "Sign in to upload a profile photo.";
       return;
     }
-    if (pending?.session === account.id) return;
+    if (pending?.session === account.id || (oncePerSession && shownSession === account.id && loaded)) return;
     if (shownSession !== account.id) {
       clear();
       shownSession = account.id;
@@ -133,6 +136,7 @@ export function bindAccountProfilePhoto(row, getSession, storeFor) {
         await store.save(bytes);
         if (!current()) return;
         showPhoto(bytes);
+        loaded = true;
         status.textContent = bytes ? "Profile photo saved." : "Profile photo removed.";
       } catch (_) {
         if (current()) status.textContent = "iCloud couldn’t confirm the change. Try again.";
@@ -146,9 +150,12 @@ export function bindAccountProfilePhoto(row, getSession, storeFor) {
 
   return {
     clear,
-    refresh: () => run(async (store, current) => {
+    refresh: (oncePerSession) => run(async (store, current) => {
       const bytes = await store.read();
-      if (current()) showPhoto(bytes);
-    }),
+      if (current()) {
+        showPhoto(bytes);
+        loaded = true;
+      }
+    }, oncePerSession),
   };
 }

@@ -34,7 +34,7 @@
   <link rel="preload" href="./vendor/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./fonts.css?v=arb-271-averia">
   <link rel="stylesheet" href="./styles.css?v=arb-276-formatting">
-  <link rel="stylesheet" href="./ui.css?v=account-profile-circle">
+  <link rel="stylesheet" href="./ui.css?v=settings-avatar">
   <link rel="stylesheet" href="./arbor-view.css">
   <link rel="stylesheet" href="./settings.css?v=account-profile-circle">
   <link rel="stylesheet" href="./pwa.css?v=reliable-update-banner">
@@ -58,7 +58,7 @@
   <script src="./note-sync.js?v=arb-287-newest-edit" data-required-global="ArborNoteSync" defer></script>
   <script src="./launch-library.js?v=arb-14-edit-journal" data-required-global="ArborLaunchLibrary" defer></script>
   <script type="module" src="./glass-material.mjs?v=arb-316"></script>
-  <script src="./app-bootstrap.js?v=account-profile-photo" defer></script>
+  <script src="./app-bootstrap.js?v=settings-avatar" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -250,7 +250,12 @@
         <button class="all-notes-link archive-notes nav-row" id="archive-notes-button" type="button" aria-label="Open Archive" title="Archive">
           <span>Archive</span>
         </button>
-        <button class="settings-link" id="settings-open" type="button" title="Settings"><span>Settings</span></button>
+        <button class="settings-link" id="settings-open" type="button" aria-label="Settings" title="Settings">
+          <span class="settings-avatar" aria-hidden="true">
+            <span id="settings-avatar-initials">S</span>
+            <img id="settings-avatar-photo" alt="" hidden>
+          </span>
+        </button>
       </div>
     </aside>
     <div class="pane-resizer sidebar-resizer" id="sidebar-resizer" role="separator" aria-controls="sidebar" aria-description="Use the arrow keys to resize. Double-click or press Enter to reset." aria-orientation="vertical" aria-label="Resize folders sidebar" aria-valuemin="150" aria-valuemax="360" aria-valuenow="195" tabindex="0"></div>

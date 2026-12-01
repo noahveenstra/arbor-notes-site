@@ -84,6 +84,31 @@ export function createSharedNoteOutbox({ indexedDB, accountID, ownerRecordName, 
   }
 
   return {
+    // Opening drafts have their own scope so older clients only see valid Yjs updates.
+    drafts: () => transact("readonly", (store, done) => {
+      const req = store.index("note").getAll(["opening:" + scope, noteID]);
+      req.onsuccess = () => done(req.result.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)));
+    }),
+    saveDraft: (id, previous, next) => transact("readwrite", (store, done) => {
+      const draftScope = "opening:" + scope;
+      const req = store.get([draftScope, noteID, id]);
+      req.onsuccess = () => {
+        const old = req.result;
+        store.put({ scope: draftScope, noteID, id, base: old?.base || previous, next,
+          revision: crypto.randomUUID(), createdAt: old?.createdAt ?? Date.now() });
+        done(true);
+      };
+    }),
+    commitDraft: (draft, edits) => transact("readwrite", (store, done) => {
+      const source = ["opening:" + scope, noteID, draft.id];
+      const req = store.get(source);
+      req.onsuccess = () => {
+        if (req.result?.revision !== draft.revision) { done(false); return; }
+        for (const edit of edits) store.add({ ...edit, scope, noteID });
+        store.delete(source);
+        done(true);
+      };
+    }),
     stage: edit => change(edit, false),
     acknowledge: edit => change(edit, true),
     list: () => transact("readonly", (store, done) => {

@@ -4,6 +4,9 @@ import { createWebShareOwner, ownerAccessInterval } from "./cloudkit-share-owner
 import { bindSharedNoteEditor, paintSharedNoteBody } from "./shared-note-editor.mjs";
 import { createSharedNoteOperations } from "./shared-note-operations.mjs";
 import { createSharedNotePresence } from "./shared-note-presence.mjs";
+import { bindOpeningEditor, openingProjection, stageOpeningDrafts } from "./shared-note-opening-editor.mjs";
+import { readEditorDocument } from "./shared-note-document.mjs";
+import { openSharedNoteReplica } from "./shared-note-engine.mjs";
 import { ownerCheckpointCache } from "./shared-note-owner-cache.mjs";
 import { createSharedNoteOutbox } from "./shared-note-outbox.mjs";
 import { openSharedNoteSession } from "./shared-note-session.mjs";
@@ -14,7 +17,7 @@ const pollInterval = 2500;
 const editSyncDelay = 250;
 const accessCheckInterval = ownerAccessInterval;
 
-export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvitation, mount, onTitle }) {
+export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvitation, hasOpenInvitation, mount, onTitle }) {
   const dialog = document.getElementById("shared-note-dialog");
   const profiles = bindSharedNoteProfiles(dialog);
   const invitationHost = document.getElementById("icloud-invitation-host");
@@ -28,9 +31,44 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
   const title = document.getElementById("note-title");
   let page = false;
   let openingLink = false;
+  let resumingTab = false;
+  let cacheOnLeave;
   let body;
   let binding;
-  let flushOperations;
+  let flushOnLeave;
+  let opening;
+  let retryOpen;
+  const inviteSessions = new Map();
+  let invitationTimer;
+  function scheduleInvitationChecks() {
+    clearTimeout(invitationTimer);
+    if (inviteSessions.size && !document.hidden) invitationTimer = setTimeout(checkParkedInvitations, accessCheckInterval / 2);
+  }
+  function checkParkedInvitations() {
+    const account = currentSession();
+    if (account && !document.hidden) for (const [invite, previous] of inviteSessions) {
+      if (invite === input.value && (page || openingLink)) continue;
+      if (!hasOpenInvitation(invite) || previous.session !== account.id) {
+        inviteSessions.delete(invite);
+        continue;
+      }
+      if (previous.checking || Date.now() - previous.checkedAt < accessCheckInterval / 2) continue;
+      previous.checking = true;
+      inspectArborShare(account.container, invite).then(access => {
+        if (inviteSessions.get(invite) !== previous) return;
+        const share = previous.share;
+        if (access.permission !== share.permission || access.noteID !== share.noteID ||
+            access.zoneID.ownerRecordName !== share.zoneID.ownerRecordName) inviteSessions.delete(invite);
+        else previous.checkedAt = Date.now();
+      }).catch(error => {
+        if (inviteSessions.get(invite) === previous && (error instanceof ArborShareAccessError || error instanceof ArborShareInvitationPending)) {
+          inviteSessions.delete(invite);
+        }
+      }).finally(() => { previous.checking = false; });
+    }
+    scheduleInvitationChecks();
+  }
+  document.addEventListener("visibilitychange", checkParkedInvitations);
   function setStatus(text) {
     dialogStatus.textContent = text;
     if (page) {
@@ -55,11 +93,18 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
   let owned;
 
   function clearPreview(keepOwnerBody = false) {
+    if (keepOwnerBody && opening) {
+      clearTimeout(retryOpen);
+      retry.hidden = true;
+      return;
+    }
     closeLive?.();
     profiles.clear();
     closeLive = canCloseLive = null;
     binding = null;
-    flushOperations = null;
+    flushOnLeave = cacheOnLeave = null;
+    clearTimeout(retryOpen);
+    if (!keepOwnerBody) { opening?.close(); opening = null; }
     retry.hidden = true;
     viewActions.hidden = true;
     if (page) {
@@ -80,7 +125,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
 
   function clearDialog() {
     request += 1;
-    openingLink = false;
+    openingLink = resumingTab = false;
     owned = null;
     invitationHost.close();
     heading.textContent = "Open shared note";
@@ -107,7 +152,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
   }
 
   function allowClose() {
-    if ((!canCloseLive || canCloseLive()) && !publishButton.disabled) return true;
+    if ((!opening || opening.ready()) && (!canCloseLive || canCloseLive()) && !publishButton.disabled) return true;
     setStatus("Keep this tab open while Arbor saves the last edit.");
     return false;
   }
@@ -134,21 +179,38 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
     }) : null;
     const cache = owned?.cache;
     const pointer = share.root?.fields.currentSnapshotRecordName.value;
-    const live = await openSharedNoteSession({ share, operations, outbox, currentSession: isCurrent,
-      saveCheckpoint: cache && (snapshot => cache.save(pointer, snapshot)),
-    });
-    if (!isCurrent()) { live.close(); return false; }
-
+    const invitation = !owned && inviteSessions.get(input.value);
+    const saveCheckpoint = cache ? snapshot => cache.save(pointer, snapshot)
+      : invitation && (snapshot => { invitation.share = { ...share, snapshot }; });
+    let live, initialSnapshot;
+    for (;;) {
+      if (!isCurrent()) return false;
+      const version = opening?.revision;
+      if (opening) {
+        await opening.settle();
+        if (!isCurrent()) return false;
+        if (!opening.ready()) { await new Promise(resolve => setTimeout(resolve, 30)); continue; }
+        const drafts = await outbox.drafts();
+        share.snapshot = await stageOpeningDrafts(share, outbox, drafts, isCurrent, operations);
+      }
+      if (!isCurrent()) return false;
+      live = await openSharedNoteSession({ share, operations, outbox, currentSession: isCurrent, saveCheckpoint });
+      initialSnapshot = await live.snapshot().catch(error => { live.close(); throw error; });
+      if (!isCurrent()) { live.close(); return false; }
+      if (!opening || (version === opening.revision && opening.ready())) break;
+      live.close();
+      await new Promise(resolve => setTimeout(resolve, 30));
+    }
+    const reuseBody = Boolean(opening);
+    const handoff = opening?.handoff(initialSnapshot);
+    opening?.close();
+    opening = null;
     let timer;
     let syncing = false;
     let dirty = false;
     let storageError = false;
     let lastAccessCheck = share.verifiedAt ?? Date.now();
-    const initialSnapshot = await live.snapshot().catch(error => { live.close(); throw error; });
-    if (!isCurrent()) { live.close(); return false; }
-    body = mount(editable);
-    body.contentEditable = "false";
-    title.readOnly = true;
+    if (!reuseBody) body = mount(editable);
     const editor = bindSharedNoteEditor({
       element: body,
       title,
@@ -173,7 +235,10 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
     };
     canCloseLive = editor.canClose;
     binding = editor;
-    flushOperations = () => live.sync(editor);
+    const owner = owned?.owner;
+    const invite = input.value;
+    cacheOnLeave = live.saveCheckpoint;
+    flushOnLeave = editable ? () => queueDelivery(account, share, owner, invite) : null;
 
     function schedule(delay) {
       window.clearTimeout(timer);
@@ -217,6 +282,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
             throw new ArborShareAccessError("Shared note access changed.");
           }
           lastAccessCheck = Date.now();
+          if (invitation) invitation.checkedAt = lastAccessCheck;
         }
         await live.sync(editor);
         if (!isCurrent()) return;
@@ -227,6 +293,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
       } catch (error) {
         if (!isCurrent()) return;
         if (error instanceof ArborShareAccessError) {
+          inviteSessions.delete(input.value);
           request += 1;
           clearPreview();
           inputRow.hidden = Boolean(owned);
@@ -246,7 +313,9 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
     }
 
     try {
-      editor.paint(initialSnapshot);
+      if (handoff?.body) body.focus({ preventScroll: true });
+      editor.paint(initialSnapshot, handoff?.body);
+      if (handoff?.title) { title.focus({ preventScroll: true }); title.setSelectionRange(...handoff.title); }
       body.contentEditable = editable ? "true" : "false";
       if (editable) body.setAttribute("role", "textbox");
       body.setAttribute("aria-readonly", String(!editable));
@@ -294,9 +363,78 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
     });
   }
 
+  const deliveries = new Map();
+  function queueDelivery(account, share, owner, invite) {
+    const key = JSON.stringify([account.id, share.zoneID.ownerRecordName, share.noteID]);
+    const previous = deliveries.get(key);
+    if (previous) { previous.again = true; return; }
+    const slot = { again: true };
+    deliveries.set(key, slot);
+    const current = () => sharedAccountIsCurrent(account) && deliveries.get(key) === slot;
+    async function drain() {
+      try {
+        const outbox = createSharedNoteOutbox({ indexedDB, accountID: account.accountID,
+          ownerRecordName: share.zoneID.ownerRecordName, noteID: share.noteID, currentSession: current });
+        while (current() && slot.again) {
+          slot.again = false;
+          const drafts = owner ? await outbox.drafts() : [];
+          if (!drafts.length && !(await outbox.list()).length) continue;
+          const cache = owner && ownerCheckpointCache(indexedDB, account.accountID, share.noteID, current);
+          const cached = cache && await cache.read();
+          const verified = owner ? await owner.open(share.noteID, cached) : await inspectArborShare(account.container, invite);
+          if (!current() || !verified || verified.permission !== "READ_WRITE" || verified.noteID !== share.noteID ||
+              verified.zoneID.ownerRecordName !== share.zoneID.ownerRecordName) break;
+          const operations = createSharedNoteOperations({ ...verified, client: cloudKitClient(account, verified.databaseScope || "shared"), currentSession: current });
+          if (drafts.length) {
+            const snapshot = await stageOpeningDrafts(verified, outbox, drafts, current, operations);
+            await cache.save(verified.root.fields.currentSnapshotRecordName.value, snapshot);
+          }
+          for (const edit of await outbox.list()) {
+            if (await operations.append(edit) === edit.id) await outbox.acknowledge(edit);
+          }
+        }
+      } catch (error) {
+        if (current() && !(error instanceof ArborShareAccessError)) {
+          slot.again = true;
+          slot.timer = setTimeout(drain, 15000);
+          return;
+        }
+      }
+      if (deliveries.get(key) === slot) deliveries.delete(key);
+    }
+    void drain();
+  }
+
+  async function openOwnerDraft(context, session, cached, isCurrent) {
+    const current = () => owned === context && page && sharedAccountIsCurrent(session);
+    const outbox = createSharedNoteOutbox({ indexedDB, accountID: session.accountID,
+      ownerRecordName: session.accountID, noteID: context.prepared.noteID, currentSession: current });
+    const drafts = await outbox.drafts();
+    if (!isCurrent()) return;
+    let snapshot = cached?.snapshot || context.source || drafts[0]?.base;
+    if (!snapshot) return;
+    if (cached?.snapshot?.stateUpdate) {
+      const pending = await outbox.list();
+      if (pending.length) {
+        const replica = await openSharedNoteReplica({ noteID: context.prepared.noteID, checkpoint: snapshot.stateUpdate,
+          replay: pending.map(edit => edit.update) });
+        try { snapshot = await replica.snapshot(); } finally { replica.close(); }
+      }
+    }
+    if (!isCurrent()) return;
+    if (drafts.length) snapshot = openingProjection(snapshot, drafts);
+    body = mount(true);
+    title.value = snapshot.title;
+    onTitle(title.value);
+    paintSharedNoteBody(body, snapshot.bodyDelta);
+    opening = bindOpeningEditor(body, title, outbox, () => setStatus("This browser couldn’t save your edit. Keep this tab open."));
+    flushOnLeave = () => queueDelivery(session, { noteID: context.prepared.noteID,
+      zoneID: { ownerRecordName: session.accountID } }, context.owner, "");
+  }
+
   async function read(accept) {
     const session = currentSession();
-    if (!session || refreshing || (!openingLink && !page && !dialog.open) || !allowClose()) return;
+    if (!session || refreshing || (!openingLink && !page && !dialog.open) || (!opening && !allowClose())) return;
     const attempt = ++request;
     const isCurrent = () => attempt === request && (openingLink || page || dialog.open) && currentSession()?.id === session.id;
     refreshing = true;
@@ -313,17 +451,19 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
         owned.cache = ownerCheckpointCache(window.indexedDB, session.accountID, owned.prepared.noteID, isCurrent);
         cached = await owned.cache.read().catch(() => null);
         if (!isCurrent()) return;
-        if (Array.isArray(cached?.snapshot?.bodyDelta)) {
-          body = mount(false);
-          title.value = cached.snapshot.title;
-          onTitle(title.value);
-          paintSharedNoteBody(body, cached.snapshot.bodyDelta);
-          body.querySelectorAll("input").forEach(control => { control.disabled = true; });
-        }
+        if (!opening) await openOwnerDraft(owned, session, cached, isCurrent).catch(() => {});
+        if (!isCurrent()) return;
       }
+      const previous = !owned && inviteSessions.get(input.value);
+      const warm = resumingTab && previous && previous.session === session.id && Date.now() - previous.checkedAt < accessCheckInterval;
+      let invitationPointer;
       let result = owned
         ? await owned.owner.open(owned.prepared.noteID, cached)
-        : await openArborShare(session.container, input.value, { accept });
+        : warm ? { ...previous.share, verifiedAt: previous.checkedAt }
+        : await openArborShare(session.container, input.value, {
+          accept, cached: resumingTab && previous?.session === session.id ? previous : null,
+          onCheckpoint(pointer) { invitationPointer = pointer; },
+        });
       if (!isCurrent()) return;
       if (!result) throw new Error("iCloud could not load the owner’s shared note.");
       if (!page) {
@@ -332,7 +472,15 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
         openingLink = false;
         if (dialog.open) dialog.close();
       }
-      if (owned) owned.prepared = result;
+      if (owned) {
+        owned.prepared = result;
+        const pointer = result.root.fields.currentSnapshotRecordName.value;
+        if (pointer !== cached?.pointer) await owned.cache.save(pointer, result.snapshot).catch(() => {});
+        if (!isCurrent()) return;
+      } else if (!warm && !result.publishedView) {
+        inviteSessions.set(input.value, { share: result, pointer: invitationPointer, session: session.id, checkedAt: Date.now() });
+        scheduleInvitationChecks();
+      }
       let live = false;
       const client = !result.publishedView && session.transport?.hasToken()
         ? cloudKitClient(session, result.databaseScope || "shared") : null;
@@ -347,6 +495,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
         }
       }
       if (!isCurrent()) return;
+      if (!live && opening) throw new Error("Waiting for the shared replica.");
       if (!live) {
         body = mount(false);
         title.value = result.snapshot.title || "";
@@ -397,6 +546,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
       if (accept && !dialog.open) body.focus({ preventScroll: true });
     } catch (error) {
       if (!isCurrent()) return;
+      if (error instanceof ArborShareAccessError || error instanceof ArborShareInvitationPending) inviteSessions.delete(input.value);
       if (openingLink) {
         if (!dialog.open) dialog.showModal();
         openingLink = false;
@@ -412,7 +562,10 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
       inviteButton.hidden = true;
       retry.hidden = !page;
       if (page && !body && (!owned || document.getElementById("note-body")?.dataset.opening)) body = mount(false);
-      setStatus(owned ? "Couldn’t load this shared note from iCloud."
+      if (opening) {
+        setStatus("Editing locally · waiting for iCloud");
+        retryOpen = setTimeout(() => { if (isCurrent()) void read(false); }, pollInterval);
+      } else setStatus(owned ? "Couldn’t load this shared note from iCloud."
         : "Couldn’t open this note. Check the invitation and the Apple Account you’re using.");
     } finally {
       if (isCurrent()) {
@@ -480,7 +633,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
     if (!document.hidden && page && !binding && !refreshing) void read(false);
   });
   window.addEventListener("beforeunload", event => {
-    if (canCloseLive && !canCloseLive()) {
+    if ((canCloseLive && !canCloseLive()) || (opening && !opening.ready())) {
       event.preventDefault();
       event.returnValue = true;
     }
@@ -494,7 +647,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
       input.value = invite;
       if (invite) {
         openingLink = true;
-        void read(false);
+        return read(false);
       } else {
         if (!dialog.open) dialog.showModal();
         input.focus();
@@ -503,6 +656,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
     cancelOpeningLink() { if (openingLink && !dialog.open) close(); },
     openAccepted(invite) {
       clearDialog();
+      resumingTab = true;
       input.value = invite;
       openingLink = true;
       void read(false);
@@ -511,7 +665,10 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
       if (!allowClose()) return;
       clearDialog();
       page = true;
-      owned = { owner, prepared };
+      const selected = document.getElementById("note-body");
+      const source = selected?.dataset.ownerFull === "true"
+        ? { title: title.value, bodyDelta: readEditorDocument(selected).delta.ops } : null;
+      owned = { owner, prepared, source };
       heading.textContent = "Share note";
       inputRow.hidden = true;
       submitButton.hidden = true;
@@ -523,23 +680,28 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
       if (!dialog.open) dialog.showModal();
     },
     hasPage: () => page,
-    change: () => binding?.change(),
-    undoRedo: direction => binding?.undoRedo(direction),
+    change: () => (opening || binding)?.change(),
+    undoRedo: direction => opening ? document.execCommand(direction) : binding?.undoRedo(direction),
     canLeave: allowClose,
     async prepareToLeave() {
       // Drain the worker and IndexedDB before releasing the editor. A durable
       // outbox can be reopened if iCloud is offline.
+      if (opening) await opening.settle().catch(() => {});
       for (let n = 0; canCloseLive && !canCloseLive() && n < 100; n++) {
         await new Promise(resolve => setTimeout(resolve, 10));
       }
       if (!allowClose()) return false;
-      if (flushOperations && navigator.onLine) {
-        let timer;
-        try {
-          await Promise.race([flushOperations(), new Promise(resolve => { timer = setTimeout(resolve, 800); })]);
-        } catch {} finally { clearTimeout(timer); }
-      }
+      await cacheOnLeave?.().catch(() => {});
+      if (!allowClose()) return false;
+      flushOnLeave?.();
       return allowClose();
+    },
+    reset() {
+      close();
+      inviteSessions.clear();
+      clearTimeout(invitationTimer);
+      for (const slot of deliveries.values()) clearTimeout(slot.timer);
+      deliveries.clear();
     },
     close,
   };

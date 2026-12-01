@@ -142,9 +142,17 @@ export async function inspectArborShare(container, input, { accept } = {}) {
   };
 }
 
-export async function openArborShare(container, input, { accept, fetchImpl = fetch } = {}) {
+export async function openArborShare(container, input, { accept, fetchImpl = fetch, cached, onCheckpoint } = {}) {
   const access = await inspectArborShare(container, input, { accept });
-  const snapshot = await readCollaborationCheckpoint(container.sharedCloudDatabase, access, { fetchImpl });
+  const database = container.sharedCloudDatabase;
+  const root = await fetchRecord(database, access.noteID, "ArborCollaborativeNote", access.zoneID, ["currentSnapshotRecordName"]);
+  const pointer = root.fields?.currentSnapshotRecordName?.value;
+  const previous = cached?.share;
+  const reuse = previous && !access.publishedView && previous.noteID === access.noteID && previous.permission === access.permission &&
+    previous.zoneID.ownerRecordName === access.zoneID.ownerRecordName && previous.zoneID.zoneName === access.zoneID.zoneName &&
+    pointer && cached.pointer === pointer;
+  const snapshot = reuse ? previous.snapshot : await readCollaborationCheckpoint(database, { ...access, root }, { fetchImpl });
+  onCheckpoint?.(pointer);
   return { ...access, snapshot };
 }
 

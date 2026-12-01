@@ -123,6 +123,7 @@ export async function openSharedNoteSession({ share, operations, outbox, current
 
   return {
     snapshot: () => enqueue(() => replica.snapshot()),
+    saveCheckpoint: () => enqueue(cacheChanges),
     anchor: selection => enqueue(() => replica.anchor(selection)),
     resolve: selection => enqueue(() => replica.resolve(selection)),
     edit: (delta, before, after) => edit("edit", delta, before, after),

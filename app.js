@@ -37,6 +37,7 @@
   function sharedNoteController(createSharedNoteDialog) {
     sharedNoteDialog ||= createSharedNoteDialog({
       currentSession: sharedNoteSession, markdownHTML,
+      hasOpenInvitation: invite => state.preferences.tabsEnabled && state.openNoteTabs.some(id => invitedNoteTabs.get(id)?.invite === invite),
       async enterInvitation(invite, snapshotTitle) {
         if (!(await prepareEditorNavigation())) return false;
         selectNote(null);
@@ -86,6 +87,7 @@
   }
   let pendingSharedInvite = readSharedInvite();
   let sharedInviteLoad = 0;
+  let launchingInvitation = false;
   let sharedOwnerPromise;
   let sharedOwnerSession;
   let ownedRootsKey = "";
@@ -1671,23 +1673,29 @@
 
   function resetSharedNote() {
     sharedInviteLoad += 1;
+    launchingInvitation = false;
     ++sharedPageGeneration;
     invitedNoteTabs.clear();
     sharedPage = null;
-    if (sharedNoteDialog) sharedNoteDialog.close();
+    sharedNoteDialog?.reset();
   }
 
   async function openSharedNoteDialog(invite = "") {
     const session = sharedNoteSession();
     if (!session) return;
     const generation = ++sharedInviteLoad;
+    launchingInvitation = Boolean(invite);
     try {
       const { createSharedNoteDialog } = await import("./shared-note-dialog.mjs");
       if (generation !== sharedInviteLoad || sharedNoteSession()?.id !== session.id) return;
-      sharedNoteController(createSharedNoteDialog).open(invite);
+      if (sharedPage && invite) {
+        if (!await prepareEditorNavigation() || generation !== sharedInviteLoad) return;
+        selectNote(null);
+      }
+      await sharedNoteController(createSharedNoteDialog).open(invite);
     } catch (_) {
       if (generation === sharedInviteLoad) showToast("Arbor couldn’t open the sharing panel.", true);
-    }
+    } finally { if (generation === sharedInviteLoad) launchingInvitation = false; }
   }
 
   function ownerRootKey(accountID) {
@@ -1731,6 +1739,7 @@
     body.contentEditable = "false";
     body.removeAttribute("role");
     if (noteBodyLoaded(note)) {
+      body.dataset.ownerFull = "true";
       renderEditableMarkdown(body, note.editorBody || "");
       body.querySelectorAll("input").forEach(control => { control.disabled = true; });
     } else if (note.preview && !note.previewUnavailable) {
@@ -9057,7 +9066,7 @@
   }
 
   function selectRestoredNote(note) {
-    if (sharedPage?.guest || (sharedPage && note?.recordName === state.selectedRecordName)) return;
+    if (launchingInvitation || sharedPage?.guest || (sharedPage && note?.recordName === state.selectedRecordName)) return;
     if (!note) {
       if (noteEditInProgress(state.selectedRecordName)) return;
       selectNote(null);
@@ -9262,6 +9271,7 @@
   }
 
   async function openNote(recordName, options) {
+    if (launchingInvitation) { ++sharedInviteLoad; launchingInvitation = false; }
     sharedNoteDialog?.cancelOpeningLink();
     const request = ++noteOpenRequest;
     const tabIntent = options && options.tabIntent === "new" ? "new" : "replace";
@@ -9503,7 +9513,7 @@
   }
 
   function selectLoadedLibraryNote() {
-    if (sharedPage) return;
+    if (launchingInvitation || sharedPage) return;
     const restoredState = restoreOpenTabsForLoadedNotes();
     const first = noteSorting.sortNotes(state.notes.filter(function (note) { return !isArchived(note.record); }), state.preferences.noteSortOrder)[0];
     const current = state.notes.find(function (note) { return note.recordName === state.selectedRecordName && !isArchived(note.record); });
@@ -10266,10 +10276,10 @@
           ? state.notes.find(function (item) { return item.recordName === state.selectedRecordName; })
           : null;
         if (state.preferences.tabsEnabled && restoredState.note) selectRestoredNote(restoredState.note);
-        else if (restoredState.hidden) selectNote(null);
+        else if (restoredState.hidden) selectRestoredNote(null);
         else if (currentNoteFromHistory()) selectRestoredNote(currentNoteFromHistory());
         else if (paintedNote) selectRestoredNote(paintedNote);
-        else selectNote(null);
+        else selectRestoredNote(null);
         setConnection("Connected · refreshing notes…", true);
       } else {
         if (!state.prepareInitialNotes && !pendingSetup) showApp();

@@ -3,6 +3,41 @@ import { readEditorDocument, paintSharedNoteBody } from "./shared-note-document.
 
 export { paintSharedNoteBody };
 
+// Each CloudKit operation has a byte limit. Split large rich-text pastes
+// at UTF-16 boundaries and retain the cursor position across chunks.
+export function editsFor(delta, selection, before = selection) {
+  const jobs = [];
+  let part = new Delta();
+  let position = 0;
+  let size = 0;
+  const flush = () => {
+    jobs.push({ method: "edit", args: [part.ops, before, selection] });
+    part = new Delta().retain(position);
+    size = 0;
+  };
+  for (const op of delta.ops) {
+    if (typeof op.insert !== "string") {
+      part.push(op);
+      position += op.retain || 0;
+    } else {
+      let start = 0;
+      while (start < op.insert.length) {
+        let end = Math.min(start + 48_000 - size, op.insert.length);
+        if (end < op.insert.length && /[\uD800-\uDBFF]/u.test(op.insert[end - 1])) end--;
+        if (end === start) { flush(); continue; }
+        part.insert(op.insert.slice(start, end), op.attributes);
+        size += end - start;
+        position += end - start;
+        start = end;
+        if (size >= 47_999 && start < op.insert.length) flush();
+      }
+    }
+    if (part.ops.length >= 256 || size >= 47_999) flush();
+  }
+  if (part.chop().ops.length) flush();
+  return jobs;
+}
+
 export function bindSharedNoteEditor({ element, title, cursors, session, editable, onLocalChange, onStorageError, onTitle }) {
   let documentValue;
   let beforeInputSelection;
@@ -59,41 +94,6 @@ export function bindSharedNoteEditor({ element, title, cursors, session, editabl
       cursor.append(label);
       cursors.append(cursor);
     }
-  }
-
-  // Each CloudKit operation has a byte limit. Split large rich-text pastes
-  // at UTF-16 boundaries and retain the cursor position across chunks.
-  function editsFor(delta, selection, before = selection) {
-    const jobs = [];
-    let part = new Delta();
-    let position = 0;
-    let size = 0;
-    const flush = () => {
-      jobs.push({ method: "edit", args: [part.ops, before, selection] });
-      part = new Delta().retain(position);
-      size = 0;
-    };
-    for (const op of delta.ops) {
-      if (typeof op.insert !== "string") {
-        part.push(op);
-        position += op.retain || 0;
-      } else {
-        let start = 0;
-        while (start < op.insert.length) {
-          let end = Math.min(start + 48_000 - size, op.insert.length);
-          if (end < op.insert.length && /[\uD800-\uDBFF]/u.test(op.insert[end - 1])) end--;
-          if (end === start) { flush(); continue; }
-          part.insert(op.insert.slice(start, end), op.attributes);
-          size += end - start;
-          position += end - start;
-          start = end;
-          if (size >= 47_999 && start < op.insert.length) flush();
-        }
-      }
-      if (part.ops.length >= 256 || size >= 47_999) flush();
-    }
-    if (part.chop().ops.length) flush();
-    return jobs;
   }
 
   function change() {

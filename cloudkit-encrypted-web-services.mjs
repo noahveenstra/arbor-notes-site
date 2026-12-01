@@ -1,3 +1,5 @@
+import { cloudKitAssetURL } from "./cloudkit-share-reader.mjs";
+
 const CLOUDKIT_WEB_SERVICES = "https://api.apple-cloudkit.com/database/1";
 const CLOUDKIT_API_HOST = "api.apple-cloudkit.com";
 const CLOUDKIT_SESSION_MAX_AGE_SECONDS = 14 * 24 * 60 * 60;
@@ -441,20 +443,22 @@ export class CloudKitEncryptedWebServices {
     if (typeof uploadURL !== "string" || !uploadURL || !(data instanceof Blob || data instanceof ArrayBuffer || ArrayBuffer.isView(data))) {
       throw new TypeError("An asset upload URL and file data are required.");
     }
-    // Apple's signed asset URL accepts the raw bytes in a POST. Sending an
-    // octet-stream Content-Type first requires an OPTIONS request in browsers.
+    // Match CloudKit JS: POST the bytes without an explicit content type, and
+    // let the browser follow Apple's redirects under the page's connect-src policy.
+    const bytes = data instanceof Blob ? data.slice() : data;
+    const request = { method: "POST", body: bytes, credentials: "omit", referrerPolicy: "no-referrer" };
     let response;
     try {
-      response = await this.fetchImpl(uploadURL, {
-        method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: data,
-        credentials: "omit", redirect: "error", cache: "no-store"
-      });
+      response = await this.fetchImpl(uploadURL, request);
     } catch {
       throw cloudKitError("Couldn’t upload the sharing snapshot to iCloud.", { serverErrorCode: "NETWORK_ERROR" }, { operation: "assets/transfer" });
     }
+    if (response.redirected && new URL(response.url).origin !== new URL(uploadURL).origin) {
+      cloudKitAssetURL(response.url);
+    }
     let payload;
     try { payload = await response.json(); }
-    catch { throw new Error("CloudKit asset upload did not return a usable response."); }
+    catch { throw cloudKitError("iCloud returned an unreadable upload response.", { serverErrorCode: "INVALID_RESPONSE" }, { operation: "assets/transfer", httpStatus: response.status }); }
     if (!response.ok || !payload || payload.serverErrorCode) throw cloudKitError("CloudKit asset upload failed", payload || {}, { operation: "assets/transfer", httpStatus: response.status });
     const asset = payload.singleFile || payload;
     if (!asset || typeof asset !== "object" || typeof asset.fileChecksum !== "string" || !asset.fileChecksum) {

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.apple-cloudkit.com 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://*.icloud-content.com https://api.apple-cloudkit.com https://feedbackws.apple-cloudkit.com https://feedbackws.icloud.com https://feedbackws.icloud.com.cn; worker-src 'self' blob:; media-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.apple-cloudkit.com 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://*.icloud-content.com https://api.apple-cloudkit.com https://feedbackws.apple-cloudkit.com https://feedbackws.icloud.com https://feedbackws.icloud.com.cn; frame-src https://cdn.apple-cloudkit.com/applications/ck-share-ui/current/; worker-src 'self' blob:; media-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
   <meta id="theme-color-light" name="theme-color" content="#ececec" media="(prefers-color-scheme: light)">
   <meta id="theme-color-dark" name="theme-color" content="#141414" media="(prefers-color-scheme: dark)">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -34,7 +34,7 @@
   <link rel="preload" href="./vendor/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./fonts.css?v=arb-271-averia">
   <link rel="stylesheet" href="./styles.css?v=arb-276-formatting">
-  <link rel="stylesheet" href="./ui.css?v=compact-note-info">
+  <link rel="stylesheet" href="./ui.css?v=icloud-sharing-transport">
   <link rel="stylesheet" href="./arbor-view.css">
   <link rel="stylesheet" href="./settings.css?v=arb-315-glass-lab">
   <link rel="stylesheet" href="./pwa.css?v=reliable-update-banner">
@@ -58,7 +58,7 @@
   <script src="./note-sync.js?v=arb-287-newest-edit" data-required-global="ArborNoteSync" defer></script>
   <script src="./launch-library.js?v=arb-14-edit-journal" data-required-global="ArborLaunchLibrary" defer></script>
   <script type="module" src="./glass-material.mjs?v=arb-316"></script>
-  <script src="./app-bootstrap.js?v=compact-note-info" defer></script>
+  <script src="./app-bootstrap.js?v=icloud-sharing-transport" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -508,6 +508,7 @@
       </div>
     </form>
   </dialog>
+  <dialog id="icloud-invitation-host" aria-label="iCloud sharing"></dialog>
 
   <dialog class="folder-dialog folder-create-dialog" id="folder-create-dialog" aria-labelledby="folder-create-title" aria-describedby="folder-create-location">
     <form id="folder-create-form" method="dialog">

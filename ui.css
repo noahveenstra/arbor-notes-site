@@ -404,6 +404,8 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 .folder-create-actions button { width: auto; height: auto; min-height: var(--hit-touch); padding: 0 16px; border: 0; border-radius: 6px; font: 550 13px var(--font-sans); cursor: pointer; }
 .shared-note-dialog { width: min(460px, calc(100vw - 32px)); }
 .shared-note-dialog:has(#shared-note-input-row[hidden]) { width: min(680px, calc(100vw - 32px)); }
+#icloud-invitation-host { position: fixed; inset: 0; margin: 0; width: 100%; height: 100%; max-width: none; max-height: none; padding: 0; overflow: hidden; border: 0; background: transparent; }
+#icloud-invitation-host::backdrop { background: transparent; }
 .shared-note-status { margin: 12px 0 0; color: var(--secondary-label); font-size: 13px; }
 .shared-note-status:empty { display: none; }
 .shared-note-view-actions { margin-top: 20px; padding-top: 8px; border-top: 1px solid var(--separator); }

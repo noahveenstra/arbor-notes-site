@@ -1825,8 +1825,8 @@
       sharedNoteDialog.openOwned(owner, prepared);
     } catch (error) {
       if (current()) {
-        sharingError = error.operation === "assets/transfer" && error.code === "NETWORK_ERROR"
-          ? "The sharing snapshot couldn’t reach iCloud. Check your connection and try again."
+        sharingError = error?.operation === "assets/transfer" && error.code === "NETWORK_ERROR"
+          ? "The browser couldn’t complete the iCloud snapshot upload. No upload response was available."
           : readableError(error);
         if ($("about-note-panel").inert) showToast(sharingError, true);
       }

@@ -104,7 +104,7 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
     if (previous && !previous.root.recordChangeTag) throw new Error("iCloud could not confirm the published version.");
     const snapshot = await makeSnapshot(noteID, source);
     checkCurrent();
-    const data = new Blob([JSON.stringify(snapshot)], { type: "application/octet-stream" });
+    const data = new Blob([JSON.stringify(snapshot)]);
     if (data.size > maxOwnerSnapshotSize) throw new Error("This note is too large to start sharing on Web.");
     await client.ensureRecordZone(zoneID);
     checkCurrent();
@@ -195,13 +195,14 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
 
   return {
     findRoot, open, prepare, listRoots, members,
-    showInvitations(prepared) {
+    showInvitations(prepared, parentElement) {
       checkCurrent();
       if (prepared?.root?.recordType !== noteType || prepared.root.recordName !== prepared.noteID
           || prepared.zoneID !== zoneID) throw new Error("iCloud has not prepared this note for sharing.");
       return privateDatabase.shareWithUI({
         record: prepared.root,
         zoneID,
+        parentElement,
         shareTitle: "Arbor note",
         shareType: publishedView ? "com.noahveenstra.arbor.note-view" : "com.noahveenstra.arbor.note",
         supportedAccess: [publishedView ? "PUBLIC" : "PRIVATE"],

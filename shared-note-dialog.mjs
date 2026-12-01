@@ -13,6 +13,7 @@ const accessCheckInterval = 12_000;
 
 export function createSharedNoteDialog({ currentSession, markdownHTML }) {
   const dialog = document.getElementById("shared-note-dialog");
+  const invitationHost = document.getElementById("icloud-invitation-host");
   const form = document.getElementById("shared-note-form");
   const inputRow = document.getElementById("shared-note-input-row");
   const input = document.getElementById("shared-note-url");
@@ -31,6 +32,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML }) {
   const viewLinkButton = document.getElementById("shared-note-get-view-link");
   let request = 0;
   let refreshing = false;
+  let showingInvitations = false;
   let closeLive;
   let canCloseLive;
   let owned;
@@ -48,6 +50,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML }) {
   function clearDialog() {
     request += 1;
     owned = null;
+    invitationHost.close();
     heading.textContent = "Open shared note";
     clearPreview();
     refreshing = false;
@@ -327,19 +330,24 @@ export function createSharedNoteDialog({ currentSession, markdownHTML }) {
     if (!inputRow.hidden) void read(true);
   });
   refreshButton.addEventListener("click", () => { void read(false); });
-  inviteButton.addEventListener("click", () => {
-    if (!owned || !currentSession()) return;
-    const outcome = request;
-    inviteButton.disabled = true;
+  async function showInvitations(owner, prepared, trigger) {
+    if (!currentSession() || showingInvitations) return;
+    const attempt = request;
+    showingInvitations = true;
     try {
-      const result = owned.owner.showInvitations(owned.prepared);
-      Promise.resolve(result).catch(() => {
-        if (outcome === request) status.textContent = "Couldn’t open iCloud sharing. Try again.";
-      }).finally(() => { inviteButton.disabled = false; });
+      invitationHost.showModal();
+      await owner.showInvitations(prepared, invitationHost);
     } catch (_) {
-      inviteButton.disabled = false;
-      status.textContent = "Couldn’t open iCloud sharing. Try again.";
+      if (attempt === request) status.textContent = "Couldn’t open iCloud sharing. Try again.";
+    } finally {
+      invitationHost.close();
+      showingInvitations = false;
+      if (attempt === request) trigger.focus({ preventScroll: true });
     }
+  }
+  invitationHost.addEventListener("cancel", event => event.preventDefault());
+  inviteButton.addEventListener("click", () => {
+    if (owned) void showInvitations(owned.owner, owned.prepared, inviteButton);
   });
   publishButton.addEventListener("click", async () => {
     if (!owned?.snapshot || !owned.viewer || publishButton.disabled) return;
@@ -364,15 +372,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML }) {
     }
   });
   viewLinkButton.addEventListener("click", () => {
-    if (!owned?.viewPrepared) return;
-    const attempt = request;
-    try {
-      Promise.resolve(owned.viewer.showInvitations(owned.viewPrepared)).catch(() => {
-        if (attempt === request) status.textContent = "Couldn’t open the view-only link in iCloud.";
-      });
-    } catch (_) {
-      status.textContent = "Couldn’t open the view-only link in iCloud.";
-    }
+    if (owned?.viewPrepared) void showInvitations(owned.viewer, owned.viewPrepared, viewLinkButton);
   });
   closeButton.addEventListener("click", () => { if (allowClose()) close(); });
   dialog.addEventListener("cancel", event => { if (!allowClose()) event.preventDefault(); });

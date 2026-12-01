@@ -1,6 +1,7 @@
 import { backdropLens, drawLens, sampleWorkspace } from "./glass-optics.mjs?v=arb-305-recall-toolbar";
 
-const surfaceSelector = ".note-tab-group, .note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover, .recall-results";
+const largeSurfaceSelector = ".recall-results, .about-note-panel";
+const surfaceSelector = ".note-tab-group, .note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover, " + largeSurfaceSelector;
 const root = document.documentElement;
 const frame = document.getElementById("app-frame");
 const settings = document.getElementById("settings-modal");
@@ -124,6 +125,11 @@ const clips = new IntersectionObserver(entries => {
 const state = new MutationObserver(schedule);
 state.observe(root, { attributes: true, attributeFilter: ["data-theme", "data-accent", "data-ui-scale"] });
 state.observe(settings, { attributes: true, attributeFilter: ["hidden"] });
+const aboutDrawer = document.getElementById("about-note-panel");
+const editor = document.getElementById("rich-editor");
+new MutationObserver(() => {
+  if (aboutDrawer.classList.contains("is-open")) schedule();
+}).observe(editor, { childList: true });
 const tabs = document.getElementById("note-tab-strip");
 const tabChanges = new MutationObserver(changes => {
   if (changes.some(change => [...change.addedNodes, ...change.removedNodes].some(node => node instanceof HTMLElement && node.matches(".note-tab-group, .note-tab-track, .note-tab-list")))) schedule();
@@ -160,7 +166,7 @@ function applyBackdrop(surface, shape, material, lift, record) {
 function applyCanvas(surface, shape, box, material, lift, record) {
   const scene = surface.closest(".settings-glass-scene") || frame;
   if (!scene) return;
-  const large = surface.classList.contains("recall-results");
+  const large = surface.matches(largeSurfaceSelector);
   // A large, mostly frosted panel can use a smaller backdrop texture.
   // Glisse still renders the rim at the panel's displayed size.
   const scale = large ? Math.min(1, 480 / Math.max(shape.width, shape.height)) : 1;
@@ -228,8 +234,9 @@ function refresh() {
     const viewport = surface.closest(".note-tab-track")?.getBoundingClientRect();
     const offscreen = box.right <= (viewport?.left ?? 0) || box.left >= (viewport?.right ?? innerWidth) ||
       box.bottom <= 0 || box.top >= innerHeight;
-    const large = surface.classList.contains("recall-results");
-    if (disabled || !width || !height || (!large && width * height > 80_000) || offscreen ||
+    const large = surface.matches(largeSurfaceSelector);
+    const drawerInMotion = surface.matches(".about-note-panel") && (!surface.classList.contains("is-open") || !inView.has(surface));
+    if (disabled || drawerInMotion || !width || !height || (!large && width * height > 80_000) || offscreen ||
         getComputedStyle(surface).visibility !== "visible") {
       unmount(surface);
       continue;
@@ -432,7 +439,7 @@ for (const preference of [reduced, forced, reducedMotion, matchMedia("(prefers-c
 }
 document.addEventListener("pointerdown", event => {
   pressed = event.target.closest(surfaceSelector);
-  if (pressed?.matches(".recall-results")) pressed = null;
+  if (pressed?.matches(largeSurfaceSelector)) pressed = null;
   if (pressed) schedule();
 }, true);
 for (const event of ["pointerup", "pointercancel"]) {

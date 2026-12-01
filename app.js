@@ -3507,14 +3507,8 @@
     const panel = $("about-note-panel");
     if (!panel) return;
     const note = state.notes.find(function (item) { return item.recordName === state.selectedRecordName; });
-    const toggle = $("note-actions-button");
     if (!note) {
-      window.clearTimeout(state.aboutCloseTimer);
-      panel.hidden = true;
-      panel.classList.remove("is-open");
-      panel.setAttribute("aria-hidden", "true");
-      frame.classList.remove("has-about-note");
-      if (toggle) toggle.setAttribute("aria-expanded", "false");
+      toggleAboutPanel(false, { immediate: true });
       return;
     }
     $("about-created").textContent = editorDate(note.createdAt);
@@ -3627,36 +3621,40 @@
       tab.setAttribute("aria-selected", String(selected));
       tab.tabIndex = selected ? 0 : -1;
       $("about-" + entry).hidden = !selected;
-      if (selected && moveFocus) tab.focus();
+      if (selected && moveFocus) tab.focus({ preventScroll: true });
     });
     if (name === "formatting") syncAboutFormatting();
     if (name === "information") renderAboutHistory();
   }
 
-  function toggleAboutPanel(forceOpen) {
+  function toggleAboutPanel(forceOpen, { immediate = false, focus = false } = {}) {
     const panel = $("about-note-panel");
-    if (!panel || !state.selectedRecordName) return;
-    const open = typeof forceOpen === "boolean" ? forceOpen : !panel.classList.contains("is-open");
+    const open = forceOpen ?? !frame.classList.contains("has-about-note");
+    if (!panel || (open && !state.selectedRecordName)) return;
+    const toggle = $("note-actions-button");
     window.clearTimeout(state.aboutCloseTimer);
-    if (open) {
-      panel.hidden = false;
-      panel.setAttribute("aria-hidden", "false");
-      window.requestAnimationFrame(function () {
-        if (!panel.hidden) panel.classList.add("is-open");
-      });
-    } else {
-      panel.classList.remove("is-open");
-      panel.setAttribute("aria-hidden", "true");
-      state.aboutCloseTimer = window.setTimeout(function () {
-        if (!panel.classList.contains("is-open")) panel.hidden = true;
-      }, 200);
-    }
     frame.classList.toggle("has-about-note", open);
-    $("note-actions-button").setAttribute("aria-expanded", String(open));
+    toggle.setAttribute("aria-expanded", String(open));
     if (open) {
+      const wasHidden = panel.hidden;
+      panel.hidden = false;
+      panel.inert = false;
+      panel.setAttribute("aria-hidden", "false");
       noteVersionView = null;
       setAboutTab("information", false);
       renderAboutPanel();
+      if (panel.hidden) return;
+      // Resolve the offscreen position before starting the slide.
+      if (wasHidden) panel.getBoundingClientRect();
+      panel.classList.add("is-open");
+      if (focus) $("about-tab-information").focus({ preventScroll: true });
+    } else {
+      if (!immediate && panel.contains(document.activeElement)) toggle.focus({ preventScroll: true });
+      panel.classList.remove("is-open");
+      panel.inert = true;
+      panel.setAttribute("aria-hidden", "true");
+      if (immediate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) panel.hidden = true;
+      else state.aboutCloseTimer = window.setTimeout(function () { panel.hidden = true; }, 260);
     }
   }
 
@@ -6322,6 +6320,10 @@
   // Keep the branches outside the selected text in their original style.
   function isolateInspectorBranch(branch) {
     const parent = branch.parentNode;
+    // Proofreading ranges can leave zero-length text nodes on either side.
+    // Skip them so removing a style doesn't recreate empty wrappers.
+    while (branch.previousSibling?.nodeType === Node.TEXT_NODE && !branch.previousSibling.data) branch.previousSibling.remove();
+    while (branch.nextSibling?.nodeType === Node.TEXT_NODE && !branch.nextSibling.data) branch.nextSibling.remove();
     if (branch.previousSibling) {
       const before = parent.cloneNode(false);
       while (parent.firstChild !== branch) before.appendChild(parent.firstChild);
@@ -8758,15 +8760,7 @@
       workspace.hidden = true; empty.hidden = false;
       $("note-actions-button").hidden = true;
       state.selectedRecord = null; state.selectedRecordName = null;
-      const aboutPanel = $("about-note-panel");
-      if (aboutPanel) {
-        window.clearTimeout(state.aboutCloseTimer);
-        aboutPanel.hidden = true;
-        aboutPanel.classList.remove("is-open");
-        aboutPanel.setAttribute("aria-hidden", "true");
-      }
-      frame.classList.remove("has-about-note");
-      $("note-actions-button").setAttribute("aria-expanded", "false");
+      toggleAboutPanel(false, { immediate: true });
       state.editorHistoryBaseline = null;
       state.draftBaseline = null;
       state.bodyDirty = false;
@@ -14555,7 +14549,7 @@
 
   function listNavigationAllowed(target) {
     if (!target || target === document.body || target === document.documentElement) return true;
-    if (target.closest && target.closest("#sidebar, #about-note-panel, .settings-window, .settings-backdrop, .pane-resizer, dialog, .shortcut-sheet")) return false;
+    if (target.closest && target.closest("#sidebar, #note-actions-button, #about-note-panel, .settings-window, .settings-backdrop, .pane-resizer, dialog, .shortcut-sheet")) return false;
     return true;
   }
 
@@ -15173,6 +15167,7 @@
     }
     const menu = $("note-action-menu");
     if (menu && !menu.hidden) { closeNoteActions(true); return true; }
+    if (frame.classList.contains("has-about-note")) { toggleAboutPanel(false); return true; }
     if (frame.classList.contains("mobile-sidebar-open") || frame.classList.contains("sidebar-open")) {
       closeMobileNavigation();
       return true;
@@ -15296,7 +15291,9 @@
     const richEditor = $("rich-editor");
     wireNoteFontControls();
     setAboutTab("information", false);
-    $("note-actions-button").addEventListener("click", function () { toggleAboutPanel(); });
+    $("note-actions-button").addEventListener("click", function (event) {
+      toggleAboutPanel(undefined, { focus: event.detail === 0 });
+    });
     $("about-note-tabs").addEventListener("click", function (event) {
       const tab = event.target.closest('[role="tab"]');
       if (tab) setAboutTab(tab.id.slice("about-tab-".length), false);

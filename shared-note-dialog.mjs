@@ -6,7 +6,7 @@ import { createSharedNoteOperations } from "./shared-note-operations.mjs";
 import { createSharedNotePresence } from "./shared-note-presence.mjs";
 import { bindOpeningEditor, openingProjection, stageOpeningDrafts } from "./shared-note-opening-editor.mjs";
 import { readEditorDocument } from "./shared-note-document.mjs";
-import { openSharedNoteReplica } from "./shared-note-engine.mjs";
+import { openSharedNoteReplica, prepareSharedNoteWorker, releaseSharedNoteWorker } from "./shared-note-engine.mjs";
 import { ownerCheckpointCache } from "./shared-note-owner-cache.mjs";
 import { createSharedNoteOutbox } from "./shared-note-outbox.mjs";
 import { openSharedNoteSession } from "./shared-note-session.mjs";
@@ -339,6 +339,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
           }).catch(() => {});
         }
       }
+      prepareSharedNoteWorker();
       setStatus(editable ? "Edit access" : "View only");
       schedule(0);
       return true;
@@ -380,7 +381,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
           const drafts = owner ? await outbox.drafts() : [];
           if (!drafts.length && !(await outbox.list()).length) continue;
           const cache = owner && ownerCheckpointCache(indexedDB, account.accountID, share.noteID, current);
-          const cached = cache && await cache.read();
+          const cached = cache && await cache.read().catch(() => null);
           const verified = owner ? await owner.open(share.noteID, cached) : await inspectArborShare(account.container, invite);
           if (!current() || !verified || verified.permission !== "READ_WRITE" || verified.noteID !== share.noteID ||
               verified.zoneID.ownerRecordName !== share.zoneID.ownerRecordName) break;
@@ -456,12 +457,14 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
       }
       const previous = !owned && inviteSessions.get(input.value);
       const warm = resumingTab && previous && previous.session === session.id && Date.now() - previous.checkedAt < accessCheckInterval;
+      const returning = resumingTab;
+      resumingTab = false;
       let invitationPointer;
       let result = owned
         ? await owned.owner.open(owned.prepared.noteID, cached)
         : warm ? { ...previous.share, verifiedAt: previous.checkedAt }
         : await openArborShare(session.container, input.value, {
-          accept, cached: resumingTab && previous?.session === session.id ? previous : null,
+          accept, cached: returning && previous?.session === session.id ? previous : null,
           onCheckpoint(pointer) { invitationPointer = pointer; },
         });
       if (!isCurrent()) return;
@@ -638,7 +641,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
       event.returnValue = true;
     }
   });
-  window.addEventListener("pagehide", close);
+  window.addEventListener("pagehide", () => { close(); releaseSharedNoteWorker(); });
 
   return {
     open(invite) {
@@ -698,6 +701,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
     },
     reset() {
       close();
+      releaseSharedNoteWorker();
       inviteSessions.clear();
       clearTimeout(invitationTimer);
       for (const slot of deliveries.values()) clearTimeout(slot.timer);

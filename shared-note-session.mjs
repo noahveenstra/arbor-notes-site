@@ -6,6 +6,7 @@ export async function openSharedNoteSession({ share, operations, outbox, current
   const recovered = canEdit ? await outbox.list() : [];
   if (!currentSession()) throw new Error("The shared-note session changed.");
   const replica = await openSharedNoteReplica({
+    usePrepared: true,
     noteID: share.noteID,
     checkpoint: share.snapshot.stateUpdate,
     replay: recovered.map(edit => edit.update),

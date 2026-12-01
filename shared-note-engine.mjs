@@ -1,6 +1,31 @@
 // Each worker owns one replica, just as each iPhone JavaScriptCore context does.
-export async function openSharedNoteReplica({ noteID, initial = {}, checkpoint = "", replay = [] }) {
-  const worker = new Worker(new URL("./shared-note-engine-worker.mjs", import.meta.url), { type: "module" });
+let spareWorker;
+
+function createWorker() {
+  return new Worker(new URL("./shared-note-engine-worker.mjs", import.meta.url), { type: "module" });
+}
+
+// Load the engine before another tab needs it. The spare has no document,
+// account or session and never receives an operation until it is claimed.
+export function prepareSharedNoteWorker() {
+  if (spareWorker) return;
+  try {
+    const worker = createWorker();
+    spareWorker = worker;
+    worker.addEventListener("error", () => {
+      if (spareWorker === worker) releaseSharedNoteWorker();
+    }, { once: true });
+  } catch { /* The next open can still start its own worker. */ }
+}
+
+export function releaseSharedNoteWorker() {
+  spareWorker?.terminate();
+  spareWorker = null;
+}
+
+export async function openSharedNoteReplica({ noteID, initial = {}, checkpoint = "", replay = [], usePrepared = false }) {
+  const worker = (usePrepared && spareWorker) || createWorker();
+  if (worker === spareWorker) spareWorker = null;
   const pending = new Map();
   let nextID = 0;
   let closed = false;

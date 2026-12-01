@@ -37,7 +37,7 @@
   <link rel="stylesheet" href="./ui.css?v=about-note-rail">
   <link rel="stylesheet" href="./arbor-view.css">
   <link rel="stylesheet" href="./settings.css?v=arb-315-glass-lab">
-  <link rel="stylesheet" href="./pwa.css?v=arb-270-ui-scale">
+  <link rel="stylesheet" href="./pwa.css?v=reliable-update-banner">
   <link rel="stylesheet" href="./shortcuts.css?v=arb-305-recall-toolbar">
   <script src="./cloudkit-config.js?v=arb-215-popup-20261128-b" data-required-global="ARBOR_CLOUDKIT_CONFIG"></script>
   <script type="module" src="./shortcuts.js?v=arb-305-recall-toolbar" data-required-global="ArborShortcuts"></script>
@@ -58,7 +58,7 @@
   <script src="./note-sync.js?v=arb-287-newest-edit" data-required-global="ArborNoteSync" defer></script>
   <script src="./launch-library.js?v=arb-14-edit-journal" data-required-global="ArborLaunchLibrary" defer></script>
   <script type="module" src="./glass-material.mjs?v=arb-316"></script>
-  <script src="./app-bootstrap.js?v=shell-update-recovery" defer></script>
+  <script src="./app-bootstrap.js?v=reliable-update-banner" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -684,6 +684,10 @@
                 <button type="button" id="export-folder-markdown">Download ZIP</button>
               </div>
             </div>
+          </div>
+          <div class="settings-card settings-setting-row" id="pwa-settings-update" data-setting-label="App updates" data-setting-search="check for updates reload version release" hidden>
+            <div class="settings-setting-copy"><span>App updates</span><small id="pwa-settings-update-status" role="status">Arbor checks for updates automatically.</small></div>
+            <button type="button" id="pwa-settings-check">Check for updates</button>
           </div>
           <div class="settings-card settings-setting-row settings-install-row" id="pwa-settings-field" data-setting-label="Install Arbor" data-setting-search="install app dock home screen progressive web app" hidden>
             <div class="settings-setting-copy"><span>Install Arbor</span><small id="pwa-settings-copy"></small></div>

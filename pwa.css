@@ -111,6 +111,7 @@ body {
 }
 
 .pwa-update {
+  z-index: 120; /* Keep the update action accessible over Settings and the welcome screen. */
   top: max(16px, calc(env(safe-area-inset-top, 0px) / var(--app-scale, .75)));
   bottom: auto;
 }

@@ -1,7 +1,7 @@
 // Cache one integrity-checked release of the static app shell.
 // This worker never caches CloudKit traffic or user data.
 
-importScripts("./shell-release.js");
+importScripts("./arbor-shell-9cb6c5b25bb0a35e67ec4e93d759423a10c081b760c76663c3d3960d54040f50.js");
 
 const APP_SHELL_CACHE = self.ARBOR_SHELL_RELEASE.cacheName;
 const RUNTIME_ASSET_CACHE = "arbor-runtime-v1";
@@ -45,16 +45,22 @@ async function responseHash(response) {
   return Array.from(digest, function (byte) { return byte.toString(16).padStart(2, "0"); }).join("");
 }
 
-async function verifyWorkerRelease() {
-  const response = await fetch(self.location.href, {
-    cache: "reload",
-    credentials: "same-origin",
-    redirect: "error"
-  });
-  if (!canStore(response)) throw new Error("App shell worker request failed");
-  if (await responseHash(response) !== self.ARBOR_SHELL_RELEASE.workerSha256) {
-    throw new Error("App shell worker does not match its release manifest");
+async function fetchVerified(url, digest) {
+  const options = { cache: "reload", credentials: "same-origin", redirect: "error" };
+  let response = await fetch(url.href, options);
+  if (canStore(response) && await responseHash(response) === digest) return response;
+  // A CDN can still have the prior bytes at this URL immediately after deployment.
+  const retry = new URL(url);
+  retry.searchParams.set("arbor-sha256", digest);
+  response = await fetch(retry.href, options);
+  if (!canStore(response) || await responseHash(response) !== digest) {
+    throw new Error("App shell integrity check failed: " + url.pathname);
   }
+  return response;
+}
+
+function verifyWorkerRelease() {
+  return fetchVerified(new URL(self.location.href), self.ARBOR_SHELL_RELEASE.workerSha256);
 }
 
 function isOptionalWritingAsset(asset) {
@@ -67,15 +73,7 @@ function isOptionalWritingAsset(asset) {
 
 async function cacheShellAsset(cache, asset) {
   const url = new URL(asset.url, self.registration.scope);
-  const response = await fetch(url.href, {
-    cache: "reload",
-    credentials: "same-origin",
-    redirect: "error"
-  });
-  if (!canStore(response)) throw new Error("App shell request failed: " + asset.url);
-  if (await responseHash(response) !== asset.sha256) {
-    throw new Error("App shell integrity check failed: " + asset.url);
-  }
+  const response = await fetchVerified(url, asset.sha256);
   await cache.put(url.href, response.clone());
   return response;
 }

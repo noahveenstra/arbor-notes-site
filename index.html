@@ -34,7 +34,7 @@
   <link rel="preload" href="./vendor/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./fonts.css?v=arb-271-averia">
   <link rel="stylesheet" href="./styles.css?v=arb-276-formatting">
-  <link rel="stylesheet" href="./ui.css?v=arb-316">
+  <link rel="stylesheet" href="./ui.css?v=about-note-rail">
   <link rel="stylesheet" href="./arbor-view.css">
   <link rel="stylesheet" href="./settings.css?v=arb-315-glass-lab">
   <link rel="stylesheet" href="./pwa.css?v=arb-270-ui-scale">
@@ -58,7 +58,7 @@
   <script src="./note-sync.js?v=arb-287-newest-edit" data-required-global="ArborNoteSync" defer></script>
   <script src="./launch-library.js?v=arb-14-edit-journal" data-required-global="ArborLaunchLibrary" defer></script>
   <script type="module" src="./glass-material.mjs?v=arb-316"></script>
-  <script src="./app-bootstrap.js?v=arb-315-glass-lab" defer></script>
+  <script src="./app-bootstrap.js?v=about-note-rail" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -353,20 +353,39 @@
       <aside class="about-note-panel" id="about-note-panel" aria-labelledby="about-note-heading" aria-hidden="true" inert hidden>
         <header class="about-note-header">
           <h2 id="about-note-heading">About this Note</h2>
-        </header>
-        <div class="about-note-content">
           <div class="about-note-tabs" id="about-note-tabs" role="tablist" aria-label="Note details">
             <button id="about-tab-information" type="button" role="tab" aria-selected="true" aria-controls="about-information">Information</button>
-            <button id="about-tab-style" type="button" role="tab" aria-selected="false" aria-controls="about-style" tabindex="-1">Style</button>
             <button id="about-tab-formatting" type="button" role="tab" aria-selected="false" aria-controls="about-formatting" tabindex="-1">Formatting</button>
           </div>
+        </header>
+        <div class="about-note-content" id="about-note-content">
           <section id="about-information" class="about-note-section" role="tabpanel" aria-labelledby="about-tab-information">
+            <section class="about-note-ownership" aria-labelledby="about-ownership-heading">
+              <h3 id="about-ownership-heading">Ownership</h3>
+              <details id="about-ownership">
+                <summary>
+                  <svg id="about-ownership-lock" viewBox="0 0 20 20" aria-hidden="true"><rect x="4.5" y="8.5" width="11" height="8.5" rx="2"/><path d="M7 8.5V6a3 3 0 0 1 6 0v2.5"/></svg>
+                  <svg id="about-ownership-share" viewBox="0 0 20 20" aria-hidden="true" hidden><path d="M10 12V3m-3 3 3-3 3 3M6 8H4v9h12V8h-2"/></svg>
+                  <span id="about-ownership-label">Private</span>
+                  <svg class="about-ownership-chevron" viewBox="0 0 20 20" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg>
+                </summary>
+                <div class="about-sharing-options">
+                  <p id="about-sharing-copy"></p>
+                  <button class="about-note-action" id="about-share-button" type="button" aria-haspopup="dialog" aria-controls="shared-note-dialog" hidden>Sharing options</button>
+                </div>
+              </details>
+            </section>
             <dl class="about-note-metrics">
               <div><dt>Created</dt><dd id="about-created"></dd></div>
               <div><dt>Last Edited</dt><dd id="about-modified"></dd></div>
               <div><dt>Word Count</dt><dd id="about-word-count"></dd></div>
               <div><dt>Read Time</dt><dd id="about-read-time"></dd></div>
             </dl>
+            <section class="about-note-data-section" aria-labelledby="about-history-heading">
+              <h3 id="about-history-heading">History</h3>
+              <div id="about-history"></div>
+              <button class="about-note-action" id="about-history-more" type="button" aria-controls="about-history" aria-expanded="false" hidden>Show more</button>
+            </section>
             <section class="about-note-data-section" aria-labelledby="about-attachments-heading">
               <h3 id="about-attachments-heading">Attachments</h3>
               <div id="about-attachments"></div>
@@ -375,26 +394,6 @@
               <h3 id="about-location-heading">Location</h3>
               <div class="about-note-empty" id="about-location">No location is saved with this note.</div>
             </section>
-            <section class="about-note-data-section" aria-labelledby="about-history-heading">
-              <h3 id="about-history-heading">History</h3>
-              <div id="about-history"></div>
-            </section>
-          </section>
-          <section id="about-style" class="about-note-section" role="tabpanel" aria-labelledby="about-tab-style" hidden>
-            <fieldset class="about-style-field">
-              <legend>Header Font</legend>
-              <div class="about-font-options" id="about-header-font" role="radiogroup" aria-label="Header Font"></div>
-              <div class="about-font-options note-font-variants" id="about-header-font-variants" role="radiogroup" aria-label="Averia Serif Libre header variants" hidden></div>
-            </fieldset>
-            <fieldset class="about-style-field">
-              <legend>Body Font</legend>
-              <div class="about-font-options" id="about-body-font" role="radiogroup" aria-label="Body Font"></div>
-              <div class="about-font-options note-font-variants" id="about-body-font-variants" role="radiogroup" aria-label="Averia Serif Libre body variants" hidden></div>
-            </fieldset>
-            <div class="about-style-actions" id="about-style-actions" hidden>
-              <button class="about-make-default" id="about-make-default" type="button">Make default</button>
-              <button class="about-style-undo" id="about-style-undo" type="button">Undo</button>
-            </div>
           </section>
           <section id="about-formatting" class="about-note-section about-formatting" role="tabpanel" aria-labelledby="about-tab-formatting" hidden>
             <p class="about-formatting-hint" id="about-formatting-hint">Select text in the note to format it.</p>
@@ -409,6 +408,22 @@
             <h3 class="about-formatting-font" id="about-formatting-font-label">Averia Serif Libre</h3>
             <div class="about-font-options" id="about-formatting-font" role="radiogroup" aria-labelledby="about-formatting-font-label"></div>
             <button class="about-formatting-clear" type="button" data-inspector-format="clear" disabled>Clear Formatting</button>
+            <div class="about-note-fonts">
+              <fieldset class="about-style-field">
+                <legend>Header Font</legend>
+                <div class="about-font-options" id="about-header-font" role="radiogroup" aria-label="Header Font"></div>
+                <div class="about-font-options note-font-variants" id="about-header-font-variants" role="radiogroup" aria-label="Averia Serif Libre header variants" hidden></div>
+              </fieldset>
+              <fieldset class="about-style-field">
+                <legend>Body Font</legend>
+                <div class="about-font-options" id="about-body-font" role="radiogroup" aria-label="Body Font"></div>
+                <div class="about-font-options note-font-variants" id="about-body-font-variants" role="radiogroup" aria-label="Averia Serif Libre body variants" hidden></div>
+              </fieldset>
+              <div class="about-style-actions" id="about-style-actions" hidden>
+                <button class="about-make-default" id="about-make-default" type="button">Make default</button>
+                <button class="about-style-undo" id="about-style-undo" type="button">Undo</button>
+              </div>
+            </div>
           </section>
         </div>
       </aside>

@@ -58,6 +58,7 @@
   let noteVersionBurst;
   const noteVersionCaptures = new Map();
   const NOTE_VERSION_IDLE_MS = 30_000;
+  const ABOUT_HISTORY_PREVIEW_COUNT = 3;
   let noteVersionTimer;
   let noteVersionSyncTimer;
   let noteVersionView;
@@ -1679,9 +1680,25 @@
 
   function updateOwnerShareButton() {
     const button = $("note-share-button");
+    const alreadyPrepared = ownedShareRecord(state.selectedRecord);
     button.hidden = !sharedNoteSession() || !sharedDocumentID(state.selectedRecord)
-      || (isArchived(state.selectedRecord) && !ownedShareRecord(state.selectedRecord));
+      || (isArchived(state.selectedRecord) && !alreadyPrepared);
     button.disabled = Boolean(sharePreparingRecord);
+
+    const disclosure = $("about-ownership");
+    const noteId = state.selectedRecordName || "";
+    if (disclosure.dataset.noteId !== noteId) {
+      disclosure.open = false;
+      disclosure.dataset.noteId = noteId;
+    }
+    $("about-ownership-label").textContent = alreadyPrepared ? "Manage sharing" : "Private";
+    $("about-ownership-lock").toggleAttribute("hidden", alreadyPrepared);
+    $("about-ownership-share").toggleAttribute("hidden", !alreadyPrepared);
+    $("about-share-button").hidden = button.hidden;
+    $("about-share-button").disabled = button.disabled;
+    $("about-sharing-copy").textContent = button.hidden
+      ? (state.demo ? "Sign in to iCloud to share notes." : "Sharing is unavailable for this note.")
+      : "Invite people to view or edit, or publish a view-only link.";
   }
 
   function ownerForSession(account) {
@@ -3628,20 +3645,25 @@
     loadVisibleNoteVersions(noteId);
     const view = noteVersionView?.noteId === noteId ? noteVersionView : null;
     const rows = view?.entry?.rows || [];
+    const expanded = Boolean(view?.expanded);
     const latest = state.editor && state.selectedRecordName === noteId ? editorDraftParts() : null;
     const currentId = latest && rows.find(row => sameSyncDocument(latest, row))?.id;
-    const render = [noteId, view?.entry, view?.status, view?.loading, state.noteRevisions, currentId, Boolean(latest)];
+    const render = [noteId, view?.entry, view?.status, view?.loading, state.noteRevisions, currentId, Boolean(latest), expanded];
     if (noteVersionRender?.every((value, index) => value === render[index])) return;
     noteVersionRender = render;
 
     const focused = host.contains(document.activeElement) ? document.activeElement.dataset.versionId : "";
     host.replaceChildren();
     const legacy = noteRevisionStore ? noteRevisionStore.forNote(state.noteRevisions, noteId) : [];
+    const more = $("about-history-more");
+    more.hidden = rows.length <= ABOUT_HISTORY_PREVIEW_COUNT && !legacy.length;
+    more.setAttribute("aria-expanded", String(expanded));
+    more.textContent = expanded ? "Show less" : "Show more";
     const list = document.createElement("ol");
     list.className = "about-note-history";
     list.setAttribute("aria-label", "Note versions");
     let labelledCurrent = false;
-    for (const revision of rows) {
+    for (const revision of expanded ? rows : rows.slice(0, ABOUT_HISTORY_PREVIEW_COUNT)) {
       const item = document.createElement("li");
       const button = document.createElement("button");
       button.type = "button";
@@ -3681,11 +3703,11 @@
         (view?.loading ? "Loading versions…" : "Versions appear after a pause or a note switch."));
       if (!rows.length || view?.status || (view?.entry?.pendingScope && !state.demo)) host.appendChild(status);
     }
-    if (legacy.length) {
-      const earlier = document.createElement("details");
+    if (expanded && legacy.length) {
+      const earlier = document.createElement("div");
       earlier.className = "about-note-older-activity";
-      const summary = document.createElement("summary");
-      summary.textContent = "Earlier save activity";
+      const label = document.createElement("p");
+      label.textContent = "Earlier save activity";
       const events = document.createElement("ol");
       events.className = "about-note-history";
       for (const revision of legacy) {
@@ -3693,7 +3715,7 @@
         item.textContent = [noteRevisionStore.revisionAuthorLabel(revision), editorDate(new Date(revision.savedAt))].filter(Boolean).join(" · ");
         events.appendChild(item);
       }
-      earlier.append(summary, events);
+      earlier.append(label, events);
       host.appendChild(earlier);
     }
     if (focused) list.querySelector('[data-version-id="' + CSS.escape(focused) + '"]')?.focus();
@@ -3807,10 +3829,11 @@
     renderAboutPanel();
   }
 
-  const ABOUT_TABS = ["information", "style", "formatting"];
+  const ABOUT_TABS = ["information", "formatting"];
 
   function setAboutTab(name, moveFocus) {
     if (!ABOUT_TABS.includes(name)) return;
+    if (state.aboutActiveTab !== name) $("about-note-content").scrollTop = 0;
     state.aboutActiveTab = name;
     ABOUT_TABS.forEach(function (entry) {
       const selected = entry === name;
@@ -3838,6 +3861,8 @@
       panel.inert = false;
       panel.setAttribute("aria-hidden", "false");
       noteVersionView = null;
+      $("about-ownership").open = false;
+      $("about-note-content").scrollTop = 0;
       setAboutTab("information", false);
       renderAboutPanel();
       if (panel.hidden) return;
@@ -15535,6 +15560,12 @@
     setAboutTab("information", false);
     $("note-actions-button").addEventListener("click", function (event) {
       toggleAboutPanel(undefined, { focus: event.detail === 0 });
+    });
+    $("about-share-button").addEventListener("click", function () { void openOwnedSharing(); });
+    $("about-history-more").addEventListener("click", function () {
+      if (noteVersionView?.noteId !== state.selectedRecordName) return;
+      noteVersionView.expanded = !noteVersionView.expanded;
+      renderAboutHistory();
     });
     $("about-note-tabs").addEventListener("click", function (event) {
       const tab = event.target.closest('[role="tab"]');

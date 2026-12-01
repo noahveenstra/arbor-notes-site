@@ -1,8 +1,9 @@
-import { backdropLens, drawLens, sampleWorkspace } from "./glass-optics.mjs";
+import { backdropLens, drawLens, sampleWorkspace } from "./glass-optics.mjs?v=arb-307-glisse-engine";
 
 const surfaceSelector = ".note-tab-group, .note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover";
 const root = document.documentElement;
 const frame = document.getElementById("app-frame");
+const settings = document.getElementById("settings-modal");
 const reduced = matchMedia("(prefers-reduced-transparency: reduce)");
 const forced = matchMedia("(forced-colors: active)");
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -20,6 +21,66 @@ let pending = 0;
 let pressed = null;
 let scrollTimer = 0;
 const watched = new Set();
+let engine;
+let engineRequested = false;
+
+function loadGlisse() {
+  if (engineRequested) return;
+  engineRequested = true;
+  // Keep React off the workspace's critical path. Its only roots are the
+  // non-interactive glass layers, so it never owns an Arbor control.
+  import("./glisse-engine.mjs?v=1.0.1-19.2.7").then(module => {
+    engine = module;
+    schedule();
+  }).catch(() => {});
+}
+
+function mountGlisse(parent) {
+  const mount = document.createElement("div");
+  mount.className = "arbor-glisse-mount";
+  mount.setAttribute("aria-hidden", "true");
+  parent.append(mount);
+  return { mount, root: engine.createRoot(mount) };
+}
+
+function renderGlisse(face, material, lift) {
+  const style = {
+    "--lg-glass-depth": material.depth,
+    "--lg-glass-bend": material.bend,
+    "--lg-glass-dispersion": material.dispersion,
+    "--lg-glass-zoom": material.zoom + .16 * lift,
+    "--lg-blur": material.blur + "px",
+    "--lg-saturate": material.saturation / 100,
+    "--lg-rim-shine": material.rim / 100,
+  };
+  face.root.render(engine.createElement(engine.Glass, { className: "arbor-glisse-face", style }));
+}
+
+function removeGlisse(face) {
+  if (!face) return;
+  face.root.unmount();
+  face.mount.remove();
+}
+
+function mountBackdrop(parent) {
+  const image = document.createElement("img");
+  image.alt = "";
+  image.className = "arbor-glisse-source";
+  image.setAttribute("aria-hidden", "true");
+  image.setAttribute("data-glisse-backdrop", "");
+  parent.append(image);
+  return image;
+}
+
+function updateBackdrop(image, canvas) {
+  // Glisse can cache a still image's texture. A live canvas would redraw
+  // and upload every tab and menu on every frame, even when nothing moved.
+  const url = canvas.toDataURL();
+  if (image.src !== url) image.src = url;
+}
+
+const backing = document.createElement("canvas");
+const backingPen = backing.getContext("2d");
 
 function readMaterial() {
   const style = getComputedStyle(root);
@@ -52,8 +113,17 @@ function schedule() {
 }
 
 const sizes = new ResizeObserver(schedule);
+const inView = new WeakSet();
+const clips = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    if (entry.intersectionRatio >= .99) inView.add(entry.target);
+    else inView.delete(entry.target);
+  }
+  schedule();
+}, { threshold: .99 });
 const state = new MutationObserver(schedule);
 state.observe(root, { attributes: true, attributeFilter: ["data-theme", "data-accent", "data-ui-scale"] });
+state.observe(settings, { attributes: true, attributeFilter: ["hidden"] });
 const tabs = document.getElementById("note-tab-strip");
 const tabChanges = new MutationObserver(changes => {
   if (changes.some(change => [...change.addedNodes, ...change.removedNodes].some(node => node instanceof HTMLElement && node.matches(".note-tab-group, .note-tab-track, .note-tab-list")))) schedule();
@@ -68,7 +138,8 @@ function unmount(surface) {
   if (!record) return;
   surface.removeAttribute("data-glass-optics");
   surface.style.removeProperty("--glass-optical-filter");
-  record.canvas?.remove();
+  removeGlisse(record.face);
+  record.plate?.remove();
   records.delete(surface);
 }
 
@@ -93,14 +164,35 @@ function applyCanvas(surface, shape, box, material, lift, record) {
   const source = sampleWorkspace(scene, box, width, height, surfaceSelector);
   if (!source) return;
   if (!record.canvas) {
+    record.plate = document.createElement("span");
+    record.plate.className = "glass-optical-plate";
+    record.plate.setAttribute("aria-hidden", "true");
     record.canvas = document.createElement("canvas");
-    record.canvas.className = "glass-optical-plate";
-    record.canvas.setAttribute("aria-hidden", "true");
-    surface.append(record.canvas);
+    record.plate.append(record.canvas);
+    surface.append(record.plate);
   }
-  const style = getComputedStyle(surface);
-  drawLens(record.canvas, source, { x: 0, y: 0, width, height }, radius, material, lift, style.backgroundColor);
-  record.canvas.style.translate = "0 " + surface.scrollTop + "px";
+  record.plate.style.insetBlockStart = surface.scrollTop + "px";
+  if (engine && backingPen && inView.has(surface)) {
+    if (!record.source) {
+      record.source = mountBackdrop(record.plate);
+      record.face = mountGlisse(record.plate);
+    }
+    if (backing.width !== width) backing.width = width;
+    if (backing.height !== height) backing.height = height;
+    backingPen.putImageData(source, 0, 0);
+    updateBackdrop(record.source, backing);
+    renderGlisse(record.face, material, lift);
+  } else if (record.face) {
+    removeGlisse(record.face);
+    record.face = null;
+    record.source.remove();
+    record.source = null;
+  }
+  if (!record.face?.mount.querySelector('.lg-glass[data-drawn="whole"]')) {
+    drawLens(record.canvas, source, { x: 0, y: 0, width, height }, radius, material, lift);
+  }
+  surface.style.removeProperty("--glass-optical-filter");
+  record.filter = null;
   surface.dataset.glassOptics = "canvas";
 }
 
@@ -112,6 +204,7 @@ function refresh() {
   for (const surface of watched) {
     if (surfaces.has(surface)) continue;
     sizes.unobserve(surface);
+    clips.unobserve(surface);
     watched.delete(surface);
     unmount(surface);
   }
@@ -119,6 +212,7 @@ function refresh() {
     if (!watched.has(surface)) {
       watched.add(surface);
       sizes.observe(surface);
+      clips.observe(surface);
       if (!surface.matches(".note-tab-group")) {
         state.observe(surface, { attributes: true, attributeFilter: ["hidden", "class"] });
       }
@@ -134,11 +228,16 @@ function refresh() {
       unmount(surface);
       continue;
     }
+    if (!settings.hidden && !settings.contains(surface)) {
+      unmount(surface);
+      continue;
+    }
     const shape = { width, height, radius: radiusOf(surface, width, height) };
     const lift = surface === pressed && !reducedMotion.matches ? 1 : 0;
     const record = records.get(surface) || {};
     records.set(surface, record);
-    if (nativeBackdrop) applyBackdrop(surface, shape, material, lift, record);
+    loadGlisse();
+    if (!engine && nativeBackdrop) applyBackdrop(surface, shape, material, lift, record);
     else applyCanvas(surface, shape, box, material, lift, record);
   }
 
@@ -196,6 +295,8 @@ function wireLensPreview() {
   const artwork = stage.querySelector(".settings-lens-backdrop");
   const lens = stage.querySelector(".settings-lens-control");
   const canvas = lens.querySelector("canvas");
+  let backdrop;
+  let face;
   let source;
   let size = 0;
   let x = 0;
@@ -223,8 +324,14 @@ function wireLensPreview() {
   function draw(material) {
     const width = stage.clientWidth;
     const height = stage.clientHeight;
-    if (!width || !height) return;
-    if (!source || source.width !== width || source.height !== height) source = drawPreviewArtwork(artwork, width, height);
+    if (!width || !height) {
+      removeGlisse(face);
+      face = null;
+      canvas.hidden = true;
+      return;
+    }
+    const resized = !source || source.width !== width || source.height !== height;
+    if (resized) source = drawPreviewArtwork(artwork, width, height);
     if (!source) return;
     size = Math.min(material.size, width - 18, height - 18);
     move(x, y);
@@ -239,11 +346,28 @@ function wireLensPreview() {
     const to = grab && !reducedMotion.matches ? 1 : 0;
     lift = Math.abs(to - lift) < .01 || reducedMotion.matches ? to : lift + (to - lift) * .18;
     if (reduced.matches || forced.matches || material.frost >= 100) {
+      removeGlisse(face);
+      face = null;
       canvas.hidden = true;
-    } else {
+      return;
+    }
+    loadGlisse();
+    // A settings scroller can clip the entire backdrop when this panel
+    // first opens. Mount once the lens and its backing are in view.
+    if (engine && inView.has(lens)) {
+      if (!backdrop) {
+        backdrop = mountBackdrop(stage);
+        updateBackdrop(backdrop, artwork);
+      } else if (resized) updateBackdrop(backdrop, artwork);
+      face ??= mountGlisse(lens);
+      renderGlisse(face, material, lift);
+    } else if (face) {
+      removeGlisse(face);
+      face = null;
+    }
+    if (!face?.mount.querySelector('.lg-glass[data-drawn="whole"]')) {
       canvas.hidden = false;
-      drawLens(canvas, source, { x: left, y: top, width: size, height: size }, size / 2, material, lift,
-        getComputedStyle(lens).backgroundColor);
+      drawLens(canvas, source, { x: left, y: top, width: size, height: size }, size / 2, material, lift);
     }
     if (lift !== to) {
       // Only animate this small, explicit backdrop while the lens is lifting.
@@ -282,13 +406,14 @@ function wireLensPreview() {
     redraw();
   });
   sizes.observe(stage);
+  clips.observe(lens);
   return { redraw };
 }
 
 const preview = wireLensPreview();
 document.addEventListener("arbor:glass-material", schedule);
 document.addEventListener("scroll", event => {
-  if (!nativeBackdrop) {
+  if (engine || !nativeBackdrop) {
     clearTimeout(scrollTimer);
     scrollTimer = setTimeout(schedule, 72);
   } else if (event.target instanceof Element && event.target.closest(".note-tab-track")) schedule();

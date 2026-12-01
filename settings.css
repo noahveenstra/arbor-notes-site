@@ -370,18 +370,16 @@ body.settings-open { overflow: hidden; }
   pointer-events: none;
 }
 .settings-lens-control {
+  --glass-preview-coat: color-mix(in srgb, rgb(255 255 255 / var(--glass-setting-frost, 3%)), var(--workspace-accent) calc(var(--glass-setting-tint, 12%) / 4));
   position: absolute;
   inset: 0 auto auto 0;
   border-radius: 50%;
   overflow: hidden;
-  background: color-mix(in srgb, rgb(255 255 255 / var(--glass-setting-frost, 3%)), var(--workspace-accent) calc(var(--glass-setting-tint, 12%) / 4));
+  background: var(--glass-preview-coat);
   box-shadow: 0 3px 16px rgb(0 0 0 / var(--glass-setting-shadow, 28%));
   cursor: grab;
   touch-action: none;
   transition: scale .45s cubic-bezier(.3, 1.4, .5, 1);
-}
-.settings-lens-control canvas {
-  filter: blur(var(--glass-setting-blur, 0px)) saturate(var(--glass-setting-saturation, 100%));
 }
 .settings-lens-control::after {
   position: absolute;
@@ -390,6 +388,11 @@ body.settings-open { overflow: hidden; }
   content: "";
   pointer-events: none;
 }
+.settings-lens-control:has(> canvas:not([hidden])):not(:has(.arbor-glisse-face[data-drawn="whole"]))::after {
+  background-color: var(--glass-preview-coat);
+}
+.settings-lens-control .arbor-glisse-face { --lg-glass: var(--glass-preview-coat); }
+.settings-lens-control:has(.arbor-glisse-face[data-drawn="whole"]) > canvas { visibility: hidden; }
 .settings-lens-control[data-held] { cursor: grabbing; scale: 1.06; }
 @media (prefers-reduced-motion: reduce) {
   .settings-lens-control[data-held] { scale: 1; }

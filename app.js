@@ -3709,7 +3709,7 @@
     for (const input of $("settings-glass-controls").querySelectorAll('input[type="range"]')) {
       const value = material[input.name];
       const formatted = glassValue(input.name, value);
-      input.value = value;
+      if (input.valueAsNumber !== value) input.value = value;
       input.setAttribute("aria-valuetext", formatted);
       input.labels[0].querySelector("output").value = formatted;
     }

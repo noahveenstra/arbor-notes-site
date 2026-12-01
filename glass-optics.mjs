@@ -36,8 +36,8 @@ export function lensField(width, height, radius, material, lift = 0) {
     return {
       x: halfWidth + dx / zoom - outX * pull,
       y: halfHeight + dy / zoom - outY * pull,
-      splitX: outX * pull * material.dispersion,
-      splitY: outY * pull * material.dispersion,
+      splitX: outX * pull * material.dispersion * .2,
+      splitY: outY * pull * material.dispersion * .2,
       outX, outY, edge,
     };
   };
@@ -107,18 +107,36 @@ function makeCanvas(width, height) {
   return canvas;
 }
 
-// Draws an explicit local backdrop through the lens. The glass samples seven
-// positions along the bend, with different weights for red, green and blue.
-export function drawLens(canvas, source, bounds, radius, material, lift, tint) {
+function blurBackdrop(pixels, width, height, radius) {
+  const scratch = new Uint8ClampedArray(pixels.length);
+  const span = radius * 2 + 1;
+  function pass(input, output, lines, length, step, lineStep) {
+    for (let line = 0; line < lines; line++) {
+      for (let channel = 0; channel < 3; channel++) {
+        const start = line * lineStep + channel;
+        let total = 0;
+        for (let offset = -radius; offset <= radius; offset++) {
+          total += input[start + clamp(offset, 0, length - 1) * step];
+        }
+        for (let offset = 0; offset < length; offset++) {
+          output[start + offset * step] = total / span;
+          total += input[start + Math.min(offset + radius + 1, length - 1) * step];
+          total -= input[start + Math.max(offset - radius, 0) * step];
+        }
+      }
+    }
+  }
+  pass(pixels, scratch, height, width, 4, width * 4);
+  pass(scratch, pixels, width, height, width * 4, 4);
+}
+
+// The backdrop samples seven positions along the bend, with different
+// weights for red, green and blue.
+function refract(pen, source, bounds, radius, material, lift, columns, rows, density) {
   const { x, y, width, height } = bounds;
-  const density = Math.min(1.25, 220 / Math.max(width, height));
-  const columns = Math.max(1, Math.round(width * density));
-  const rows = Math.max(1, Math.round(height * density));
-  if (canvas.width !== columns) canvas.width = columns;
-  if (canvas.height !== rows) canvas.height = rows;
-  const pen = canvas.getContext("2d");
-  if (!pen) return;
   const output = pen.createImageData(columns, rows);
+  const rimLight = new Float32Array(columns * rows);
+  const blur = Math.round(material.blur * density * 1.5);
   const sample = lensField(width, height, radius, material, lift);
   const sourcePixel = (px, py, channel) => {
     const sx = clamp(px, 0, source.width - 1);
@@ -142,7 +160,7 @@ export function drawLens(canvas, source, bounds, radius, material, lift, tint) {
     for (let col = 0; col < columns; col++) {
       const ray = sample((col + .5) / density, (row + .5) / density);
       const index = (row * columns + col) * 4;
-      if (ray.edge >= .7) continue;
+      if (ray.edge >= .7 && !blur) continue;
       const dx = ray.splitX;
       const dy = ray.splitY;
       const at = (amount, channel) => sourcePixel(x + ray.x + dx * amount, y + ray.y + dy * amount, channel);
@@ -156,20 +174,50 @@ export function drawLens(canvas, source, bounds, radius, material, lift, tint) {
       }
       const facing = ray.outX * lightX + ray.outY * lightY;
       const rim = clamp(1 + ray.edge / 1.25, 0, 1) ** 2;
-      const lit = clamp(shine * (.22 + .62 * Math.max(facing, -.55 * facing)) * rim, 0, 1);
-      output.data[index] = red * (1 - lit) + 255 * lit;
-      output.data[index + 1] = green * (1 - lit) + 255 * lit;
-      output.data[index + 2] = blue * (1 - lit) + 255 * lit;
+      rimLight[index / 4] = clamp(shine * (.22 + .62 * Math.max(facing, -.55 * facing)) * rim, 0, 1);
+      output.data[index] = red;
+      output.data[index + 1] = green;
+      output.data[index + 2] = blue;
       output.data[index + 3] = clamp(.7 - ray.edge, 0, 1) * 255;
     }
   }
-  pen.putImageData(output, 0, 0);
-  if (tint) {
-    pen.globalCompositeOperation = "source-atop";
-    pen.fillStyle = tint;
-    pen.fillRect(0, 0, columns, rows);
-    pen.globalCompositeOperation = "source-over";
+  if (blur) blurBackdrop(output.data, columns, rows, blur);
+  return { pixels: output.data, rimLight };
+}
+
+const sampleCache = new WeakMap();
+
+// Apply saturation to the sampled backdrop before adding the rim. Keep the
+// tinted finish in CSS above the pixels, as it is for a native backdrop.
+export function drawLens(canvas, source, bounds, radius, material, lift) {
+  const { x, y, width, height } = bounds;
+  const density = Math.min(1.25, 220 / Math.max(width, height));
+  const columns = Math.max(1, Math.round(width * density));
+  const rows = Math.max(1, Math.round(height * density));
+  if (canvas.width !== columns) canvas.width = columns;
+  if (canvas.height !== rows) canvas.height = rows;
+  const pen = canvas.getContext("2d");
+  if (!pen) return;
+  const key = [x, y, width, height, radius, material.depth, material.bend, material.dispersion,
+    material.zoom, material.rim, material.angle, material.blur, lift].join("/");
+  let cached = sampleCache.get(canvas);
+  if (cached?.source !== source || cached.key !== key) {
+    cached = { source, key, ...refract(pen, source, bounds, radius, material, lift, columns, rows, density) };
+    sampleCache.set(canvas, cached);
   }
+  const { pixels, rimLight } = cached;
+  const output = pen.createImageData(columns, rows);
+  const saturation = material.saturation / 100;
+  for (let index = 0; index < pixels.length; index += 4) {
+    const grey = .213 * pixels[index] + .715 * pixels[index + 1] + .072 * pixels[index + 2];
+    const lit = rimLight[index / 4];
+    for (let channel = 0; channel < 3; channel++) {
+      const color = clamp(grey + (pixels[index + channel] - grey) * saturation, 0, 255);
+      output.data[index + channel] = color * (1 - lit) + 255 * lit;
+    }
+    output.data[index + 3] = pixels[index + 3];
+  }
+  pen.putImageData(output, 0, 0);
 }
 
 // Draw just the part of the workspace behind the glass on engines without

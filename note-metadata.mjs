@@ -1,7 +1,16 @@
 const NOTE_METADATA_FIELDS = Object.freeze({
   CD_CapturedNote: new Set(["folderID", "archivedAt"]),
-  ArborNote: new Set(["relativePath", "modifiedAt", "lastModifiedDeviceID", "lastModifiedDeviceName"])
+  ArborNote: new Set(["relativePath", "archivedAt", "modifiedAt", "lastModifiedDeviceID", "lastModifiedDeviceName"])
 });
+
+export function noteArchiveChanges(recordType, path, archivedAt) {
+  const changes = { archivedAt: { value: archivedAt } };
+  if (recordType === "ArborNote") {
+    const originalPath = path.replace(/^Archive\//i, "");
+    changes.relativePath = { value: archivedAt === null ? originalPath : "Archive/" + originalPath };
+  }
+  return changes;
+}
 
 function fieldKey(recordType, name) {
   return recordType === "CD_CapturedNote" ? "CD_" + name : name;

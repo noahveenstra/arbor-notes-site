@@ -13249,9 +13249,10 @@
       affectedNotes.forEach(function (note) {
         const filename = note.path.split("/").pop();
         const archivedName = archivePaths.get(note.recordName) || filename;
-        const fields = ["relativePath", "modifiedAt", "lastModifiedDeviceID", "lastModifiedDeviceName"];
+        const fields = ["relativePath", "archivedAt", "modifiedAt", "lastModifiedDeviceID", "lastModifiedDeviceName"];
         updates.push({ record: folderPatchRecord(note.record, fields, {
-          relativePath: "Archive/" + archivedName.split("/").pop(), modifiedAt: new Date(),
+          relativePath: "Archive/" + archivedName.split("/").pop(),
+          archivedAt: fieldValue(note.record, "archivedAt") || new Date(), modifiedAt: new Date(),
           lastModifiedDeviceID: state.deviceID, lastModifiedDeviceName: "Arbor Web"
         }), beforeRecord: cloneRecord(note.record), fields: fields });
       });
@@ -13320,7 +13321,6 @@
     const name = typeof recordName === "string" ? recordName : (state.selectedRecordName || state.listCursor);
     let note = state.notes.find(function (item) { return item.recordName === name; });
     const session = operationContext ? operationContext.session : state.accountSession;
-    const nativeSchema = operationContext ? operationContext.nativeSchema : state.nativeSchema;
     const isCurrent = function () {
       return operationContext ? noteSelectionBatchContextCurrent(operationContext) : accountSessionCurrent(session);
     };
@@ -13328,21 +13328,16 @@
       return { ok: false, error: "The note is no longer available in this account." };
     }
     const navigationBefore = navigationSnapshot();
-    const fields = nativeSchema ? ["archivedAt"] : ["relativePath"];
-    const beforePatch = patchForRecord(note.record, fields);
     try {
       if (!operationContext) await flushSave();
       if (!isCurrent()) return { ok: false, error: "The account or source collection changed before archiving finished." };
       if (state.dirty) return { ok: false, error: "Your latest edit is still on this browser. Sync it before archiving this note." };
       note = state.notes.find(function (item) { return item.recordName === name; });
       if (!note) return { ok: false, error: "The note is no longer available in this account." };
-      let saved;
-      if (nativeSchema) {
-        saved = await updateNoteMetadata(name, { archivedAt: field(new Date()) }, operationContext);
-      } else {
-        const path = "Archive/" + note.path.replace(/^Archive\//i, "");
-        saved = await updateNoteMetadata(name, { relativePath: field(path) }, operationContext);
-      }
+      const changes = noteMetadata.noteArchiveChanges(note.record.recordType, note.path, Date.now());
+      const fields = Object.keys(changes);
+      const beforePatch = patchForRecord(note.record, fields);
+      const saved = await updateNoteMetadata(name, changes, operationContext);
       if (!isCurrent()) return { ok: false, error: "The account or source collection changed before archiving finished." };
       closeNoteActions();
       if (state.listCursor === name) state.listCursor = null;
@@ -13497,8 +13492,8 @@
       isCurrent: isCurrent,
       wait: function (delay) { return new Promise(function (resolve) { window.setTimeout(resolve, delay); }); }
     };
-    const fields = batch.nativeSchema ? ["archivedAt"] : ["relativePath"];
-    const archivedAt = field(Date.now());
+    const fields = batch.nativeSchema ? ["archivedAt"] : ["archivedAt", "relativePath"];
+    const archivedAt = Date.now();
     const navigationBefore = navigationSnapshot();
     const results = [];
     const confirmed = [];
@@ -13515,9 +13510,7 @@
             continue;
           }
           if (noteEditInProgress(recordName)) throw new Error("Sync the open edit before archiving this note.");
-          const changes = batch.nativeSchema
-            ? { archivedAt: archivedAt }
-            : { relativePath: field("Archive/" + recordPath(record)) };
+          const changes = noteMetadata.noteArchiveChanges(record.recordType, recordPath(record), archivedAt);
           operations.push(noteMetadata.createNoteMetadataUpdate(record, changes));
           before.set(recordName, record);
         } catch (error) {
@@ -13819,17 +13812,16 @@
     if (!note || !isArchived(note.record) || !state.database) return;
     const context = captureNoteMetadataContext();
     const navigationBefore = navigationSnapshot();
-    const fields = context.nativeSchema ? ["archivedAt"] : ["relativePath"];
-    const beforePatch = patchForRecord(note.record, fields);
     try {
       await flushSave();
       if (!noteMetadataContextCurrent(context)) return;
       if (state.dirty) throw new Error("Your latest edit is still on this browser. Sync it before restoring this note.");
       note = state.notes.find(function (item) { return item.recordName === name; });
       if (!note || !isArchived(note.record)) return;
-      const saved = context.nativeSchema
-        ? await updateNoteMetadata(name, { archivedAt: field(null) }, context)
-        : await updateNoteMetadata(name, { relativePath: field(note.path.replace(/^Archive\//i, "")) }, context);
+      const changes = noteMetadata.noteArchiveChanges(note.record.recordType, note.path, null);
+      const fields = Object.keys(changes);
+      const beforePatch = patchForRecord(note.record, fields);
+      const saved = await updateNoteMetadata(name, changes, context);
       if (!noteMetadataContextCurrent(context)) return;
       closeNoteActions();
       if (state.listCursor === name) state.listCursor = null;

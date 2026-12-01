@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.apple-cloudkit.com 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://api.apple-cloudkit.com https://feedbackws.apple-cloudkit.com https://feedbackws.icloud.com https://feedbackws.icloud.com.cn; worker-src 'self' blob:; media-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.apple-cloudkit.com 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://*.icloud-content.com https://api.apple-cloudkit.com https://feedbackws.apple-cloudkit.com https://feedbackws.icloud.com https://feedbackws.icloud.com.cn; worker-src 'self' blob:; media-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
   <meta id="theme-color-light" name="theme-color" content="#ececec" media="(prefers-color-scheme: light)">
   <meta id="theme-color-dark" name="theme-color" content="#141414" media="(prefers-color-scheme: dark)">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -233,6 +233,11 @@
           <span>Search</span>
         </button>
 
+        <button class="all-notes-link nav-row" id="shared-note-open" type="button" aria-haspopup="dialog" aria-controls="shared-note-dialog" hidden>
+          <svg class="search-nav-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M8 12l4-4m-6.5 6.5-1 1a3 3 0 0 1-4.2-4.2l3.2-3.2a3 3 0 0 1 4.2 0m4.6 3.8a3 3 0 0 0 4.2 0l3.2-3.2a3 3 0 0 0-4.2-4.2l-1 1" transform="translate(1.5 1.5) scale(.85)"/></svg>
+          <span>Open shared note</span>
+        </button>
+
         <button class="all-notes-link nav-row" id="arbors-beta-launch" type="button" aria-controls="arbors-workspace" title="Arbors Beta" hidden>
           <svg class="search-nav-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4m0 8 5-4m-5 2L5 6"/><circle cx="10" cy="4" r="1.3"/><circle cx="15" cy="8" r="1.3"/><circle cx="5" cy="6" r="1.3"/></svg>
           <span>Arbors <small class="arbors-beta-label">Beta</small></span>
@@ -319,6 +324,7 @@
           <button class="back-button back-to-list" id="back-to-list-button" type="button" aria-label="Back to notes">‹</button>
           <button class="arbors-beta-return" id="arbors-beta-return" type="button" hidden>Return to Arbor</button>
           <div class="editor-date" id="modified-at" tabindex="0" aria-label="Note dates" title="Hover to show creation date"></div>
+          <button class="note-actions-button" id="note-share-button" type="button" aria-label="Share note" title="Share note" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 12V3m-3 3 3-3 3 3M6 8H4v9h12V8h-2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           <button class="note-actions-button" id="note-actions-button" type="button" aria-label="About this note" title="About this note" aria-controls="about-note-panel" aria-expanded="false"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.75" y="2.75" width="14.5" height="14.5" rx="2.25"></rect><rect x="12" y="4.5" width="3.4" height="11" rx="1.2" fill="currentColor" stroke="none"></rect></svg></button>
         </header>
         <div class="editor-scroll">
@@ -461,6 +467,37 @@
     <div class="correction-options" id="correction-options"></div>
     <span class="shortcut-visually-hidden" id="correction-announcement" aria-live="polite" aria-atomic="true"></span>
   </div>
+  <dialog class="folder-dialog folder-create-dialog shared-note-dialog" id="shared-note-dialog" aria-labelledby="shared-note-heading">
+    <form id="shared-note-form">
+      <h2 id="shared-note-heading">Open shared note</h2>
+      <div id="shared-note-input-row">
+        <label for="shared-note-url">iCloud invitation link</label>
+        <input id="shared-note-url" type="url" required autocomplete="off" spellcheck="false" enterkeyhint="go">
+      </div>
+      <p id="shared-note-status" class="shared-note-status" role="status"></p>
+      <section id="shared-note-preview" aria-labelledby="shared-note-title" hidden>
+        <h3 id="shared-note-title"></h3>
+        <div class="shared-note-surface">
+          <article id="shared-note-body" class="shared-note-body"></article>
+          <div id="shared-note-cursors" class="shared-note-cursors" aria-hidden="true"></div>
+        </div>
+      </section>
+      <div class="shared-note-view-actions" id="shared-note-view-actions" hidden>
+        <p class="shared-note-status">Anyone with the link can view the published snapshot after signing in. Publish again to share newer edits.</p>
+        <div class="folder-create-actions">
+          <button class="folder-dialog-cancel" id="shared-note-publish-view" type="button">Publish view-only snapshot</button>
+          <button class="folder-dialog-cancel" id="shared-note-get-view-link" type="button" hidden>Get view-only link</button>
+        </div>
+      </div>
+      <div class="folder-create-actions">
+        <button class="folder-dialog-cancel" id="shared-note-close" type="button">Close</button>
+        <button class="dialog-submit" id="shared-note-submit" type="submit">Open note</button>
+        <button class="dialog-submit" id="shared-note-refresh" type="button" hidden>Refresh</button>
+        <button class="dialog-submit" id="shared-note-invite" type="button" hidden>Invite people</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog class="folder-dialog folder-create-dialog" id="folder-create-dialog" aria-labelledby="folder-create-title" aria-describedby="folder-create-location">
     <form id="folder-create-form" method="dialog">
       <h2 id="folder-create-title">New Folder</h2>

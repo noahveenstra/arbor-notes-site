@@ -29,6 +29,16 @@
   const $ = function (id) { return document.getElementById(id); };
   const savedNoteTabs = loadPreference("arbor.web.open-tabs.v1", { recordNames: [], activeRecordName: "" });
   const frame = $("app-frame");
+  let sharedNoteDialog;
+  let pendingSharedInvite = readSharedInvite();
+  let sharedInviteLoad = 0;
+  let sharedOwnerPromise;
+  let sharedOwnerSession;
+  let ownedRootsKey = "";
+  let ownedRoots = new Set();
+  let ownerRefreshAt = 0;
+  let sharePreparingRecord = "";
+
   const defaultLayout = { sidebarWidth: 195, listWidth: 340, sidebarCollapsed: false };
   const overlayNavigation = window.matchMedia("(max-width: 899px)");
   const ARBORS_BETA_PREFIX = "arbor.web.arbors-beta.v1.";
@@ -545,6 +555,9 @@
   }
 
   function discardInMemoryLibrary() {
+    resetSharedNote();
+    sharedOwnerPromise = sharedOwnerSession = null;
+    ownerRefreshAt = 0;
     arborsOptInScope = "";
     arborsBeta?.reset();
     stopSavedArborSync();
@@ -632,6 +645,7 @@
   }
 
   function resetSignedOutAccount() {
+    pendingSharedInvite = "";
     stopAppearanceSync();
     const session = ++state.accountSession;
     cancelFolderNameRequest?.();
@@ -1570,11 +1584,209 @@
     frame.hidden = true;
   }
 
+  // Keep invite secrets in this tab's memory after handling the link.
+  function readSharedInvite() {
+    if (!window.location.hash.startsWith("#share=")) return "";
+    const url = new URL(window.location.href);
+    const link = new URLSearchParams(url.hash.slice(1)).get("share") || "";
+    url.hash = "";
+    window.history.replaceState(window.history.state, "", url);
+    return link.length <= 2048 ? link : "";
+  }
+
+  function sharedNoteSession() {
+    if (demoMode || !state.database || !state.container || !state.user || !state.connectionUserID
+        || state.accountCacheSuspended || frame.hidden
+        || config.environment !== "production" || config.containerIdentifier !== "iCloud.com.noahveenstra.arbor") return null;
+    return {
+      container: state.container,
+      id: state.accountSession,
+      accountID: state.connectionUserID,
+      displayName: state.accountSettings.name,
+      transport: state.arborCloudKitTransport,
+      apiToken: config.apiToken,
+    };
+  }
+
+  function resetSharedNote() {
+    sharedInviteLoad += 1;
+    if (sharedNoteDialog) sharedNoteDialog.close();
+  }
+
+  async function openSharedNoteDialog(invite = "") {
+    const session = sharedNoteSession();
+    if (!session) return;
+    const generation = ++sharedInviteLoad;
+    try {
+      const { createSharedNoteDialog } = await import("./shared-note-dialog.mjs");
+      if (generation !== sharedInviteLoad || sharedNoteSession()?.id !== session.id) return;
+      sharedNoteDialog ||= createSharedNoteDialog({ currentSession: sharedNoteSession, markdownHTML });
+      sharedNoteDialog.open(invite);
+    } catch (_) {
+      if (generation === sharedInviteLoad) showToast("Arbor couldn’t open the sharing panel.", true);
+    }
+  }
+
+  function ownerRootKey(accountID) {
+    return accountID ? "arbor.web.outbox.shared-owner.v1." + encodeURIComponent(accountID) : "";
+  }
+
+  function sharedDocumentID(record) {
+    const value = noteUUID(record).toLowerCase();
+    return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(value) ? value : "";
+  }
+
+  function loadOwnedRoots(reset) {
+    const key = ownerRootKey(state.connectionUserID);
+    if (!reset && key === ownedRootsKey) return ownedRoots;
+    ownedRootsKey = key;
+    const values = key ? loadPreference(key, []) : [];
+    ownedRoots = new Set(Array.isArray(values) ? values.filter(value => typeof value === "string") : []);
+    return ownedRoots;
+  }
+
+  function ownedShareRecord(record) {
+    return Boolean(record && loadOwnedRoots().has(sharedDocumentID(record)));
+  }
+
+  function rememberOwnedRoot(noteID) {
+    const known = loadOwnedRoots();
+    if (known.has(noteID)) return false;
+    known.add(noteID);
+    if (ownedRootsKey) {
+      try { window.localStorage.setItem(ownedRootsKey, JSON.stringify([...known])); } catch (_) {}
+    }
+    return true;
+  }
+
+  function showOwnedShareState(note) {
+    const recordName = note.recordName;
+    const panel = document.createElement("div");
+    panel.className = "editor-load-state";
+    const message = document.createElement("p");
+    message.textContent = "This note opens in the shared editor.";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "editor-retry-button";
+    button.textContent = "Open shared editor";
+    button.disabled = !sharedNoteSession();
+    button.addEventListener("click", () => {
+      if (state.selectedRecordName === recordName) void openOwnedSharing();
+    });
+    panel.append(message, button);
+    $("rich-editor").replaceChildren(panel);
+  }
+
+  function updateOwnerShareButton() {
+    const button = $("note-share-button");
+    button.hidden = !sharedNoteSession() || !sharedDocumentID(state.selectedRecord)
+      || (isArchived(state.selectedRecord) && !ownedShareRecord(state.selectedRecord));
+    button.disabled = Boolean(sharePreparingRecord);
+  }
+
+  function ownerForSession(account) {
+    if (!sharedOwnerPromise || sharedOwnerSession !== account.id) {
+      sharedOwnerSession = account.id;
+      sharedOwnerPromise = import("./cloudkit-share-owner.mjs").then(({ createWebShareOwner }) => {
+        if (sharedNoteSession()?.id !== account.id || !account.transport?.hasToken()) throw new Error("Sign in to iCloud to share this note.");
+        const client = new window.ArborCloudKitWebServices.CloudKitEncryptedWebServices({
+          containerIdentifier: config.containerIdentifier,
+          environment: config.environment,
+          apiToken: account.apiToken,
+          authTokenStore: account.transport.authTokenStore,
+          fetchImpl: account.transport.fetch,
+        });
+        return createWebShareOwner({
+          client, accountID: account.accountID, privateDatabase: account.container.privateCloudDatabase,
+          currentSession: () => sharedNoteSession()?.id === account.id,
+        });
+      }).catch(error => {
+        if (sharedOwnerSession === account.id) sharedOwnerPromise = null;
+        throw error;
+      });
+    }
+    return sharedOwnerPromise;
+  }
+
+  async function refreshOwnedShares() {
+    const account = sharedNoteSession();
+    if (!account || browserOffline() || Date.now() - ownerRefreshAt < 15_000) return;
+    ownerRefreshAt = Date.now();
+    try {
+      const owner = await ownerForSession(account);
+      const roots = await owner.listRoots();
+      if (sharedNoteSession()?.id !== account.id) return;
+      const selected = sharedDocumentID(state.selectedRecord);
+      const previouslyOwned = ownedShareRecord(state.selectedRecord);
+      for (const id of roots) rememberOwnedRoot(id);
+      if (!previouslyOwned && roots.has(selected) && !sharePreparingRecord) {
+        if (state.dirty) persistCurrentDraft();
+        const note = state.notes.find(item => item.recordName === state.selectedRecordName);
+        if (note) selectNote(note);
+      }
+    } catch (_) {}
+  }
+
+  async function openOwnedSharing() {
+    const account = sharedNoteSession();
+    const record = state.selectedRecord;
+    const recordName = state.selectedRecordName;
+    const id = sharedDocumentID(record);
+    if (!account || !id || sharePreparingRecord || (isArchived(record) && !ownedShareRecord(record))) return;
+    const current = () => sharedNoteSession()?.id === account.id && state.selectedRecordName === recordName;
+    sharePreparingRecord = recordName;
+    updateOwnerShareButton();
+    $("note-page").inert = true;
+    try {
+      const owner = await ownerForSession(account);
+      let prepared = await owner.findRoot(id);
+      if (!current()) return;
+      if (!prepared) {
+        if (ownedShareRecord(record) || !state.editor) throw new Error("The shared note has not finished loading.");
+        await flushSave();
+        await state.savePromise;
+        if (!current()) return;
+        if (state.dirty || pendingEditFor(recordName) || draftFor(recordName) || state.pendingNewNoteRecords.has(recordName)) {
+          throw new Error("Wait for this note to finish saving before sharing it.");
+        }
+        const parts = editorDraftParts();
+        const { sharedNoteSource } = await import("./shared-note-source.mjs");
+        if (!current()) return;
+        prepared = await owner.prepare(id, sharedNoteSource(parts, markdownHTML));
+      }
+      if (sharedNoteSession()?.id !== account.id) return;
+      rememberOwnedRoot(id);
+      if (!current()) return;
+      const note = state.notes.find(item => item.recordName === recordName);
+      if (note) selectNote(note);
+      const { createSharedNoteDialog } = await import("./shared-note-dialog.mjs");
+      if (!current()) return;
+      sharedNoteDialog ||= createSharedNoteDialog({ currentSession: sharedNoteSession, markdownHTML });
+      sharedNoteDialog.openOwned(owner, prepared);
+    } catch (error) {
+      if (current()) showToast(readableError(error), true);
+    } finally {
+      if (sharePreparingRecord === recordName) sharePreparingRecord = "";
+      if (current()) $("note-page").inert = false;
+      updateOwnerShareButton();
+    }
+  }
+
+  function showPendingSharedInvite() {
+    if (!pendingSharedInvite || !sharedNoteSession()) return;
+    const invite = pendingSharedInvite;
+    pendingSharedInvite = "";
+    openSharedNoteDialog(invite);
+  }
+
   function showApp() {
     stopWelcomePreparation();
     $("welcome-screen").hidden = true;
     $("setup-screen").hidden = true;
     frame.hidden = false;
+    $("shared-note-open").hidden = !sharedNoteSession();
+    showPendingSharedInvite();
+    void refreshOwnedShares();
   }
 
   function setWelcomeStatus(text, pending) {
@@ -3094,6 +3306,8 @@
   }
 
   function renderAll() {
+    $("shared-note-open").hidden = !sharedNoteSession();
+    updateOwnerShareButton();
     if (!$("settings-modal").hidden) renderRecoveredEdits();
     scheduleSemanticPreparation();
     syncArborsBetaUI();
@@ -8767,12 +8981,14 @@
     closeCorrectionPopover(false);
     const workspace = $("note-workspace");
     const empty = $("empty-state");
+    $("note-page").inert = Boolean(note && sharePreparingRecord === note.recordName);
     if (!note) {
       if (state.editor) { state.editor.destroy(); state.editor = null; }
       $("rich-editor").replaceChildren();
       workspace.hidden = true; empty.hidden = false;
       $("note-actions-button").hidden = true;
       state.selectedRecord = null; state.selectedRecordName = null;
+      updateOwnerShareButton();
       toggleAboutPanel(false, { immediate: true });
       state.editorHistoryBaseline = null;
       state.draftBaseline = null;
@@ -8788,6 +9004,7 @@
     useWarmPreviewBody(note);
     state.selectedRecord = note.record;
     state.selectedRecordName = note.recordName;
+    updateOwnerShareButton();
     applyNoteFontStyle(note);
     registerOpenNote(note);
     $("note-actions-button").hidden = false;
@@ -8818,8 +9035,11 @@
     const legacyNeedsBody = !state.nativeSchema && note.record.recordType === "ArborNote" &&
       !noteBodyLoaded(note);
     const needsBody = nativeNeedsBody || legacyNeedsBody;
-    $("note-title").readOnly = needsBody;
-    if (needsBody && draftFor(note.recordName) && revealRecoveredDraft(note, false)) {
+    const sharedOwner = ownedShareRecord(note.record);
+    $("note-title").readOnly = needsBody || sharedOwner;
+    if (sharedOwner) {
+      showOwnedShareState(note);
+    } else if (needsBody && draftFor(note.recordName) && revealRecoveredDraft(note, false)) {
       $("note-title").readOnly = false;
     } else if (needsBody && (!state.database || browserOffline())) {
       renderUnavailableNoteBody(note.recordName);
@@ -9759,6 +9979,10 @@
     if (!identity) return;
     const userID = String(identity.userRecordName || "").trim();
     if (state.database && state.connectionUserID === userID && !state.accountCacheSuspended) return;
+    if (state.user && state.connectionUserID !== userID) {
+      pendingSharedInvite = "";
+      resetSharedNote();
+    }
     stopAppearanceSync();
     const session = ++state.accountSession;
     if (captureDraft && state.connectionUserID && state.connectionUserID !== userID) clearCapture();
@@ -11774,6 +11998,7 @@
   }
 
   async function saveRecord(record, body, options, historyContext, mergeAttempt, operationContext) {
+    if (ownedShareRecord(record)) throw new Error("Continue editing this note in its shared editor.");
     const opts = Object.assign({}, options);
     opts.editedAt = opts.editedAt === undefined ? Date.now() : noteSync.editMillis(opts.editedAt);
     const attempt = Number(mergeAttempt) || 0;
@@ -15193,7 +15418,7 @@
   }
 
   function handleShortcut(event) {
-    if ($("folder-create-dialog").open) return;
+    if ($("folder-create-dialog").open || $("shared-note-dialog").open) return;
     if (event.key === "Tab" && !$("settings-modal").hidden && !$("shortcut-help").open) trapFocus(event, $("settings-modal"));
     const api = window.ArborShortcuts;
     if (state.shortcutRecordingId && api) {
@@ -15705,6 +15930,15 @@
       if (state.dirty) flushSave().catch(function () {});
     });
     $("search-nav-button").addEventListener("click", function () { openSearch(this); });
+    $("shared-note-open").addEventListener("click", function () { openSharedNoteDialog(); });
+    $("note-share-button").addEventListener("click", function () { void openOwnedSharing(); });
+    window.addEventListener("focus", function () { void refreshOwnedShares(); });
+    window.addEventListener("hashchange", function () {
+      const invite = readSharedInvite();
+      if (!invite) return;
+      pendingSharedInvite = invite;
+      showPendingSharedInvite();
+    });
     document.addEventListener("input", noteSemanticActivity, true);
     document.addEventListener("scroll", noteSemanticActivity, true);
     document.addEventListener("pointerdown", noteSemanticActivity, true);
@@ -16211,6 +16445,16 @@
   // tab is offline or downloading bodies. Drop its in-memory copy too.
   window.addEventListener("storage", function (event) {
     const account = state.connectionUserID;
+    if (account && event.key === ownerRootKey(account)) {
+      const previouslyOwned = ownedShareRecord(state.selectedRecord);
+      loadOwnedRoots(true);
+      if (!previouslyOwned && ownedShareRecord(state.selectedRecord)) {
+        if (state.dirty) persistCurrentDraft();
+        const note = state.notes.find(item => item.recordName === state.selectedRecordName);
+        if (note) selectNote(note);
+      }
+      return;
+    }
     if (!account || state.demo || (event.key !== null && event.oldValue !== account)) return;
     const session = state.accountSession;
     loadAccountCache().then(function (cache) {

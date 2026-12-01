@@ -301,13 +301,15 @@ function cloudKitError(message, payload, { operation = null, httpStatus = null }
  * replacement token is retained only by the supplied in-memory token store.
  */
 export class CloudKitEncryptedWebServices {
-  constructor({ containerIdentifier, environment, apiToken, authTokenStore, fetchImpl = globalThis.fetch }) {
+  constructor({ containerIdentifier, environment, apiToken, authTokenStore, databaseScope = "private", fetchImpl = globalThis.fetch }) {
     if (!containerIdentifier || !environment || !apiToken) throw new TypeError("CloudKit configuration is incomplete.");
     if (!authTokenStore || typeof authTokenStore.getToken !== "function" || typeof authTokenStore.putToken !== "function") {
       throw new TypeError("An authentication token store is required.");
     }
     if (typeof fetchImpl !== "function") throw new TypeError("Fetch is unavailable.");
+    if (databaseScope !== "private" && databaseScope !== "shared") throw new TypeError("An authenticated database scope is required.");
 
+    this.databaseScope = databaseScope;
     this.containerIdentifier = containerIdentifier;
     this.environment = environment;
     this.apiToken = apiToken;
@@ -439,7 +441,7 @@ export class CloudKitEncryptedWebServices {
     if (typeof uploadURL !== "string" || !uploadURL || !(data instanceof Blob || data instanceof ArrayBuffer || ArrayBuffer.isView(data))) {
       throw new TypeError("An asset upload URL and file data are required.");
     }
-    return this.fetchImpl(uploadURL, { method: "POST", body: data }).then(async (response) => {
+    return this.fetchImpl(uploadURL, { method: "POST", body: data, credentials: "omit", redirect: "error", cache: "no-store" }).then(async (response) => {
       let payload;
       try { payload = await response.json(); }
       catch { throw new Error("CloudKit asset upload did not return a usable response."); }
@@ -495,7 +497,7 @@ export class CloudKitEncryptedWebServices {
     const token = this.authTokenStore.getToken(this.containerIdentifier);
     if (typeof token !== "string" || !token) throw new Error("Sign in to CloudKit before running this request.");
 
-    const url = new URL(`${CLOUDKIT_WEB_SERVICES}/${encodeURIComponent(this.containerIdentifier)}/${encodeURIComponent(this.environment)}/private/${operation}`);
+    const url = new URL(`${CLOUDKIT_WEB_SERVICES}/${encodeURIComponent(this.containerIdentifier)}/${encodeURIComponent(this.environment)}/${this.databaseScope}/${operation}`);
     url.searchParams.set("ckAPIToken", this.apiToken);
     url.searchParams.set("ckWebAuthToken", token);
 

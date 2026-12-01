@@ -69,12 +69,14 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
     scheduleInvitationChecks();
   }
   document.addEventListener("visibilitychange", checkParkedInvitations);
+  function setPageStatus(text) {
+    if (pageStatus.textContent !== text) pageStatus.textContent = text;
+    feedback.hidden = !text;
+  }
+
   function setStatus(text) {
     dialogStatus.textContent = text;
-    if (page) {
-      feedback.hidden = false;
-      pageStatus.textContent = text;
-    }
+    if (page) setPageStatus(text);
   }
   const cursors = document.getElementById("shared-note-cursors");
   const closeButton = document.getElementById("shared-note-close");
@@ -153,7 +155,9 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
 
   function allowClose() {
     if ((!opening || opening.ready()) && (!canCloseLive || canCloseLive()) && !publishButton.disabled) return true;
-    setStatus("Keep this tab open while Arbor saves the last edit.");
+    const message = "Keep this tab open while Arbor saves the last edit.";
+    if (page) setPageStatus(message);
+    else dialogStatus.textContent = message;
     return false;
   }
 
@@ -219,12 +223,11 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
       editable,
       onLocalChange() {
         dirty = true;
-        setStatus("Saved here · syncing in iCloud");
         schedule(editSyncDelay);
       },
       onStorageError() {
         storageError = true;
-        setStatus("An edit is waiting to be saved. Keep this tab open.");
+        setPageStatus("An edit is waiting to be saved. Keep this tab open.");
         schedule(editSyncDelay);
       },
     });
@@ -288,7 +291,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
         if (!isCurrent()) return;
         storageError = false;
         editor.resumeStorage();
-        if (!dirty) setStatus(editable ? "Synced in iCloud" : "View only");
+        if (!dirty) setPageStatus(editable ? "" : "View only");
         await syncPresence();
       } catch (error) {
         if (!isCurrent()) return;
@@ -305,7 +308,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
           return;
         }
         dirty ||= hadPending;
-        if (!storageError) setStatus("iCloud sync paused. Arbor will retry.");
+        if (!storageError) setPageStatus("iCloud sync paused. Arbor will retry.");
       } finally {
         syncing = false;
         schedule(dirty && !hadPending ? editSyncDelay : pollInterval);
@@ -340,7 +343,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
         }
       }
       prepareSharedNoteWorker();
-      setStatus(editable ? "Edit access" : "View only");
+      setStatus(editable ? "" : "View only");
       schedule(0);
       return true;
     } catch (_) {
@@ -444,7 +447,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
     refreshButton.disabled = true;
     if (owned) {
       dialogStatus.textContent = "Opening sharing options…";
-      feedback.hidden = true;
+      setPageStatus("");
     } else setStatus("Checking access in iCloud…");
     try {
       let cached;
@@ -509,7 +512,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
         if (result.publishedView) {
           setStatus("View only · Latest published snapshot");
         } else {
-          setStatus(result.permission === "READ_WRITE" ? "Edit permission · Saved snapshot" : "View only · Saved snapshot");
+          setStatus(result.permission === "READ_WRITE" ? "Editing is temporarily unavailable. Showing a saved copy." : "View only · Saved snapshot");
         }
         body.querySelectorAll("input").forEach(control => { control.disabled = true; });
         let checkingAccess = false;
@@ -535,7 +538,6 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
         }, accessCheckInterval);
         closeLive = () => window.clearInterval(timer);
       }
-      feedback.hidden = false;
       if (client) profiles.open({
         client, share: result, accountID: session.accountID, current: isCurrent, members: result.members || [],
         readProfilePhoto: () => createAccountProfilePhoto(
@@ -593,7 +595,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
       invitationHost.showModal();
       await owner.showInvitations(prepared, invitationHost);
     } catch (_) {
-      if (attempt === request) setStatus("Couldn’t open iCloud sharing. Try again.");
+      if (attempt === request) dialogStatus.textContent = "Couldn’t open iCloud sharing. Try again.";
     } finally {
       invitationHost.close();
       showingInvitations = false;
@@ -609,7 +611,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
     const context = owned;
     const attempt = request;
     publishButton.disabled = true;
-    setStatus("Publishing a view-only snapshot…");
+    dialogStatus.textContent = "Publishing a view-only snapshot…";
     try {
       const snapshot = await context.snapshot();
       if (attempt !== request || owned !== context) return;
@@ -619,9 +621,9 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
       });
       if (attempt !== request || owned !== context) return;
       viewLinkButton.hidden = false;
-      setStatus("Snapshot published. Open iCloud to copy its view-only link.");
+      dialogStatus.textContent = "Snapshot published. Open iCloud to copy its view-only link.";
     } catch (_) {
-      if (attempt === request) setStatus("Couldn’t publish the view-only snapshot. Try again.");
+      if (attempt === request) dialogStatus.textContent = "Couldn’t publish the view-only snapshot. Try again.";
     } finally {
       if (attempt === request) publishButton.disabled = false;
     }
@@ -631,7 +633,11 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
   });
   closeButton.addEventListener("click", () => { if (!publishButton.disabled) dialog.close(); });
   dialog.addEventListener("cancel", event => { if (publishButton.disabled) event.preventDefault(); });
-  dialog.addEventListener("close", () => { if (!dialog.open && !page) clearDialog(); });
+  dialog.addEventListener("close", () => {
+    if (dialog.open) return;
+    if (page) dialogStatus.textContent = "";
+    else clearDialog();
+  });
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && page && !binding && !refreshing) void read(false);
   });

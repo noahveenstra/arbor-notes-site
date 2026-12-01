@@ -9,6 +9,7 @@ const snapshotType = "ArborCollaborativeSnapshot";
 const uuidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u;
 const absent = new Set(["NOT_FOUND", "UNKNOWN_ITEM", "ZONE_NOT_FOUND"]);
 const existing = new Set(["ALREADY_EXISTS", "EXISTS", "CONFLICT"]);
+export const ownerAccessInterval = 12_000;
 const checkpointKeys = ["currentSnapshotRecordName"];
 const maxOwnerSnapshotSize = 15 * 1024 * 1024;
 
@@ -34,6 +35,7 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
     throw new TypeError("A signed-in production owner is required.");
   }
   const zoneID = { zoneName: publishedView ? viewingZoneName : collaborationZoneName, ownerRecordName: accountID };
+  const verifiedRoots = new Map();
   function checkCurrent() {
     if (!currentSession()) throw new Error("The sharing account changed.");
   }
@@ -42,9 +44,21 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
     return { noteID, zoneID, permission: publishedView ? "READ_ONLY" : "READ_WRITE", databaseScope: "private" };
   }
 
+  function rememberVerifiedRoot(route, root) {
+    const { noteID } = route;
+    const pointer = root.fields?.currentSnapshotRecordName?.value;
+    if (root.serverErrorCode || root.deleted || root.recordType !== noteType || root.recordName !== noteID
+        || typeof pointer !== "string" || !pointer.startsWith(`snapshot-${noteID}-`)
+        || !pointer.endsWith("-v1") || !uuidPattern.test(pointer.slice(noteID.length + 10, -3))) return null;
+    const prepared = { ...route, root, verifiedAt: Date.now() };
+    verifiedRoots.set(noteID, prepared);
+    return prepared;
+  }
+
   async function findRoot(noteID) {
     const route = ownerAccess(noteID);
     checkCurrent();
+    verifiedRoots.delete(noteID);
     let response;
     try {
       response = await client.lookupRecords([noteID], zoneID, checkpointKeys);
@@ -58,13 +72,9 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
       throw new Error("iCloud could not confirm this note’s sharing state.");
     }
     if (absent.has(root.serverErrorCode)) return null;
-    const pointer = root.fields?.currentSnapshotRecordName?.value;
-    if (root.serverErrorCode || root.deleted || root.recordType !== noteType
-        || typeof pointer !== "string" || !pointer.startsWith(`snapshot-${noteID}-`)
-        || !pointer.endsWith("-v1") || !uuidPattern.test(pointer.slice(noteID.length + 10, -3))) {
-      throw new Error("iCloud returned a shared note with an invalid checkpoint.");
-    }
-    return { ...route, root };
+    const prepared = rememberVerifiedRoot(route, root);
+    if (!prepared) throw new Error("iCloud returned a shared note with an invalid checkpoint.");
+    return prepared;
   }
 
   async function members(noteID, ownerName) {
@@ -85,10 +95,15 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
     return roster.map(member => ({ ...member, photo: photos.get(member.accountID) }));
   }
 
-  async function open(noteID) {
-    const prepared = await findRoot(noteID);
+  async function open(noteID, cached) {
+    checkCurrent();
+    const recent = verifiedRoots.get(noteID);
+    const prepared = recent && Date.now() - recent.verifiedAt < ownerAccessInterval
+      ? recent : await findRoot(noteID);
     if (!prepared) return null;
-    const snapshot = await readCollaborationCheckpoint(privateDatabase, prepared);
+    const pointer = prepared.root.fields.currentSnapshotRecordName.value;
+    const snapshot = cached?.pointer === pointer && cached.snapshot?.stateUpdate
+      ? cached.snapshot : await readCollaborationCheckpoint(privateDatabase, prepared);
     checkCurrent();
     return { ...prepared, snapshot };
   }
@@ -168,7 +183,7 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
       try {
         response = await client.request("changes/zone", {
           zones: [{ zoneID, ...(cursor ? { syncToken: cursor } : {}) }],
-          desiredRecordTypes: [noteType], desiredKeys: [], resultsLimit: 100,
+          desiredRecordTypes: [noteType], desiredKeys: checkpointKeys, resultsLimit: 100,
         });
       } catch (error) {
         if ((error?.code || error?.serverErrorCode) === "ZONE_NOT_FOUND") return roots;
@@ -179,8 +194,13 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
         && (!row.zoneID.ownerRecordName || row.zoneID.ownerRecordName === accountID));
       if (!zone || zone.serverErrorCode) return roots;
       for (const record of zone.records || []) {
-        if (!record.deleted && record.recordType === noteType && uuidPattern.test(record.recordName)) {
+        if (!uuidPattern.test(record.recordName)) continue;
+        if (record.deleted) {
+          roots.delete(record.recordName);
+          verifiedRoots.delete(record.recordName);
+        } else if (record.recordType === noteType && !record.serverErrorCode) {
           roots.add(record.recordName);
+          rememberVerifiedRoot(ownerAccess(record.recordName), record);
         }
       }
       if (!zone.moreComing || !zone.syncToken || zone.syncToken === cursor) break;

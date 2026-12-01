@@ -1727,7 +1727,19 @@
     const generation = sharedPageGeneration;
     const id = sharedDocumentID(note.record);
     sharedPage = { id };
-    renderNoteBodySkeleton("Opening note…", note);
+    const body = createNoteBody();
+    body.contentEditable = "false";
+    body.removeAttribute("role");
+    if (noteBodyLoaded(note)) {
+      renderEditableMarkdown(body, note.editorBody || "");
+      body.querySelectorAll("input").forEach(control => { control.disabled = true; });
+    } else if (note.preview && !note.previewUnavailable) {
+      body.textContent = note.preview;
+    } else {
+      body.dataset.opening = "true";
+      body.textContent = "Opening note…";
+    }
+    $("rich-editor").replaceChildren(body);
     try {
       if (!account) throw new Error();
       const [owner, { createSharedNoteDialog }] = await Promise.all([
@@ -1736,7 +1748,12 @@
       if (generation !== sharedPageGeneration || sharedNoteSession()?.id !== account.id) return;
       sharedNoteController(createSharedNoteDialog).openOwned(owner, { noteID: id });
     } catch {
-      if (generation === sharedPageGeneration) renderUnavailableNoteBody(note.recordName);
+      if (generation !== sharedPageGeneration) return;
+      if (!noteBodyLoaded(note) && !note.preview) renderUnavailableNoteBody(note.recordName);
+      else {
+        $("shared-page-feedback").hidden = false;
+        $("shared-page-status").textContent = "Reconnect to iCloud to edit.";
+      }
     }
   }
 

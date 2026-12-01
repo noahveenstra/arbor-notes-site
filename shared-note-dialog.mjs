@@ -1,9 +1,10 @@
 import { ArborShareAccessError, ArborShareInvitationPending, containerIdentifier, inspectArborShare, openArborShare } from "./cloudkit-share-reader.mjs";
 import { CloudKitEncryptedWebServices } from "./cloudkit-encrypted-web-services.mjs";
-import { createWebShareOwner } from "./cloudkit-share-owner.mjs";
+import { createWebShareOwner, ownerAccessInterval } from "./cloudkit-share-owner.mjs";
 import { bindSharedNoteEditor, paintSharedNoteBody } from "./shared-note-editor.mjs";
 import { createSharedNoteOperations } from "./shared-note-operations.mjs";
 import { createSharedNotePresence } from "./shared-note-presence.mjs";
+import { ownerCheckpointCache } from "./shared-note-owner-cache.mjs";
 import { createSharedNoteOutbox } from "./shared-note-outbox.mjs";
 import { openSharedNoteSession } from "./shared-note-session.mjs";
 import { bindSharedNoteProfiles } from "./shared-note-profiles.mjs";
@@ -11,7 +12,7 @@ import { createAccountProfilePhoto } from "./account-profile-photo.mjs";
 
 const pollInterval = 2500;
 const editSyncDelay = 250;
-const accessCheckInterval = 12_000;
+const accessCheckInterval = ownerAccessInterval;
 
 export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvitation, mount, onTitle }) {
   const dialog = document.getElementById("shared-note-dialog");
@@ -53,7 +54,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
   let canCloseLive;
   let owned;
 
-  function clearPreview() {
+  function clearPreview(keepOwnerBody = false) {
     closeLive?.();
     profiles.clear();
     closeLive = canCloseLive = null;
@@ -64,8 +65,12 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
     if (page) {
       title.readOnly = true;
       if (body) {
-        title.value = "";
-        body.replaceChildren();
+        if (!keepOwnerBody) {
+          title.value = "";
+          body.replaceChildren();
+        } else {
+          body.querySelectorAll("input").forEach(control => { control.disabled = true; });
+        }
         body.contentEditable = "false";
         body.setAttribute("aria-readonly", "true");
       }
@@ -127,14 +132,20 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
       noteID: share.noteID,
       currentSession: isCurrent,
     }) : null;
-    const live = await openSharedNoteSession({ share, operations, outbox, currentSession: isCurrent });
+    const cache = owned?.cache;
+    const pointer = share.root?.fields.currentSnapshotRecordName.value;
+    const live = await openSharedNoteSession({ share, operations, outbox, currentSession: isCurrent,
+      saveCheckpoint: cache && (snapshot => cache.save(pointer, snapshot)),
+    });
     if (!isCurrent()) { live.close(); return false; }
 
     let timer;
     let syncing = false;
     let dirty = false;
     let storageError = false;
-    let lastAccessCheck = Date.now();
+    let lastAccessCheck = share.verifiedAt ?? Date.now();
+    const initialSnapshot = await live.snapshot().catch(error => { live.close(); throw error; });
+    if (!isCurrent()) { live.close(); return false; }
     body = mount(editable);
     body.contentEditable = "false";
     title.readOnly = true;
@@ -235,9 +246,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
     }
 
     try {
-      const snapshot = await live.snapshot();
-      if (!isCurrent()) return false;
-      editor.paint(snapshot);
+      editor.paint(initialSnapshot);
       body.contentEditable = editable ? "true" : "false";
       if (editable) body.setAttribute("role", "textbox");
       body.setAttribute("aria-readonly", String(!editable));
@@ -291,13 +300,29 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
     const attempt = ++request;
     const isCurrent = () => attempt === request && (openingLink || page || dialog.open) && currentSession()?.id === session.id;
     refreshing = true;
-    clearPreview();
+    clearPreview(Boolean(owned));
     submitButton.disabled = true;
     refreshButton.disabled = true;
-    setStatus("Checking access in iCloud…");
+    if (owned) {
+      dialogStatus.textContent = "Opening sharing options…";
+      feedback.hidden = true;
+    } else setStatus("Checking access in iCloud…");
     try {
-      const result = owned
-        ? await owned.owner.open(owned.prepared.noteID)
+      let cached;
+      if (owned) {
+        owned.cache = ownerCheckpointCache(window.indexedDB, session.accountID, owned.prepared.noteID, isCurrent);
+        cached = await owned.cache.read().catch(() => null);
+        if (!isCurrent()) return;
+        if (Array.isArray(cached?.snapshot?.bodyDelta)) {
+          body = mount(false);
+          title.value = cached.snapshot.title;
+          onTitle(title.value);
+          paintSharedNoteBody(body, cached.snapshot.bodyDelta);
+          body.querySelectorAll("input").forEach(control => { control.disabled = true; });
+        }
+      }
+      let result = owned
+        ? await owned.owner.open(owned.prepared.noteID, cached)
         : await openArborShare(session.container, input.value, { accept });
       if (!isCurrent()) return;
       if (!result) throw new Error("iCloud could not load the owner’s shared note.");
@@ -313,6 +338,13 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
         ? cloudKitClient(session, result.databaseScope || "shared") : null;
       if (client) {
         try { live = await installLive(result, session, isCurrent, client); } catch {}
+        if (!live && isCurrent() && owned && cached && result.snapshot === cached.snapshot) {
+          result = await owned.owner.open(owned.prepared.noteID);
+          if (!isCurrent()) return;
+          if (!result) throw new Error("iCloud could not confirm this note.");
+          owned.prepared = result;
+          try { live = await installLive(result, session, isCurrent, client); } catch {}
+        }
       }
       if (!isCurrent()) return;
       if (!live) {
@@ -379,7 +411,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
       refreshButton.hidden = !owned;
       inviteButton.hidden = true;
       retry.hidden = !page;
-      if (page && !body) body = mount(false);
+      if (page && !body && (!owned || document.getElementById("note-body")?.dataset.opening)) body = mount(false);
       setStatus(owned ? "Couldn’t load this shared note from iCloud."
         : "Couldn’t open this note. Check the invitation and the Apple Account you’re using.");
     } finally {

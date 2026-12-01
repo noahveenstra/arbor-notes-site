@@ -148,8 +148,8 @@ export async function openArborShare(container, input, { accept, fetchImpl = fet
   return { ...access, snapshot };
 }
 
-export async function readCollaborationCheckpoint(database, { noteID: rootRecordName, zoneID }, { fetchImpl = fetch } = {}) {
-  const root = await fetchRecord(database, rootRecordName, "ArborCollaborativeNote", zoneID, ["currentSnapshotRecordName"]);
+export async function readCollaborationCheckpoint(database, { noteID: rootRecordName, zoneID, root: verifiedRoot }, { fetchImpl = fetch } = {}) {
+  const root = verifiedRoot || await fetchRecord(database, rootRecordName, "ArborCollaborativeNote", zoneID, ["currentSnapshotRecordName"]);
   const prefix = `snapshot-${rootRecordName}-`;
   const name = root.fields?.currentSnapshotRecordName?.value;
   if (typeof name !== "string" || !name.startsWith(prefix)

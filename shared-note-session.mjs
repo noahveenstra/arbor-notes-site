@@ -1,6 +1,6 @@
 import { openSharedNoteReplica } from "./shared-note-engine.mjs";
 
-export async function openSharedNoteSession({ share, operations, outbox, currentSession }) {
+export async function openSharedNoteSession({ share, operations, outbox, currentSession, saveCheckpoint }) {
   const canEdit = share.permission === "READ_WRITE";
   if (!currentSession() || (canEdit && !outbox)) throw new Error("An active shared-note session is required.");
   const recovered = canEdit ? await outbox.list() : [];
@@ -13,6 +13,18 @@ export async function openSharedNoteSession({ share, operations, outbox, current
   if (!currentSession()) {
     replica.close();
     throw new Error("The shared-note session changed.");
+  }
+
+  let checkpointDirty = true;
+  async function cacheChanges() {
+    if (!saveCheckpoint || !checkpointDirty) return;
+    // The durable edit queue and iCloud sync also work when the cache is full.
+    try {
+      const snapshot = await replica.snapshot();
+      snapshot.stateUpdate = await replica.exportState();
+      await saveCheckpoint(snapshot);
+      checkpointDirty = false;
+    } catch {}
   }
 
   let closed = false;
@@ -46,6 +58,7 @@ export async function openSharedNoteSession({ share, operations, outbox, current
       await makePendingDurable();
       const result = await replica[method](...args);
       if (result.didChange) {
+        checkpointDirty = true;
         pendingInMemory = { id: crypto.randomUUID(), update: result.update, createdAt: Date.now() };
         try { await makePendingDurable(); }
         catch (_) { return { ...result, durable: false }; }
@@ -59,6 +72,7 @@ export async function openSharedNoteSession({ share, operations, outbox, current
     if (canEdit) {
       const pending = await enqueue(async () => {
         await makePendingDurable();
+        await cacheChanges();
         return outbox.list();
       });
       for (const edit of pending) {
@@ -93,6 +107,7 @@ export async function openSharedNoteSession({ share, operations, outbox, current
           }
           cursor = page.syncToken;
           if (changed) {
+            checkpointDirty = true;
             snapshot = await replica.snapshot();
             restored = anchor ? await replica.resolve(anchor) : null;
           }
@@ -103,7 +118,7 @@ export async function openSharedNoteSession({ share, operations, outbox, current
       });
       more = advance && page.moreComing;
     } while (more);
-    return enqueue(() => replica.snapshot());
+    return enqueue(async () => { await cacheChanges(); return replica.snapshot(); });
   }
 
   return {

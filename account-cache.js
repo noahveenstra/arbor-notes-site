@@ -1,4 +1,5 @@
 import { LEARNING_DATABASE } from "./proofreading-learning.mjs";
+import { OWNER_CHECKPOINT_DATABASE } from "./shared-note-owner-cache.mjs";
 import { SHARED_NOTE_OUTBOX_DATABASE } from "./shared-note-outbox.mjs";
 
 // Browser copies of note metadata, note bodies, and semantic vectors.
@@ -46,7 +47,7 @@ export const DRAFT_NAME_PREFIXES = [
   "arbor-web-outbox"
 ];
 
-const KNOWN_ACCOUNT_DATABASES = [LIBRARY_CACHE_DATABASE, SEMANTIC_VECTOR_DATABASE, UNDO_HISTORY_DATABASE, LEARNING_DATABASE, NOTE_VERSION_DATABASE, SHARED_NOTE_OUTBOX_DATABASE];
+const KNOWN_ACCOUNT_DATABASES = [LIBRARY_CACHE_DATABASE, SEMANTIC_VECTOR_DATABASE, UNDO_HISTORY_DATABASE, LEARNING_DATABASE, NOTE_VERSION_DATABASE, SHARED_NOTE_OUTBOX_DATABASE, OWNER_CHECKPOINT_DATABASE];
 
 // Keep these prefixes aligned with APP_SHELL_CACHE and RUNTIME_ASSET_CACHE in sw.js.
 export const APP_SHELL_CACHE_PREFIX = "arbor-shell-";

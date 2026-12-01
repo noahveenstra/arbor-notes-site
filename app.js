@@ -36,6 +36,12 @@
   let arborsBetaModule;
   let arborsSyncModule;
   let arborsSavedSync;
+  let appearanceSyncModule;
+  let appearanceSavedSync;
+  let appearanceSyncStart;
+  let hasAccountAppearance = false;
+  let pendingAppearanceSyncAccount = "";
+  let pendingAppearanceSyncPayload = null;
   let arborsOptInScope = "";
   let noteVersionsModule;
   let noteVersionContext;
@@ -282,6 +288,7 @@
   state.openNoteTabs = Array.from(new Set(state.openNoteTabs)).slice(-100);
   if (!state.openNoteTabs.includes(state.activeNoteTabName)) state.activeNoteTabName = state.openNoteTabs[state.openNoteTabs.length - 1] || "";
   normalizeSettingsPreferences();
+  let browserAppearanceStarter = sharedAppearanceValues();
   if (keyboardShortcutPreferences) state.shortcutOperations = keyboardShortcutPreferences.normalizeOperations(state.shortcutOperations);
   if (window.ArborShortcuts) state.shortcutBindings = window.ArborShortcuts.resolveShortcutBindings(state.shortcutOperations);
   let captureResizeAnimation = null;
@@ -653,6 +660,7 @@
   }
 
   function resetSignedOutAccount() {
+    stopAppearanceSync();
     const session = ++state.accountSession;
     cancelFolderNameRequest?.();
     state.accountCacheSuspended = true;
@@ -1868,6 +1876,7 @@
     };
     state.preferences.tabsEnabled = tabsEnabled;
     persistAppearance();
+    queueWebAppearanceSync();
     persistSettingsPreferences();
     if (!revisit) setFirstRunProgress(state.connectionUserID, "1");
     resetWelcomeFlow();
@@ -3346,6 +3355,7 @@
         state.appearance[kind + "Font"] = font;
         if (kind === "body") state.appearance.font = font;
         persistAppearance();
+        queueWebAppearanceSync();
         applyAppearance();
         recordPreferenceChange(before, "Change " + kind + " font", "settings-" + kind + "Font");
       };
@@ -3605,6 +3615,7 @@
     state.appearance.bodyFont = body;
     state.appearance.font = body;
     persistAppearance();
+    queueWebAppearanceSync();
     applyAppearance();
     recordPreferenceChange(before, "Make note fonts default", "about-note-font-defaults");
     renderAboutPanel();
@@ -3814,7 +3825,12 @@
   }
 
   function persistAppearance() {
-    try { localStorage.setItem("arbor.web.appearance.v1", JSON.stringify(state.appearance)); } catch (_) {}
+    const signedIn = state.connectionUserID && !state.demo;
+    if (!signedIn) browserAppearanceStarter = sharedAppearanceValues();
+    // Account defaults are loaded from the private record or its pending edit.
+    // Keep the existing browser preferences available to seed a new account.
+    const browserAppearance = signedIn ? withSharedAppearance(browserAppearanceStarter) : state.appearance;
+    try { localStorage.setItem("arbor.web.appearance.v1", JSON.stringify(browserAppearance)); } catch (_) {}
   }
 
   function persistSettingsPreferences() {
@@ -9746,6 +9762,7 @@
     if (!identity) return;
     const userID = String(identity.userRecordName || "").trim();
     if (state.database && state.connectionUserID === userID && !state.accountCacheSuspended) return;
+    stopAppearanceSync();
     const session = ++state.accountSession;
     if (captureDraft && state.connectionUserID && state.connectionUserID !== userID) clearCapture();
     const pendingSetup = ["import", "personalize"].includes(firstRunProgress(userID));
@@ -9820,6 +9837,7 @@
     }
     window.clearTimeout(accountPreparationSlowTimer);
     if (!ready || session !== state.accountSession) return;
+    startAppearanceSync(session, userID).catch(() => {});
     state.loadingRecords = true;
     state.libraryLoadSlow = false;
     state.libraryLoadSlowMessage = "";
@@ -13959,6 +13977,7 @@
   function applyPreferences(snapshot) {
     const value = snapshot || {};
     const previousNoteSortOrder = state.preferences.noteSortOrder;
+    const previousSharedAppearance = sharedAppearanceValues();
     state.layout = Object.assign({}, state.layout, value.layout || {});
     state.appearance = Object.assign({}, state.appearance, value.appearance || {});
     state.preferences = Object.assign({}, state.preferences, value.preferences || {});
@@ -13966,6 +13985,7 @@
     normalizeSettingsPreferences();
     persistLayout();
     persistAppearance();
+    if (!sameSharedAppearance(previousSharedAppearance, sharedAppearanceValues())) queueWebAppearanceSync();
     persistSettingsPreferences();
     persistAccountSettings();
     reconcileDisplayNameDictionary();
@@ -16031,7 +16051,10 @@
           persistSettingsPreferences();
           reconcileNoteTabPreference();
         }
-        else persistAppearance();
+        else {
+          persistAppearance();
+          if (group === "textSize" || group === "margins") queueWebAppearanceSync();
+        }
         if (group === "theme") applyAppearanceWithMotion();
         else applyAppearance();
         syncSettingsControls();
@@ -16383,6 +16406,122 @@
     state.arborSyncStatus = null;
   }
 
+  function sharedAppearanceValues() {
+    return {
+      headerFont: state.appearance.headerFont,
+      bodyFont: state.appearance.bodyFont,
+      textSize: state.appearance.textSize,
+      margins: state.appearance.margins
+    };
+  }
+
+  function sameSharedAppearance(left, right) {
+    return left && right && left.headerFont === right.headerFont && left.bodyFont === right.bodyFont &&
+      left.textSize === right.textSize && left.margins === right.margins;
+  }
+
+  function withSharedAppearance({ headerFont, bodyFont, textSize, margins }) {
+    return {
+      ...state.appearance,
+      headerFont,
+      bodyFont,
+      textSize,
+      margins,
+      font: bodyFont,
+      bodyWidth: MARGIN_OPTIONS[margins],
+      bodySize: TEXT_SIZE_OPTIONS[textSize]
+    };
+  }
+
+  function applySharedAppearance(appearance) {
+    hasAccountAppearance = true;
+    state.appearance = withSharedAppearance(appearance);
+    applyAppearance();
+  }
+
+  function queueWebAppearanceSync() {
+    if (state.demo || !state.connectionUserID || state.accountCacheSuspended) return;
+    const payload = sharedAppearanceValues();
+    if (appearanceSavedSync?.accountId === state.connectionUserID) {
+      appearanceSavedSync.queue(payload);
+      return;
+    }
+    pendingAppearanceSyncAccount = state.connectionUserID;
+    pendingAppearanceSyncPayload = payload;
+  }
+
+  function stopAppearanceSync(preservePending = false) {
+    if (!preservePending && (hasAccountAppearance || pendingAppearanceSyncAccount)) {
+      state.appearance = withSharedAppearance(browserAppearanceStarter);
+      applyAppearance();
+      hasAccountAppearance = false;
+    }
+    appearanceSavedSync?.dispose();
+    appearanceSavedSync = null;
+    appearanceSyncStart = null;
+    if (!preservePending) {
+      pendingAppearanceSyncAccount = "";
+      pendingAppearanceSyncPayload = null;
+    }
+  }
+
+  function loadAppearanceSyncModule() {
+    appearanceSyncModule ||= import("./appearance-sync.mjs?v=arb-308-appearance-sync").catch(error => {
+      appearanceSyncModule = null;
+      throw error;
+    });
+    return appearanceSyncModule;
+  }
+
+  async function startAppearanceSync(session, accountId) {
+    if (state.demo || !accountId || !state.database || !state.arborCloudKitTransport) return null;
+    if (appearanceSavedSync?.accountId === accountId) return appearanceSavedSync;
+    if (appearanceSyncStart?.accountId === accountId && appearanceSyncStart.session === session) return appearanceSyncStart.promise;
+    stopAppearanceSync(true);
+    const promise = (async function () {
+      try {
+        const { createAppearanceSync, readLocalAppearance } = await loadAppearanceSyncModule();
+        if (!accountSessionCurrent(session) || state.connectionUserID !== accountId) return null;
+        const transport = state.arborCloudKitTransport;
+        const client = new window.ArborCloudKitWebServices.CloudKitEncryptedWebServices({
+          containerIdentifier: config.containerIdentifier,
+          environment: config.environment || "development",
+          apiToken: String(config.apiToken || ""),
+          authTokenStore: transport.authTokenStore,
+          fetchImpl: transport.fetch
+        });
+        const manager = createAppearanceSync({
+          accountId,
+          storage: window.localStorage,
+          client,
+          getAppearance: sharedAppearanceValues,
+          isCurrent: () => accountSessionCurrent(session) && state.connectionUserID === accountId && state.arborCloudKitTransport === transport,
+          onRemote(appearance) {
+            if (!accountSessionCurrent(session) || state.connectionUserID !== accountId) return;
+            applySharedAppearance(appearance);
+          }
+        });
+        appearanceSavedSync = manager;
+        if (pendingAppearanceSyncAccount === accountId && pendingAppearanceSyncPayload) {
+          manager.queue(pendingAppearanceSyncPayload);
+          pendingAppearanceSyncAccount = "";
+          pendingAppearanceSyncPayload = null;
+        }
+        const local = manager.getPending() || readLocalAppearance(window.localStorage, accountId);
+        if (local) applySharedAppearance(local);
+        manager.start().sync().catch(function () {});
+        return manager;
+      } catch (_) {
+        return null;
+      }
+    })();
+    appearanceSyncStart = { accountId, session, promise };
+    promise.finally(function () {
+      if (appearanceSyncStart?.promise === promise) appearanceSyncStart = null;
+    }).catch(function () {});
+    return promise;
+  }
+
   function setArborsWorkspaceVisible(visible) {
     frame.classList.toggle("is-arbors-open", visible);
     const launch = $("arbors-beta-launch");
@@ -16536,6 +16675,12 @@
       if (note && !noteBodyReady(note)) note = null;
       selectNote(note || null);
       setConnection("Showing notes saved in this browser…", false);
+      const session = state.accountSession;
+      loadAppearanceSyncModule().then(({ readLocalAppearance }) => {
+        if (session !== state.accountSession || state.connectionUserID !== stored || state.accountCacheSuspended || appearanceSavedSync) return;
+        const local = readLocalAppearance(window.localStorage, stored);
+        if (local) applySharedAppearance(local);
+      }).catch(() => {});
       return true;
     } catch (_) {
       state.loadingRecords = false;

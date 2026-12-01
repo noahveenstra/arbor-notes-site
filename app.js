@@ -40,6 +40,7 @@
   let noteVersionsModule;
   let noteVersionContext;
   let noteVersionBurst;
+  const noteVersionCaptures = new Map();
   const NOTE_VERSION_IDLE_MS = 30_000;
   let noteVersionTimer;
   let noteVersionSyncTimer;
@@ -3771,7 +3772,7 @@
     context.current = () => noteVersionContext === context && state.noteHistoryAccountKey === scope &&
       (state.demo || (!state.accountCacheSuspended && state.connectionUserID === owner && browserLibraryOwner() === scope));
     noteVersionContext = context;
-    noteVersionsModule ||= import("./note-versions.mjs?v=arb-304-note-history");
+    noteVersionsModule ||= import("./note-versions.mjs?v=arb-287-history-reconciliation");
     context.promise = noteVersionsModule.then(module => {
       context.store = module.createNoteVersionStore({
         scope, indexedDB: window.indexedDB, memoryOnly: state.demo, isCurrent: context.current
@@ -3789,7 +3790,7 @@
     };
   }
 
-  function trackNoteVersion(recordName, before, after, kind = "edit") {
+  function trackNoteVersion(recordName, before, after, kind = "edit", edit) {
     if (!before || !after || before.recordName !== recordName) return;
     before = { title: normalizedTitle(before.title), body: before.body };
     after = { title: normalizedTitle(after.title), body: after.body };
@@ -3798,18 +3799,21 @@
     if (noteVersionBurst && (noteVersionBurst.noteId !== recordName || noteVersionBurst.version.author !== author)) {
       captureActiveNoteVersion();
     }
-    const editedAt = Date.now();
+    const editedAt = edit?.updatedAt ?? Date.now();
     if (!noteVersionBurst) {
       const record = state.records.get(recordName) || state.selectedRecord;
       const modified = fieldValue(record, "modifiedAt");
+      // History must not label an outstanding draft as the original note.
+      const original = state.syncBaselines.get(recordName) || before;
       noteVersionBurst = {
         noteId: recordName, context: getNoteVersionContext(),
         before,
         original: state.pendingNewNoteRecords.has(recordName) ? null :
-          noteVersionFromDocument(before, "original", modified ? Math.min(dateValue(modified).getTime(), editedAt - 1) : editedAt - 1, "")
+          noteVersionFromDocument(original, "original", modified ? Math.min(dateValue(modified).getTime(), editedAt - 1) : editedAt - 1, "")
       };
     }
     noteVersionBurst.version = { ...after, kind, editedAt, author };
+    noteVersionBurst.revision = edit?.revision;
     window.clearTimeout(noteVersionTimer);
     if (kind === "restore") captureActiveNoteVersion();
     else noteVersionTimer = window.setTimeout(captureActiveNoteVersion, NOTE_VERSION_IDLE_MS);
@@ -3830,10 +3834,12 @@
     if (!burst) return Promise.resolve(true);
     noteVersionBurst = null;
     if (sameSyncDocument(burst.before, burst.version)) return Promise.resolve(true);
-    return burst.context.then(async context => {
+    const revision = burst.revision;
+    if (revision && noteVersionCaptures.has(revision)) return noteVersionCaptures.get(revision);
+    const capture = burst.context.then(async context => {
       if (!context?.current()) return false;
       burst.version.id ||= crypto.randomUUID();
-      const entry = await context.store.capture(burst.noteId, burst.version, burst.original);
+      const entry = await context.store.capture(burst.noteId, burst.version, burst.original, revision);
       if (!context.current()) return false;
       updateNoteVersionView(burst.noteId, entry);
       if (entry.pendingScope) queueNoteVersionSync(0);
@@ -3842,7 +3848,42 @@
       updateNoteVersionView(burst.noteId, null, "This browser couldn’t save a version.");
       if (state.selectedRecordName === burst.noteId && !noteVersionBurst && state.noteHistoryAccountKey) noteVersionBurst = burst;
       return false;
-    });
+    }).finally(() => { if (revision) noteVersionCaptures.delete(revision); });
+    if (revision) noteVersionCaptures.set(revision, capture);
+    return capture;
+  }
+
+  async function discardConflictedNoteVersion(noteId, revision) {
+    if (!revision) return;
+    const context = await getNoteVersionContext();
+    if (!context?.current()) return;
+    await noteVersionCaptures.get(revision);
+    if (!context.current()) return;
+    if (noteVersionBurst?.revision === revision) {
+      window.clearTimeout(noteVersionTimer);
+      noteVersionTimer = undefined;
+      noteVersionBurst = null;
+    }
+    const entry = await context.store.discard(noteId, revision);
+    if (!context.current()) return;
+    updateNoteVersionView(noteId, entry);
+    if (entry.pendingScope) queueNoteVersionSync(0);
+  }
+
+  async function keepAcknowledgedNoteVersion(noteId, revision) {
+    if (!revision) return;
+    if (noteVersionBurst?.revision === revision && !noteVersionCaptures.has(revision)) {
+      // The idle timer has not written this already acknowledged edit yet.
+      noteVersionBurst.revision = undefined;
+      return;
+    }
+    const context = await getNoteVersionContext();
+    if (!context?.current()) return;
+    await noteVersionCaptures.get(revision);
+    if (noteVersionBurst?.revision === revision) noteVersionBurst.revision = undefined;
+    if (!context.current()) return;
+    const entry = await context.store.keep(noteId, revision);
+    if (context.current() && entry.pendingScope) queueNoteVersionSync(0);
   }
 
   function canSyncNoteVersions() {
@@ -3894,7 +3935,7 @@
         context.transport = transport;
         context.sync = context.createSync(client, () => context.current() && state.arborCloudKitTransport === transport);
       }
-      const rows = await context.sync(state.nativeSchema ? "native" : "web", noteId, entry.rows);
+      const rows = await context.sync(state.nativeSchema ? "native" : "web", noteId, context.store.acknowledged(entry));
       if (!context.current()) return;
       const confirmed = await context.store.confirm(noteId, rows);
       context.retryDelay = 30_000;
@@ -10652,16 +10693,11 @@
     if (!isCurrent()) return current;
     const localDocument = documentForSaveBody(body, record);
     const merged = noteSync.mergeDocument(baseline, localDocument, currentDocument);
-    if (merged.conflict && noteSync.remoteEditsContained(baseline, localDocument, currentDocument)) {
+    if (merged.conflict && noteSync.preferLocalEdit(options.editedAt, fieldValue(current, "modifiedAt"))) {
       return saveRecord(current, saveBodyForDocument(localDocument, current), options, historyContext, attempt + 1, operationContext);
     }
-    if (merged.conflict) {
-      state.pendingRemoteRecords.set(record.recordName, current);
-      const error = new Error("This note has overlapping edits on two devices. Arbor kept the newer iCloud copy and saved your edits as a local draft on this device.");
-      error.arborPreservedDraft = true;
-      throw error;
-    }
-    if (merged.merged.title === currentDocument.title && merged.merged.body === currentDocument.body) {
+    if (merged.conflict) await discardConflictedNoteVersion(record.recordName, options.editRevision);
+    if (merged.conflict || (merged.merged.title === currentDocument.title && merged.merged.body === currentDocument.body)) {
       if (!historyContext && (operationContext ? noteSelectionBatchContextCurrent(operationContext) : accountSessionCurrent(session))) {
         state.records.set(record.recordName, current);
         if (state.saveFlightCount === 0) state.pendingRemoteRecords.delete(record.recordName);
@@ -10670,7 +10706,9 @@
       }
       return current;
     }
-    return saveRecord(current, saveBodyForDocument(merged.merged, current), options, historyContext, attempt + 1, operationContext);
+    const cloudEditedAt = noteSync.editMillis(fieldValue(current, "modifiedAt"));
+    const mergedEditedAt = Math.max(options.editedAt ?? 0, cloudEditedAt ?? 0) || null;
+    return saveRecord(current, saveBodyForDocument(merged.merged, current), { ...options, editedAt: mergedEditedAt }, historyContext, attempt + 1, operationContext);
   }
 
   function draftAccountKey() {
@@ -10748,7 +10786,7 @@
   function persistDraftSnapshot(recordName, parts) {
     if (!recordName || !parts || pendingEditFor(recordName)?.revision) return;
     if (state.selectedRecordName === recordName && state.dirty) return;
-    writeDraft(recordName, parts);
+    writeDraft(recordName, parts, parts.editedAt);
   }
 
   function draftFor(recordName) {
@@ -10989,21 +11027,26 @@
 
         const current = record && await recoveryDocument(record);
         checkRecovery();
+        if (record && !current) throw new Error("Arbor could not verify the current iCloud note.");
         let saved = record;
         let document = draft;
+        let editedAt = noteSync.editMillis(edit.updatedAt);
+        let usedCloudEdit = false;
         if (!sameSyncDocument(current, draft)) {
           if (record && (record.recordChangeTag !== edit.base?.recordChangeTag || !sameSyncDocument(current, edit.base))) {
-            // Only automatic replay can merge disjoint edits. An explicit
-            // legacy recovery still requires an exact verified base.
-            const merged = automatically && edit.base?.recordChangeTag && noteSync.mergeDocument(edit.base, draft, current);
-            if (!merged || merged.conflict) {
-              parkEdit("The iCloud note changed. Download your Markdown to compare the two versions.");
+            const cloudEditedAt = noteSync.editMillis(fieldValue(record, "modifiedAt"));
+            const merged = edit.base?.recordChangeTag && noteSync.mergeDocument(edit.base, draft, current);
+            if (merged && !merged.conflict) {
+              document = merged.merged;
+              editedAt = Math.max(editedAt ?? 0, cloudEditedAt ?? 0) || null;
+            } else if (!noteSync.preferLocalEdit(editedAt, cloudEditedAt)) {
+              document = current;
+              usedCloudEdit = true;
             }
-            document = merged.merged;
           }
           if (!sameSyncDocument(current, document)) {
             const write = await saveRecord(template, saveBodyForDocument(document, template), {
-              checkRecovery, createOnly: !record, authoredAt: edit.revision ? edit.updatedAt : undefined
+              checkRecovery, createOnly: !record, editedAt
             });
             checkRecovery();
             saved = automatically ? write : await fetchCurrentNoteRecord(edit);
@@ -11016,6 +11059,12 @@
           }
         }
 
+        if (usedCloudEdit) {
+          await discardConflictedNoteVersion(name, edit.revision);
+        } else {
+          await keepAcknowledgedNoteVersion(name, edit.revision);
+        }
+        checkRecovery();
         const entry = pendingEditFor(name);
         if (!entry || entry.revision !== edit.revision || entry.updatedAt !== edit.updatedAt) {
           // Another tab already used this revision or a new edit replaced it.
@@ -11024,6 +11073,7 @@
         }
         state.records.set(name, saved);
         state.pendingNewNoteRecords.delete(name);
+        state.pendingNewNoteNavigation.delete(name);
         rememberSyncBaseline(name, document);
         rememberRecordBody(name, native ? document.body : saveBodyForDocument(document, template), session);
         dropPendingEdit(name, edit);
@@ -11038,12 +11088,14 @@
         }
         syncDerivedCollections(name);
         scheduleLibraryCacheWrite();
-        if (!automatically) showToast("Your recovered edit is in iCloud.");
+        if (!automatically) showToast(usedCloudEdit ? "The iCloud edit is active." : "Your recovered edit is in iCloud.");
         return true;
       });
     } catch (error) {
       if (!automatically && owner === browserLibraryOwner()) showToast(readableError(error), true);
-      if (automatically && accountSessionCurrent(session) && retryableEditFailure(error)) scheduleEditRetry();
+      if (automatically && accountSessionCurrent(session) && (retryableEditFailure(error) || isCloudKitRecordConflict(error))) {
+        scheduleEditRetry();
+      }
       return false;
     } finally {
       if (!$("settings-modal").hidden) renderRecoveredEdits();
@@ -11120,7 +11172,7 @@
     };
   }
 
-  function rememberPendingEdit(recordName, body) {
+  function rememberPendingEdit(recordName, body, editedAt) {
     if (!launchLibrary || !recordName || body == null || state.recoveredEditNames.has(recordName)) return false;
     state.editsStartedHere.add(recordName);
     const record = state.records.get(recordName) || state.selectedRecord;
@@ -11135,7 +11187,7 @@
       recordName: recordName,
       title: documentValue.title,
       body: body,
-      updatedAt: Math.max(Date.now(), (existing?.updatedAt || 0) + 1),
+      updatedAt: editedAt ?? Math.max(Date.now(), (existing?.updatedAt || 0) + 1),
       base: existing?.base || captureEditBase(recordName),
       creation
     });
@@ -11332,8 +11384,8 @@
     const recordName = state.selectedRecordName;
     const pendingCreation = state.pendingNewNoteRecords.has(recordName);
     const nextEditorState = captureEditorHistorySnapshot({ editorBodyChanged: bodyChanged !== false });
+    const versionBefore = history.before || state.editorHistoryBaseline;
     if (nextEditorState) {
-      const versionBefore = history.before || state.editorHistoryBaseline;
       if (history.pairCaret) nextEditorState.pairCaret = history.pairCaret;
       const literal = history.literalBefore;
       const pending = pendingCreation && state.pendingNewNoteNavigation.get(recordName);
@@ -11365,7 +11417,6 @@
           updatedAt: Date.now()
         });
       }
-      trackNoteVersion(recordName, versionBefore, nextEditorState, history.versionKind);
       state.editorHistoryBaseline = nextEditorState;
     }
     state.dirty = true;
@@ -11379,6 +11430,10 @@
       advanceSemanticRevision(note);
     }
     const durable = persistCurrentDraft();
+    const pendingVersionEdit = durable ? pendingEditFor(recordName) : null;
+    if (state.demo || pendingVersionEdit?.revision) {
+      trackNoteVersion(recordName, versionBefore, nextEditorState, history.versionKind, pendingVersionEdit);
+    }
     if (!durable) showSaveProblem(LOCAL_EDIT_SAVE_FAILURE, recordName);
     else if (browserOffline()) showSaveProblem(OFFLINE_UNSAVED_MESSAGE, recordName);
     // Anchor the timer on the first keystroke in a burst. Continuous typing
@@ -11582,7 +11637,8 @@
   }
 
   async function saveRecord(record, body, options, historyContext, mergeAttempt, operationContext) {
-    const opts = options || {};
+    const opts = Object.assign({}, options);
+    opts.editedAt = opts.editedAt === undefined ? Date.now() : noteSync.editMillis(opts.editedAt);
     const attempt = Number(mergeAttempt) || 0;
     const context = historyContext || operationContext;
     const session = context ? context.session : state.accountSession;
@@ -11594,7 +11650,7 @@
     if (!isCurrent()) throw new Error("The account or source collection changed before the note could be saved.");
     const next = cloneRecord(record);
     if (isNativeModelRecord(record, "CapturedNote")) {
-      const now = new Date(opts.authoredAt || Date.now());
+      const now = new Date(opts.editedAt ?? Date.now());
       const draft = body && typeof body === "object" ? body : splitDocument(body);
       const title = String(draft.title || "Untitled");
       const noteBody = String(draft.body || "");
@@ -11623,7 +11679,7 @@
     const nextFingerprint = await fingerprint(body);
     const bodyChanged = oldBodyFingerprint !== nextFingerprint;
     const oldVersion = Number(fieldValue(record, "contentVersion") || 1);
-    const now = new Date(opts.authoredAt || Date.now());
+    const now = new Date(opts.editedAt ?? Date.now());
     const split = splitDocument(body);
     const oldPath = recordPath(record);
     const nextPath = opts.relativePath || currentPathForTitle(split.title, record.recordName, oldPath);
@@ -11737,7 +11793,9 @@
       try {
         rememberPendingEditBaseline(edit);
         state.pendingEditFlush.recordName = edit.recordName;
-        const recordSaved = await saveRecord(based, edit.body, { authoredAt: edit.updatedAt });
+        const recordSaved = await saveRecord(based, edit.body, { editedAt: edit.updatedAt, editRevision: edit.revision });
+        if (!accountSessionCurrent(session)) return;
+        await keepAcknowledgedNoteVersion(edit.recordName, edit.revision);
         if (!accountSessionCurrent(session)) return;
         const saved = state.syncBaselines.get(edit.recordName);
         const latest = pendingEditFor(edit.recordName);
@@ -11800,6 +11858,7 @@
     const isFirstSaveForNewNote = state.pendingNewNoteRecords.has(recordName);
     const session = state.accountSession;
     const parts = editorDraftParts();
+    parts.editedAt = queuedEdit?.updatedAt ?? draftFor(recordName)?.updatedAt ?? Date.now();
     const generation = state.saveGeneration;
     const superseded = function () {
       return generation !== state.saveGeneration || (operationContext
@@ -11814,6 +11873,7 @@
       // Keep the newest editor snapshot if the previous one has yet to start.
       previous.title = parts.title;
       previous.body = parts.body;
+      previous.editedAt = parts.editedAt;
       previous.edit = queuedEdit;
       return state.savePromise;
     }
@@ -11828,17 +11888,18 @@
         if (generation !== state.saveGeneration) return;
         parts.started = true;
         let documentToSave = parts;
+        let editedAtToSave = parts.editedAt;
         // An earlier write may have merged remote text while this edit was queued.
-        if (previous?.blocked || (previous?.savedDocument && !sameSyncDocument(previous, previous.savedDocument))) {
-          const rebased = previous.blocked ? { conflict: true } : noteSync.mergeDocument(previous, parts, previous.savedDocument);
-          if (rebased.conflict) {
-            parts.blocked = true;
-            state.recoveredEditNames.add(recordName);
-            const error = new Error("A later edit overlaps with a change from another device. Arbor kept your latest text as a local draft.");
-            error.arborPreservedDraft = true;
-            throw error;
+        let committedWinner = null;
+        if (previous?.savedDocument && !sameSyncDocument(previous, previous.savedDocument)) {
+          const rebased = noteSync.mergeDocument(previous, parts, previous.savedDocument);
+          if (!rebased.conflict) {
+            documentToSave = rebased.merged;
+            editedAtToSave = Math.max(editedAtToSave, noteSync.editMillis(fieldValue(previous.savedRecord, "modifiedAt")) ?? 0);
+          } else if (!noteSync.preferLocalEdit(parts.editedAt, fieldValue(previous.savedRecord, "modifiedAt"))) {
+            committedWinner = previous.savedRecord;
+            documentToSave = previous.savedDocument;
           }
-          documentToSave = rebased.merged;
         }
         const selectedNote = state.notes.find(function (note) { return note.recordName === recordName; });
         const nativeSchema = operationContext ? operationContext.nativeSchema : state.nativeSchema;
@@ -11860,7 +11921,13 @@
         else rememberPendingEditBaseline(pendingNow);
         const body = saveBodyForDocument(documentToSave, latest);
         const submittedDocument = documentForSaveBody(body, latest);
-        const saved = await saveRecord(latest, body, { authoredAt: parts.edit?.updatedAt }, null, undefined, operationContext);
+        if (committedWinner) await discardConflictedNoteVersion(recordName, parts.edit?.revision);
+        if (superseded()) return;
+        const saved = committedWinner || await saveRecord(latest, body, {
+          editedAt: editedAtToSave, editRevision: parts.edit?.revision
+        }, null, undefined, operationContext);
+        if (superseded()) return;
+        if (!committedWinner) await keepAcknowledgedNoteVersion(recordName, parts.edit?.revision);
         if (superseded()) return;
         const savedDocument = state.syncBaselines.get(recordName) || submittedDocument;
         parts.savedRecord = saved;
@@ -11870,7 +11937,7 @@
         const active = state.selectedRecordName === recordName;
         const storedDraft = draftFor(recordName);
         const pendingEdit = pendingEditFor(recordName);
-        const newerDraft = (storedDraft && !sameSyncDocument(storedDraft, parts)) ||
+        let newerDraft = (storedDraft && !sameSyncDocument(storedDraft, parts)) ||
           (pendingEdit && (pendingEdit.revision !== parts.edit?.revision ||
             !sameSyncDocument(recoveredEditDocument(pendingEdit), parts)));
         const documentChanged = !sameSyncDocument(parts, savedDocument);
@@ -11882,24 +11949,34 @@
         } else if (newerEdit && !queuedFollowUp && documentChanged) {
           const currentDocument = editorDraftParts();
           const combined = noteSync.mergeDocument(parts, currentDocument, savedDocument);
-          if (!combined.conflict) {
-            replaceActiveEditorDocument(recordName, combined.merged);
+          const currentEditedAt = pendingEditFor(recordName)?.updatedAt ?? storedDraft?.updatedAt;
+          const useLocal = !combined.conflict || noteSync.preferLocalEdit(currentEditedAt, fieldValue(saved, "modifiedAt"));
+          if (useLocal) {
+            const nextEditor = combined.conflict ? currentDocument : combined.merged;
+            const nextEditedAt = combined.conflict ? currentEditedAt
+              : Math.max(currentEditedAt ?? 0, noteSync.editMillis(fieldValue(saved, "modifiedAt")) ?? 0) || undefined;
+            replaceActiveEditorDocument(recordName, nextEditor);
             state.dirty = true;
-            state.bodyDirty = combined.merged.body !== savedDocument.body;
+            state.bodyDirty = nextEditor.body !== savedDocument.body;
             state.editorHistoryBaseline = captureEditorHistorySnapshot({ editorBodyChanged: true });
             rememberSyncBaseline(recordName, savedDocument);
-            persistCurrentDraft();
+            writeDraft(recordName, nextEditor, nextEditedAt);
             adoptSavedPendingBase(recordName, saved, savedDocument);
-            rememberPendingEdit(recordName, currentMarkdown());
+            rememberPendingEdit(recordName, currentMarkdown(), nextEditedAt);
             window.clearTimeout(state.saveTimer);
             state.saveTimer = window.setTimeout(function () { flushSave().catch(function () {}); }, 350);
           } else {
-            state.recoveredEditNames.add(recordName);
-            state.pendingRemoteRecords.set(recordName, saved);
-            persistCurrentDraft();
-            showSaveProblem("A later edit overlaps with a change from another device. Arbor saved the earlier merge to iCloud and kept your latest text as a local draft.", recordName);
+            await discardConflictedNoteVersion(recordName, pendingEdit?.revision);
+            if (superseded()) return;
+            if (state.selectedRecordName === recordName && flights.length === 1 &&
+                pendingEditFor(recordName)?.revision === pendingEdit?.revision &&
+                sameSyncDocument(editorDraftParts(), currentDocument)) {
+              replaceActiveEditorDocument(recordName, savedDocument);
+              state.dirty = false;
+              newerEdit = false;
+              newerDraft = false;
+            }
           }
-          newerEdit = true;
         }
         if (isFirstSaveForNewNote && state.pendingNewNoteRecords.has(recordName)) {
           state.pendingNewNoteRecords.delete(recordName);

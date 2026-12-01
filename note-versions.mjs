@@ -110,20 +110,62 @@ export function createNoteVersionStore({ scope, isCurrent, indexedDB, memoryOnly
 
   return {
     read: noteId => note(noteId),
-    capture: (noteId, version, original) => note(noteId, entry => {
+    acknowledged: entry => acknowledgedRows(entry.rows, entry.draftRevisions),
+    capture: (noteId, version, original, draftRevision) => note(noteId, entry => {
       const rows = captureNoteVersion(entry.rows, version, original);
-      return rows === entry.rows ? entry : { ...entry, rows, pendingScope: scope };
+      if (rows === entry.rows) return entry;
+      const draftRevisions = { ...entry.draftRevisions };
+      if (draftRevision) draftRevisions[version.id] = draftRevision;
+      return { ...entry, rows, draftRevisions: retainDraftRevisions(draftRevisions, rows), pendingScope: scope };
+    }),
+    discard: (noteId, revision) => note(noteId, entry => {
+      if (!revision) return entry;
+      const rows = entry.rows.filter(row => !isDiscardedRevision(entry.draftRevisions?.[row.id], revision));
+      if (rows.length === entry.rows.length) return entry;
+      return { ...entry, rows, draftRevisions: retainDraftRevisions(entry.draftRevisions, rows),
+        pendingScope: rows.length ? entry.pendingScope : undefined };
+    }),
+    keep: (noteId, revision) => note(noteId, entry => {
+      const draftRevisions = { ...entry.draftRevisions };
+      let changed = false;
+      for (const id of Object.keys(draftRevisions)) {
+        if (draftRevisions[id] === revision) {
+          delete draftRevisions[id];
+          changed = true;
+        }
+      }
+      return changed ? { ...entry, draftRevisions, pendingScope: scope } : entry;
     }),
     confirm: (noteId, cloudRows) => note(noteId, entry => {
       const rows = mergeNoteVersions(entry.rows, cloudRows);
-      const pending = JSON.stringify(rows) !== JSON.stringify(cloudRows);
-      return { ...entry, rows, pendingScope: pending ? scope : undefined };
+      const confirmed = new Set(cloudRows.map(row => row.id));
+      const draftRevisions = retainDraftRevisions(entry.draftRevisions, rows.filter(row => !confirmed.has(row.id)));
+      const pending = JSON.stringify(acknowledgedRows(rows, draftRevisions)) !== JSON.stringify(cloudRows);
+      return { ...entry, rows, draftRevisions, pendingScope: pending ? scope : undefined };
     }),
     pending: () => memoryOnly ? Promise.resolve([]) : transact(false, (store, result) => {
       const request = store.index("pending").getAllKeys(scope);
       request.onsuccess = () => result(request.result.map(key => key[1]));
     })
   };
+}
+
+function acknowledgedRows(rows, revisions) {
+  return rows.filter(row => typeof revisions?.[row.id] !== "string");
+}
+
+function retainDraftRevisions(revisions, rows) {
+  return Object.fromEntries(rows.filter(row => typeof revisions?.[row.id] === "string").map(row => [row.id, revisions[row.id]]));
+}
+
+function isDiscardedRevision(candidate, rejected) {
+  if (!candidate) return false;
+  if (candidate === rejected) return true;
+  // A single writer replaces its pending journal entry on every edit. Older
+  // unacknowledged snapshots from that writer belong to the same losing draft.
+  const left = /^(.+):(\d+)$/.exec(candidate);
+  const right = /^(.+):(\d+)$/.exec(rejected);
+  return Boolean(left && right && left[1] === right[1] && Number(left[2]) < Number(right[2]));
 }
 
 async function digest(value) {

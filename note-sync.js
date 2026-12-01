@@ -136,6 +136,19 @@
       && remoteTextContained(base.body, local.body, remote.body);
   }
 
+  function editMillis(value) {
+    const time = value instanceof Date ? value.getTime()
+      : typeof value === "number" ? value
+      : typeof value === "string" && /^\d{4}-\d{2}-\d{2}T/.test(value) ? Date.parse(value) : NaN;
+    return Number.isSafeInteger(time) && time > 0 ? time : null;
+  }
+
+  function preferLocalEdit(localEditedAt, cloudEditedAt) {
+    const local = editMillis(localEditedAt);
+    const cloud = editMillis(cloudEditedAt);
+    return local !== null && cloud !== null && local > cloud;
+  }
+
   function isRecordConflict(error) {
     if (!error) return false;
     const values = [error.reason, error.message, error.description, error.serverErrorCode, error.code, error.errorCode];
@@ -148,6 +161,8 @@
     mergeText: mergeText,
     mergeDocument: mergeDocument,
     remoteEditsContained: remoteEditsContained,
+    editMillis: editMillis,
+    preferLocalEdit: preferLocalEdit,
     isRecordConflict: isRecordConflict
   });
 });

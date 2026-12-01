@@ -34,7 +34,7 @@
   <link rel="preload" href="./vendor/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./fonts.css?v=arb-271-averia">
   <link rel="stylesheet" href="./styles.css?v=arb-276-formatting">
-  <link rel="stylesheet" href="./ui.css?v=about-note-rail">
+  <link rel="stylesheet" href="./ui.css?v=note-info-design">
   <link rel="stylesheet" href="./arbor-view.css">
   <link rel="stylesheet" href="./settings.css?v=arb-315-glass-lab">
   <link rel="stylesheet" href="./pwa.css?v=reliable-update-banner">
@@ -58,7 +58,7 @@
   <script src="./note-sync.js?v=arb-287-newest-edit" data-required-global="ArborNoteSync" defer></script>
   <script src="./launch-library.js?v=arb-14-edit-journal" data-required-global="ArborLaunchLibrary" defer></script>
   <script type="module" src="./glass-material.mjs?v=arb-316"></script>
-  <script src="./app-bootstrap.js?v=reliable-update-banner" defer></script>
+  <script src="./app-bootstrap.js?v=note-info-design" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -233,11 +233,6 @@
           <span>Search</span>
         </button>
 
-        <button class="all-notes-link nav-row" id="shared-note-open" type="button" aria-haspopup="dialog" aria-controls="shared-note-dialog" hidden>
-          <svg class="search-nav-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M8 12l4-4m-6.5 6.5-1 1a3 3 0 0 1-4.2-4.2l3.2-3.2a3 3 0 0 1 4.2 0m4.6 3.8a3 3 0 0 0 4.2 0l3.2-3.2a3 3 0 0 0-4.2-4.2l-1 1" transform="translate(1.5 1.5) scale(.85)"/></svg>
-          <span>Open shared note</span>
-        </button>
-
         <button class="all-notes-link nav-row" id="arbors-beta-launch" type="button" aria-controls="arbors-workspace" title="Arbors Beta" hidden>
           <svg class="search-nav-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4m0 8 5-4m-5 2L5 6"/><circle cx="10" cy="4" r="1.3"/><circle cx="15" cy="8" r="1.3"/><circle cx="5" cy="6" r="1.3"/></svg>
           <span>Arbors <small class="arbors-beta-label">Beta</small></span>
@@ -324,7 +319,6 @@
           <button class="back-button back-to-list" id="back-to-list-button" type="button" aria-label="Back to notes">‹</button>
           <button class="arbors-beta-return" id="arbors-beta-return" type="button" hidden>Return to Arbor</button>
           <div class="editor-date" id="modified-at" tabindex="0" aria-label="Note dates" title="Hover to show creation date"></div>
-          <button class="note-actions-button" id="note-share-button" type="button" aria-label="Share note" title="Share note" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 12V3m-3 3 3-3 3 3M6 8H4v9h12V8h-2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           <button class="note-actions-button" id="note-actions-button" type="button" aria-label="About this note" title="About this note" aria-controls="about-note-panel" aria-expanded="false"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.75" y="2.75" width="14.5" height="14.5" rx="2.25"></rect><rect x="12" y="4.5" width="3.4" height="11" rx="1.2" fill="currentColor" stroke="none"></rect></svg></button>
         </header>
         <div class="editor-scroll">
@@ -360,14 +354,18 @@
         </header>
         <div class="about-note-content" id="about-note-content">
           <section id="about-information" class="about-note-section" role="tabpanel" aria-labelledby="about-tab-information">
+            <dl class="about-note-metrics">
+              <div><dt>Created</dt><dd id="about-created"></dd></div>
+              <div><dt>Last Edited</dt><dd id="about-modified"></dd></div>
+              <div><dt>Word Count</dt><dd id="about-word-count"></dd></div>
+              <div><dt>Read Time</dt><dd id="about-read-time"></dd></div>
+            </dl>
             <section class="about-note-ownership" aria-labelledby="about-ownership-heading">
               <h3 id="about-ownership-heading">Ownership</h3>
               <details id="about-ownership">
                 <summary>
                   <svg id="about-ownership-lock" viewBox="0 0 20 20" aria-hidden="true"><rect x="4.5" y="8.5" width="11" height="8.5" rx="2"/><path d="M7 8.5V6a3 3 0 0 1 6 0v2.5"/></svg>
-                  <svg id="about-ownership-share" viewBox="0 0 20 20" aria-hidden="true" hidden><path d="M10 12V3m-3 3 3-3 3 3M6 8H4v9h12V8h-2"/></svg>
                   <span id="about-ownership-label">Private</span>
-                  <svg class="about-ownership-chevron" viewBox="0 0 20 20" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg>
                 </summary>
                 <div class="about-sharing-options">
                   <p id="about-sharing-copy"></p>
@@ -375,12 +373,10 @@
                 </div>
               </details>
             </section>
-            <dl class="about-note-metrics">
-              <div><dt>Created</dt><dd id="about-created"></dd></div>
-              <div><dt>Last Edited</dt><dd id="about-modified"></dd></div>
-              <div><dt>Word Count</dt><dd id="about-word-count"></dd></div>
-              <div><dt>Read Time</dt><dd id="about-read-time"></dd></div>
-            </dl>
+            <section id="about-users" class="about-note-data-section" aria-labelledby="about-users-heading" hidden>
+              <h3 id="about-users-heading">Users</h3>
+              <ul id="about-user-list"></ul>
+            </section>
             <section class="about-note-data-section" aria-labelledby="about-history-heading">
               <h3 id="about-history-heading">History</h3>
               <div id="about-history"></div>
@@ -392,7 +388,7 @@
             </section>
             <section class="about-note-data-section" aria-labelledby="about-location-heading">
               <h3 id="about-location-heading">Location</h3>
-              <div class="about-note-empty" id="about-location">No location is saved with this note.</div>
+              <div class="about-note-empty" id="about-location">No Location</div>
             </section>
           </section>
           <section id="about-formatting" class="about-note-section about-formatting" role="tabpanel" aria-labelledby="about-tab-formatting" hidden>

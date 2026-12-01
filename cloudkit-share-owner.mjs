@@ -48,7 +48,7 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
     try {
       response = await client.lookupRecords([noteID], zoneID, checkpointKeys);
     } catch (error) {
-      if (error?.serverErrorCode === "ZONE_NOT_FOUND") return null;
+      if ((error?.code || error?.serverErrorCode) === "ZONE_NOT_FOUND") return null;
       throw error;
     }
     checkCurrent();
@@ -64,6 +64,29 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
       throw new Error("iCloud returned a shared note with an invalid checkpoint.");
     }
     return { ...route, root };
+  }
+
+  async function members(noteID, ownerName) {
+    const prepared = await findRoot(noteID);
+    const shareID = prepared?.root.share?.recordName;
+    if (!shareID) return [];
+    const response = await privateDatabase.fetchRecords(shareID, { zoneID });
+    checkCurrent();
+    const share = response?.records?.[0];
+    const participants = share?.participants ?? share?.users;
+    if (response?.hasErrors || share?.recordName !== shareID || share.recordType !== "cloudkit.share"
+        || share.deleted || !Array.isArray(participants)) throw new Error("Sharing details are unavailable.");
+    const names = [];
+    let ownerLabel = ownerName || "Owner";
+    for (const member of participants) {
+      const identity = member.userIdentity || member;
+      const components = identity.nameComponents || {};
+      const name = components.givenName || components.familyName || "";
+      const role = member.type || member.role;
+      if (role === "OWNER" || identity.userRecordName === accountID) ownerLabel = name || ownerLabel;
+      else if (["PRIVATE_USER", "USER"].includes(role) && member.acceptanceStatus === "ACCEPTED") names.push(name || "Collaborator");
+    }
+    return names.length ? [ownerLabel, ...names] : [];
   }
 
   async function open(noteID) {
@@ -152,7 +175,7 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
           desiredRecordTypes: [noteType], desiredKeys: [], resultsLimit: 100,
         });
       } catch (error) {
-        if (error?.serverErrorCode === "ZONE_NOT_FOUND") return roots;
+        if ((error?.code || error?.serverErrorCode) === "ZONE_NOT_FOUND") return roots;
         throw error;
       }
       checkCurrent();
@@ -171,7 +194,7 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
   }
 
   return {
-    findRoot, open, prepare, listRoots,
+    findRoot, open, prepare, listRoots, members,
     showInvitations(prepared) {
       checkCurrent();
       if (prepared?.root?.recordType !== noteType || prepared.root.recordName !== prepared.noteID

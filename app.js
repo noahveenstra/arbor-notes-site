@@ -37,6 +37,7 @@
   let ownedRootsKey = "";
   let ownedRoots = new Set();
   let ownerRefreshAt = 0;
+  let aboutMembership = null;
   let sharePreparingRecord = "";
 
   const defaultLayout = { sidebarWidth: 195, listWidth: 340, sidebarCollapsed: false };
@@ -559,6 +560,7 @@
     resetSharedNote();
     sharedOwnerPromise = sharedOwnerSession = null;
     ownerRefreshAt = 0;
+    aboutMembership = null;
     arborsOptInScope = "";
     arborsBeta?.reset();
     stopSavedArborSync();
@@ -646,7 +648,7 @@
   }
 
   function resetSignedOutAccount() {
-    pendingSharedInvite = "";
+    pendingSharedInvite = null;
     stopAppearanceSync();
     const session = ++state.accountSession;
     cancelFolderNameRequest?.();
@@ -1587,12 +1589,12 @@
 
   // Keep invite secrets in this tab's memory after handling the link.
   function readSharedInvite() {
-    if (!window.location.hash.startsWith("#share=")) return "";
+    if (window.location.hash !== "#share" && !window.location.hash.startsWith("#share=")) return null;
     const url = new URL(window.location.href);
     const link = new URLSearchParams(url.hash.slice(1)).get("share") || "";
     url.hash = "";
     window.history.replaceState(window.history.state, "", url);
-    return link.length <= 2048 ? link : "";
+    return link.length <= 2048 ? link : null;
   }
 
   function sharedNoteSession() {
@@ -1678,27 +1680,61 @@
     $("rich-editor").replaceChildren(panel);
   }
 
-  function updateOwnerShareButton() {
-    const button = $("note-share-button");
-    const alreadyPrepared = ownedShareRecord(state.selectedRecord);
-    button.hidden = !sharedNoteSession() || !sharedDocumentID(state.selectedRecord)
-      || (isArchived(state.selectedRecord) && !alreadyPrepared);
-    button.disabled = Boolean(sharePreparingRecord);
-
+  function renderNoteOwnership() {
     const disclosure = $("about-ownership");
-    const noteId = state.selectedRecordName || "";
-    if (disclosure.dataset.noteId !== noteId) {
+    const note = state.selectedRecord;
+    const noteId = sharedDocumentID(note);
+    const account = sharedNoteSession();
+    const canShare = account && noteId && (!isArchived(note) || ownedShareRecord(note));
+    if (disclosure.dataset.noteId !== state.selectedRecordName) {
       disclosure.open = false;
-      disclosure.dataset.noteId = noteId;
+      disclosure.dataset.noteId = state.selectedRecordName || "";
     }
-    $("about-ownership-label").textContent = alreadyPrepared ? "Manage sharing" : "Private";
-    $("about-ownership-lock").toggleAttribute("hidden", alreadyPrepared);
-    $("about-ownership-share").toggleAttribute("hidden", !alreadyPrepared);
-    $("about-share-button").hidden = button.hidden;
-    $("about-share-button").disabled = button.disabled;
-    $("about-sharing-copy").textContent = button.hidden
-      ? (state.demo ? "Sign in to iCloud to share notes." : "Sharing is unavailable for this note.")
-      : "Invite people to view or edit, or publish a view-only link.";
+    const button = $("about-share-button");
+    button.hidden = !canShare;
+    button.disabled = Boolean(sharePreparingRecord);
+    $("about-sharing-copy").textContent = canShare ? "Invite people to view or edit, or publish a view-only link." :
+      (state.demo ? "Sign in to iCloud to share notes." : "Sharing is unavailable for this note.");
+
+    const matches = aboutMembership && aboutMembership.session === state.accountSession && aboutMembership.noteId === noteId;
+    const roster = matches ? aboutMembership.members : null;
+    const collaborative = Boolean(roster?.length);
+    const label = collaborative ? "Collaborative" : (matches && !roster ? aboutMembership.status :
+      (!account && ownedShareRecord(note) ? "Unavailable" : "Private"));
+    $("about-ownership-label").textContent = label;
+    $("about-ownership-lock").toggleAttribute("hidden", label !== "Private");
+    $("about-users").hidden = !collaborative;
+    const list = $("about-user-list");
+    if (!collaborative) { list.replaceChildren(); return; }
+    if (aboutMembership.rendered && list.childElementCount) return;
+    list.replaceChildren();
+    for (const name of roster) {
+      const item = document.createElement("li");
+      const avatar = document.createElement("span");
+      avatar.className = "about-user-avatar";
+      avatar.setAttribute("aria-hidden", "true");
+      avatar.textContent = Array.from(name)[0]?.toLocaleUpperCase() || "";
+      item.append(avatar, document.createTextNode(name));
+      list.appendChild(item);
+    }
+    aboutMembership.rendered = true;
+  }
+
+  async function loadAboutMembership(refresh = false) {
+    const account = sharedNoteSession();
+    const noteId = sharedDocumentID(state.selectedRecord);
+    if (!account || !noteId || $("about-note-panel").inert || $("about-information").hidden) return;
+    if (!refresh && aboutMembership?.noteId === noteId && aboutMembership.session === account.id) return;
+    const request = { noteId, session: account.id, status: "Checking…", members: null };
+    aboutMembership = request;
+    renderNoteOwnership();
+    try {
+      const owner = await ownerForSession(account);
+      request.members = await owner.members(noteId, accountDisplayName());
+    } catch (_) {
+      request.status = "Unavailable";
+    }
+    if (aboutMembership === request && sharedNoteSession()?.id === account.id && sharedDocumentID(state.selectedRecord) === noteId) renderNoteOwnership();
   }
 
   function ownerForSession(account) {
@@ -1752,7 +1788,7 @@
     if (!account || !id || sharePreparingRecord || (isArchived(record) && !ownedShareRecord(record))) return;
     const current = () => sharedNoteSession()?.id === account.id && state.selectedRecordName === recordName;
     sharePreparingRecord = recordName;
-    updateOwnerShareButton();
+    renderNoteOwnership();
     $("note-page").inert = true;
     try {
       const owner = await ownerForSession(account);
@@ -1785,14 +1821,14 @@
     } finally {
       if (sharePreparingRecord === recordName) sharePreparingRecord = "";
       if (current()) $("note-page").inert = false;
-      updateOwnerShareButton();
+      renderNoteOwnership();
     }
   }
 
   function showPendingSharedInvite() {
-    if (!pendingSharedInvite || !sharedNoteSession()) return;
+    if (pendingSharedInvite === null || !sharedNoteSession()) return;
     const invite = pendingSharedInvite;
-    pendingSharedInvite = "";
+    pendingSharedInvite = null;
     openSharedNoteDialog(invite);
   }
 
@@ -1801,7 +1837,6 @@
     $("welcome-screen").hidden = true;
     $("setup-screen").hidden = true;
     frame.hidden = false;
-    $("shared-note-open").hidden = !sharedNoteSession();
     showPendingSharedInvite();
     void refreshOwnedShares();
   }
@@ -3323,8 +3358,7 @@
   }
 
   function renderAll() {
-    $("shared-note-open").hidden = !sharedNoteSession();
-    updateOwnerShareButton();
+    renderNoteOwnership();
     if (!$("settings-modal").hidden) renderRecoveredEdits();
     scheduleSemanticPreparation();
     syncArborsBetaUI();
@@ -3590,9 +3624,10 @@
   }
 
   function readTimeLabel(wordCount) {
-    if (!wordCount) return "0 min";
+    if (!wordCount) return "0 minutes";
     if (wordCount < 220) return "Less than a minute";
-    return "About " + Math.ceil(wordCount / 220) + " min";
+    const minutes = Math.ceil(wordCount / 220);
+    return "About " + minutes + (minutes === 1 ? " minute" : " minutes");
   }
 
   function attachmentMetadata(record) {
@@ -3600,19 +3635,21 @@
     if (Array.isArray(raw)) return raw.filter(function (item) { return item && typeof item.name === "string"; });
     if (typeof raw !== "string") return [];
     try {
-      const value = JSON.parse(raw);
+      const field = record.fields?.attachmentsData || record.fields?.CD_attachmentsData;
+      const json = field?.type === "BYTES" ? new TextDecoder().decode(Uint8Array.from(atob(raw), ch => ch.charCodeAt(0))) : raw;
+      const value = JSON.parse(json);
       return Array.isArray(value) ? value.filter(function (item) { return item && typeof item.name === "string"; }) : [];
-    } catch (_) { return []; }
+    } catch (_) { return null; }
   }
 
   function renderAboutAttachments(note) {
     const host = $("about-attachments");
     const attachments = attachmentMetadata(note.record);
     host.replaceChildren();
-    if (!attachments.length) {
+    if (!attachments?.length) {
       const empty = document.createElement("div");
       empty.className = "about-note-empty";
-      empty.textContent = "No attachment metadata is available in the web note record.";
+      empty.textContent = attachments ? "No Attachments" : "Attachments unavailable";
       host.appendChild(empty);
       return;
     }
@@ -3632,10 +3669,7 @@
       card.append(preview, name);
       list.appendChild(card);
     });
-    const previewNotice = document.createElement("div");
-    previewNotice.className = "about-note-empty";
-    previewNotice.textContent = "File previews aren’t available in the web client yet.";
-    host.append(list, previewNotice);
+    host.appendChild(list);
   }
 
   function renderAboutHistory(recordName) {
@@ -3656,67 +3690,58 @@
     host.replaceChildren();
     const legacy = noteRevisionStore ? noteRevisionStore.forNote(state.noteRevisions, noteId) : [];
     const more = $("about-history-more");
-    more.hidden = rows.length <= ABOUT_HISTORY_PREVIEW_COUNT && !legacy.length;
+    // Some older notes have timestamp-only edits. Include them in the same
+    // three-entry preview without offering restore for an edit with no snapshot.
+    const history = [...rows, ...legacy.map(row => ({
+      kind: "activity", id: row.id, author: noteRevisionStore.revisionAuthorLabel(row), editedAt: row.savedAt
+    }))].sort((left, right) => right.editedAt - left.editedAt);
+    more.hidden = history.length <= ABOUT_HISTORY_PREVIEW_COUNT;
     more.setAttribute("aria-expanded", String(expanded));
     more.textContent = expanded ? "Show less" : "Show more";
     const list = document.createElement("ol");
     list.className = "about-note-history";
-    list.setAttribute("aria-label", "Note versions");
-    let labelledCurrent = false;
-    for (const revision of expanded ? rows : rows.slice(0, ABOUT_HISTORY_PREVIEW_COUNT)) {
+    list.setAttribute("aria-label", "Note history");
+    for (const revision of expanded ? history : history.slice(0, ABOUT_HISTORY_PREVIEW_COUNT)) {
       const item = document.createElement("li");
-      const button = document.createElement("button");
-      button.type = "button";
-      button.dataset.versionId = revision.id;
-      button.className = "about-note-version";
-      button.innerHTML = revision.kind === "restore"
+      const activity = revision.kind === "activity";
+      const entry = document.createElement(activity ? "div" : "button");
+      entry.className = "about-note-version";
+      entry.innerHTML = revision.kind === "restore"
         ? '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 8a6.5 6.5 0 1 1 .6 6M4 4v4h4"/></svg>'
         : '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.5 1.5"/></svg>';
-      const content = document.createElement("span");
       const label = document.createElement("span");
-      label.className = "about-note-history-author";
+      const author = document.createElement("span");
+      author.className = "about-note-history-author";
+      author.textContent = revision.author || "";
       const date = new Date(revision.editedAt);
       const time = versionTimeFormat.format(date).replace(/\s/g, "");
-      const action = revision.kind === "restore" ? "restored" : "edited";
-      label.textContent = revision.kind === "original" ? "Earlier version" :
-        (revision.author ? revision.author + " " + action : action[0].toUpperCase() + action.slice(1)) + " at " + time;
+      const action = revision.kind === "restore" ? "restored" : "made an edit";
+      if (revision.kind === "original") label.textContent = "Earlier version";
+      else if (revision.author) label.append(author, document.createTextNode(" " + action + " at " + time));
+      else label.textContent = (revision.kind === "restore" ? "Restored" : "Edited") + " at " + time;
       const when = document.createElement("time");
       when.className = "about-note-history-when";
       when.dateTime = date.toISOString();
       when.textContent = versionDateFormat.format(date);
-      content.append(label, when);
-      button.appendChild(content);
-      button.disabled = !latest || sameSyncDocument(latest, revision);
-      if (button.disabled && latest && !labelledCurrent) {
-        when.textContent += " · Current";
-        labelledCurrent = true;
+      entry.append(label, when);
+      if (!activity) {
+        entry.type = "button";
+        entry.dataset.versionId = revision.id;
+        entry.disabled = !latest || sameSyncDocument(latest, revision);
+        if (revision.id === currentId) entry.setAttribute("aria-current", "true");
+        entry.onclick = () => openNoteVersionConfirmation(noteId, revision);
       }
-      button.onclick = () => openNoteVersionConfirmation(noteId, revision);
-      item.appendChild(button);
+      item.appendChild(entry);
       list.appendChild(item);
     }
-    if (rows.length) host.appendChild(list);
-    if (view?.status || view?.entry?.pendingScope || !rows.length) {
+    if (history.length) host.appendChild(list);
+    const statusText = view?.status || (view?.entry?.pendingScope && !state.demo ? "Waiting to sync with iCloud." :
+      (!history.length ? (view?.loading ? "Loading history…" : "No edits yet") : ""));
+    if (statusText) {
       const status = document.createElement("div");
       status.className = "about-note-empty";
-      status.textContent = view?.status || (view?.entry?.pendingScope && !state.demo ? "Waiting to sync with iCloud." :
-        (view?.loading ? "Loading versions…" : "Versions appear after a pause or a note switch."));
-      if (!rows.length || view?.status || (view?.entry?.pendingScope && !state.demo)) host.appendChild(status);
-    }
-    if (expanded && legacy.length) {
-      const earlier = document.createElement("div");
-      earlier.className = "about-note-older-activity";
-      const label = document.createElement("p");
-      label.textContent = "Earlier save activity";
-      const events = document.createElement("ol");
-      events.className = "about-note-history";
-      for (const revision of legacy) {
-        const item = document.createElement("li");
-        item.textContent = [noteRevisionStore.revisionAuthorLabel(revision), editorDate(new Date(revision.savedAt))].filter(Boolean).join(" · ");
-        events.appendChild(item);
-      }
-      earlier.append(label, events);
-      host.appendChild(earlier);
+      status.textContent = statusText;
+      host.appendChild(status);
     }
     if (focused) list.querySelector('[data-version-id="' + CSS.escape(focused) + '"]')?.focus();
   }
@@ -3732,14 +3757,21 @@
     $("about-created").textContent = editorDate(note.createdAt);
     $("about-modified").textContent = editorDate(note.modifiedAt);
     const count = noteBodyWordCount(note);
-    $("about-word-count").textContent = count.toLocaleString() + (count === 1 ? " word" : " words");
+    $("about-word-count").textContent = count.toLocaleString() + (count === 1 ? " Word" : " Words");
     $("about-read-time").textContent = readTimeLabel(count);
+    renderNoteOwnership();
+    void loadAboutMembership();
     renderAboutAttachments(note);
     renderAboutHistory(note.recordName);
     const location = fieldValue(note.record, "locationData") || fieldValue(note.record, "location");
-    $("about-location").textContent = location
-      ? "Location details are saved, but an interactive map isn’t available in the current web client."
-      : "Location data isn’t available in the current web note record.";
+    let place = location;
+    if (typeof place === "string" && place.trimStart().startsWith("{")) {
+      try { place = JSON.parse(place); } catch (_) { place = null; }
+    }
+    const coordinates = Number.isFinite(place?.latitude) && Number.isFinite(place?.longitude)
+      ? place.latitude.toFixed(4) + ", " + place.longitude.toFixed(4) : "";
+    $("about-location").textContent = (typeof place === "string" ? place : place?.name || coordinates)
+      || (location ? "Location unavailable" : "No Location");
     const header = noteFontValue(note.record, "header");
     const body = noteFontValue(note.record, "body");
     syncNoteFontChoices("about", "header", header);
@@ -3844,7 +3876,7 @@
       if (selected && moveFocus) tab.focus({ preventScroll: true });
     });
     if (name === "formatting") syncAboutFormatting();
-    if (name === "information") renderAboutHistory();
+    if (name === "information") { renderAboutHistory(); void loadAboutMembership(); }
   }
 
   function toggleAboutPanel(forceOpen, { immediate = false, focus = false } = {}) {
@@ -3861,6 +3893,7 @@
       panel.inert = false;
       panel.setAttribute("aria-hidden", "false");
       noteVersionView = null;
+      aboutMembership = null;
       $("about-ownership").open = false;
       $("about-note-content").scrollTop = 0;
       setAboutTab("information", false);
@@ -9013,7 +9046,7 @@
       workspace.hidden = true; empty.hidden = false;
       $("note-actions-button").hidden = true;
       state.selectedRecord = null; state.selectedRecordName = null;
-      updateOwnerShareButton();
+      renderNoteOwnership();
       toggleAboutPanel(false, { immediate: true });
       state.editorHistoryBaseline = null;
       state.draftBaseline = null;
@@ -9029,7 +9062,7 @@
     useWarmPreviewBody(note);
     state.selectedRecord = note.record;
     state.selectedRecordName = note.recordName;
-    updateOwnerShareButton();
+    renderNoteOwnership();
     applyNoteFontStyle(note);
     registerOpenNote(note);
     $("note-actions-button").hidden = false;
@@ -10005,7 +10038,7 @@
     const userID = String(identity.userRecordName || "").trim();
     if (state.database && state.connectionUserID === userID && !state.accountCacheSuspended) return;
     if (state.user && state.connectionUserID !== userID) {
-      pendingSharedInvite = "";
+      pendingSharedInvite = null;
       resetSharedNote();
     }
     stopAppearanceSync();
@@ -15961,12 +15994,11 @@
       if (state.dirty) flushSave().catch(function () {});
     });
     $("search-nav-button").addEventListener("click", function () { openSearch(this); });
-    $("shared-note-open").addEventListener("click", function () { openSharedNoteDialog(); });
-    $("note-share-button").addEventListener("click", function () { void openOwnedSharing(); });
-    window.addEventListener("focus", function () { void refreshOwnedShares(); });
+    $("shared-note-dialog").addEventListener("close", () => { void loadAboutMembership(true); });
+    window.addEventListener("focus", function () { void refreshOwnedShares(); void loadAboutMembership(true); });
     window.addEventListener("hashchange", function () {
       const invite = readSharedInvite();
-      if (!invite) return;
+      if (invite === null) return;
       pendingSharedInvite = invite;
       showPendingSharedInvite();
     });

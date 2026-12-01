@@ -16436,6 +16436,7 @@
   function applySharedAppearance(appearance) {
     hasAccountAppearance = true;
     state.appearance = withSharedAppearance(appearance);
+    persistAppearance();
     applyAppearance();
   }
 

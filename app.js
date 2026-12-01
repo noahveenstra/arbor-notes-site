@@ -39,6 +39,7 @@
   let ownerRefreshAt = 0;
   let aboutMembership = null;
   let sharePreparingRecord = "";
+  let sharingError = "";
 
   const defaultLayout = { sidebarWidth: 195, listWidth: 340, sidebarCollapsed: false };
   const overlayNavigation = window.matchMedia("(max-width: 899px)");
@@ -561,6 +562,7 @@
     sharedOwnerPromise = sharedOwnerSession = null;
     ownerRefreshAt = 0;
     aboutMembership = null;
+    sharingError = "";
     arborsOptInScope = "";
     arborsBeta?.reset();
     stopSavedArborSync();
@@ -1689,12 +1691,16 @@
     if (disclosure.dataset.noteId !== state.selectedRecordName) {
       disclosure.open = false;
       disclosure.dataset.noteId = state.selectedRecordName || "";
+      sharingError = "";
     }
     const button = $("about-share-button");
     button.hidden = !canShare;
     button.disabled = Boolean(sharePreparingRecord);
-    $("about-sharing-copy").textContent = canShare ? "Invite people to view or edit, or publish a view-only link." :
+    button.textContent = sharingError ? "Try again" : "Sharing options";
+    const normalCopy = canShare ? "Invite people to view or edit, or publish a view-only link." :
       (state.demo ? "Sign in to iCloud to share notes." : "Sharing is unavailable for this note.");
+    const copy = (note && sharePreparingRecord === state.selectedRecordName) ? "Preparing sharing options…" : sharingError || normalCopy;
+    if ($("about-sharing-copy").textContent !== copy) $("about-sharing-copy").textContent = copy;
 
     const matches = aboutMembership && aboutMembership.session === state.accountSession && aboutMembership.noteId === noteId;
     const roster = matches ? aboutMembership.members : null;
@@ -1787,6 +1793,7 @@
     const id = sharedDocumentID(record);
     if (!account || !id || sharePreparingRecord || (isArchived(record) && !ownedShareRecord(record))) return;
     const current = () => sharedNoteSession()?.id === account.id && state.selectedRecordName === recordName;
+    sharingError = "";
     sharePreparingRecord = recordName;
     renderNoteOwnership();
     $("note-page").inert = true;
@@ -1817,7 +1824,12 @@
       sharedNoteDialog ||= createSharedNoteDialog({ currentSession: sharedNoteSession, markdownHTML });
       sharedNoteDialog.openOwned(owner, prepared);
     } catch (error) {
-      if (current()) showToast(readableError(error), true);
+      if (current()) {
+        sharingError = error.operation === "assets/transfer" && error.code === "NETWORK_ERROR"
+          ? "The sharing snapshot couldn’t reach iCloud. Check your connection and try again."
+          : readableError(error);
+        if ($("about-note-panel").inert) showToast(sharingError, true);
+      }
     } finally {
       if (sharePreparingRecord === recordName) sharePreparingRecord = "";
       if (current()) $("note-page").inert = false;

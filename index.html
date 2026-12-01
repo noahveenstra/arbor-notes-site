@@ -34,7 +34,7 @@
   <link rel="preload" href="./vendor/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./fonts.css?v=arb-271-averia">
   <link rel="stylesheet" href="./styles.css?v=arb-276-formatting">
-  <link rel="stylesheet" href="./ui.css?v=note-info-design">
+  <link rel="stylesheet" href="./ui.css?v=compact-note-info">
   <link rel="stylesheet" href="./arbor-view.css">
   <link rel="stylesheet" href="./settings.css?v=arb-315-glass-lab">
   <link rel="stylesheet" href="./pwa.css?v=reliable-update-banner">
@@ -58,7 +58,7 @@
   <script src="./note-sync.js?v=arb-287-newest-edit" data-required-global="ArborNoteSync" defer></script>
   <script src="./launch-library.js?v=arb-14-edit-journal" data-required-global="ArborLaunchLibrary" defer></script>
   <script type="module" src="./glass-material.mjs?v=arb-316"></script>
-  <script src="./app-bootstrap.js?v=note-info-design" defer></script>
+  <script src="./app-bootstrap.js?v=compact-note-info" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -368,7 +368,7 @@
                   <span id="about-ownership-label">Private</span>
                 </summary>
                 <div class="about-sharing-options">
-                  <p id="about-sharing-copy"></p>
+                  <p id="about-sharing-copy" role="status"></p>
                   <button class="about-note-action" id="about-share-button" type="button" aria-haspopup="dialog" aria-controls="shared-note-dialog" hidden>Sharing options</button>
                 </div>
               </details>

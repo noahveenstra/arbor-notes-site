@@ -437,21 +437,30 @@ export class CloudKitEncryptedWebServices {
     return this.#request("assets/upload", { tokens, ...(zoneID ? { zoneID } : {}) });
   }
 
-  uploadAssetData(uploadURL, data) {
+  async uploadAssetData(uploadURL, data) {
     if (typeof uploadURL !== "string" || !uploadURL || !(data instanceof Blob || data instanceof ArrayBuffer || ArrayBuffer.isView(data))) {
       throw new TypeError("An asset upload URL and file data are required.");
     }
-    return this.fetchImpl(uploadURL, { method: "POST", body: data, credentials: "omit", redirect: "error", cache: "no-store" }).then(async (response) => {
-      let payload;
-      try { payload = await response.json(); }
-      catch { throw new Error("CloudKit asset upload did not return a usable response."); }
-      if (!response.ok || !payload || payload.serverErrorCode) throw cloudKitError("CloudKit asset upload failed", payload || {});
-      const asset = payload.singleFile || payload;
-      if (!asset || typeof asset !== "object" || typeof asset.fileChecksum !== "string" || !asset.fileChecksum) {
-        throw new Error("CloudKit asset upload did not confirm the file.");
-      }
-      return asset;
-    });
+    // Apple's signed asset URL accepts the raw bytes in a POST. Sending an
+    // octet-stream Content-Type first requires an OPTIONS request in browsers.
+    let response;
+    try {
+      response = await this.fetchImpl(uploadURL, {
+        method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: data,
+        credentials: "omit", redirect: "error", cache: "no-store"
+      });
+    } catch {
+      throw cloudKitError("Couldn’t upload the sharing snapshot to iCloud.", { serverErrorCode: "NETWORK_ERROR" }, { operation: "assets/transfer" });
+    }
+    let payload;
+    try { payload = await response.json(); }
+    catch { throw new Error("CloudKit asset upload did not return a usable response."); }
+    if (!response.ok || !payload || payload.serverErrorCode) throw cloudKitError("CloudKit asset upload failed", payload || {}, { operation: "assets/transfer", httpStatus: response.status });
+    const asset = payload.singleFile || payload;
+    if (!asset || typeof asset !== "object" || typeof asset.fileChecksum !== "string" || !asset.fileChecksum) {
+      throw new Error("CloudKit asset upload did not confirm the file.");
+    }
+    return asset;
   }
 
   lookupRecord(recordName, desiredKeys, zoneID) {

@@ -6,6 +6,8 @@ export const INSTALL_PROMPT_DISMISSED_KEY = "arbor.web.pwa-install-prompt.dismis
 const INSTALL_COPY = "Install Arbor on this device. This stores the app shell in this browser. It does not copy your notes.";
 const IOS_HINT_COPY = "To install Arbor, tap Share, then Add to Home Screen.";
 const UPDATE_COPY = "A new version of Arbor is ready.";
+const UPDATE_CHECK_INTERVAL_MS = 5 * 60_000;
+const UPDATE_CHECK_COOLDOWN_MS = 60_000;
 
 export function isStandaloneDisplay(matchMedia, navigatorLike) {
   try {
@@ -300,6 +302,26 @@ export function startPwaClient(doc, win) {
       }
       watch(registration.installing);
       registration.addEventListener("updatefound", function () { watch(registration.installing); });
+
+      // Long-running and installed tabs can open directly from the cached release.
+      let lastUpdateCheck = -Infinity;
+      let checking = false;
+      async function checkForUpdate() {
+        if (doc.hidden || win.navigator.onLine === false || !registration.active || registration.installing
+            || registration.waiting || checking || typeof registration.update !== "function") return;
+        const now = Date.now();
+        if (now - lastUpdateCheck < UPDATE_CHECK_COOLDOWN_MS) return;
+        lastUpdateCheck = now;
+        checking = true;
+        try { await registration.update(); }
+        catch (_) { /* A failed background check leaves the current release usable. */ }
+        finally { checking = false; }
+      }
+      doc.addEventListener("visibilitychange", checkForUpdate);
+      win.addEventListener("focus", checkForUpdate);
+      win.addEventListener("online", checkForUpdate);
+      win.setInterval(checkForUpdate, UPDATE_CHECK_INTERVAL_MS);
+      void checkForUpdate();
     }).catch(function (error) {
       console.warn("Arbor could not register the app shell.", error);
     });

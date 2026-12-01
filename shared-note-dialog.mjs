@@ -6,6 +6,8 @@ import { createSharedNoteOperations } from "./shared-note-operations.mjs";
 import { createSharedNotePresence } from "./shared-note-presence.mjs";
 import { createSharedNoteOutbox } from "./shared-note-outbox.mjs";
 import { openSharedNoteSession } from "./shared-note-session.mjs";
+import { bindSharedNoteProfiles } from "./shared-note-profiles.mjs";
+import { createAccountProfilePhoto } from "./account-profile-photo.mjs";
 
 const pollInterval = 2500;
 const editSyncDelay = 250;
@@ -13,6 +15,7 @@ const accessCheckInterval = 12_000;
 
 export function createSharedNoteDialog({ currentSession, markdownHTML }) {
   const dialog = document.getElementById("shared-note-dialog");
+  const profiles = bindSharedNoteProfiles(dialog);
   const invitationHost = document.getElementById("icloud-invitation-host");
   const form = document.getElementById("shared-note-form");
   const inputRow = document.getElementById("shared-note-input-row");
@@ -39,6 +42,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML }) {
 
   function clearPreview() {
     closeLive?.();
+    profiles.clear();
     closeLive = canCloseLive = null;
     preview.hidden = true;
     viewActions.hidden = true;
@@ -78,16 +82,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML }) {
     return false;
   }
 
-  async function installLive(share, account, isCurrent) {
-    if (!account.transport?.hasToken()) return false;
-    const client = new CloudKitEncryptedWebServices({
-      containerIdentifier,
-      environment: "production",
-      apiToken: account.apiToken,
-      databaseScope: share.databaseScope || "shared",
-      authTokenStore: account.transport.authTokenStore,
-      fetchImpl: account.transport.fetch,
-    });
+  async function installLive(share, account, isCurrent, client) {
     const operations = createSharedNoteOperations({
       client,
       noteID: share.noteID,
@@ -245,6 +240,17 @@ export function createSharedNoteDialog({ currentSession, markdownHTML }) {
     return currentSession()?.id === account.id;
   }
 
+  function cloudKitClient(account, databaseScope) {
+    return new CloudKitEncryptedWebServices({
+      containerIdentifier,
+      environment: "production",
+      apiToken: account.apiToken,
+      databaseScope,
+      authTokenStore: account.transport.authTokenStore,
+      fetchImpl: account.transport.fetch,
+    });
+  }
+
   async function read(accept) {
     const session = currentSession();
     if (!session || refreshing || !dialog.open || !allowClose()) return;
@@ -263,8 +269,10 @@ export function createSharedNoteDialog({ currentSession, markdownHTML }) {
       if (!result) throw new Error("iCloud could not load the owner’s shared note.");
       if (owned) owned.prepared = result;
       let live = false;
-      if (!result.publishedView) {
-        try { live = await installLive(result, session, isCurrent); } catch {}
+      const client = !result.publishedView && session.transport?.hasToken()
+        ? cloudKitClient(session, result.databaseScope || "shared") : null;
+      if (client) {
+        try { live = await installLive(result, session, isCurrent, client); } catch {}
       }
       if (!isCurrent()) return;
       if (!live) {
@@ -303,6 +311,12 @@ export function createSharedNoteDialog({ currentSession, markdownHTML }) {
         }
       }
       preview.hidden = false;
+      if (client) profiles.open({
+        client, share: result, accountID: session.accountID, current: isCurrent, members: result.members || [],
+        readProfilePhoto: () => createAccountProfilePhoto(
+          client.databaseScope === "private" ? client : cloudKitClient(session, "private"), isCurrent
+        ).read(),
+      });
       inputRow.hidden = true;
       submitButton.hidden = true;
       refreshButton.hidden = false;

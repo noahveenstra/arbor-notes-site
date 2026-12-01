@@ -8,6 +8,28 @@ const invitedTypes = new Set(["USER", "PRIVATE_USER", "ADMINISTRATOR"]);
 const maxAssetBytes = 32 * 1024 * 1024;
 const uuidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u;
 
+export function privateShareMembers(share, ownerID, ownerName = "Owner") {
+  const participants = share?.participants ?? share?.users;
+  if (!Array.isArray(participants)) return [];
+  const owner = { accountID: ownerID, name: ownerName };
+  const members = [];
+  const seen = new Set([ownerID]);
+  for (const member of participants) {
+    if (!member) continue;
+    const identity = member.userIdentity || member;
+    const identityID = typeof identity.userRecordName === "string" ? identity.userRecordName : "";
+    const name = identity.nameComponents?.givenName || identity.nameComponents?.familyName || "";
+    const role = member.type || member.role;
+    if (role === "OWNER" || (identityID && identityID === ownerID)) {
+      if (typeof name === "string" && name) owner.name = name;
+    } else if (invitedTypes.has(role) && member.acceptanceStatus === "ACCEPTED" && !seen.has(identityID)) {
+      if (identityID) seen.add(identityID);
+      members.push({ accountID: identityID, name: typeof name === "string" && name ? name : "Collaborator" });
+    }
+  }
+  return [owner, ...members];
+}
+
 function shortGUID(input) {
   let url;
   try {
@@ -110,8 +132,12 @@ export async function inspectArborShare(container, input, { accept } = {}) {
   if (info.participantStatus !== "ACCEPTED" || !authorized) {
     throw new ArborShareAccessError("CloudKit did not confirm the recipient’s view or edit permission.");
   }
-  return { permission: info.participantPermission, noteID: info.rootRecordName, zoneID: info.zoneID,
-    ...(publishedView ? { publishedView: true } : {}) };
+  const members = publishedView ? [] : privateShareMembers(info.share, info.zoneID.ownerRecordName);
+  return {
+    permission: info.participantPermission, noteID: info.rootRecordName, zoneID: info.zoneID,
+    ...(publishedView && { publishedView: true }),
+    ...(members.length && { members }),
+  };
 }
 
 export async function openArborShare(container, input, { accept, fetchImpl = fetch } = {}) {

@@ -34,9 +34,9 @@
   <link rel="preload" href="./vendor/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./fonts.css?v=arb-271-averia">
   <link rel="stylesheet" href="./styles.css?v=arb-276-formatting">
-  <link rel="stylesheet" href="./ui.css?v=icloud-sharing-transport">
+  <link rel="stylesheet" href="./ui.css?v=account-profile-photo">
   <link rel="stylesheet" href="./arbor-view.css">
-  <link rel="stylesheet" href="./settings.css?v=arb-315-glass-lab">
+  <link rel="stylesheet" href="./settings.css?v=account-profile-photo">
   <link rel="stylesheet" href="./pwa.css?v=reliable-update-banner">
   <link rel="stylesheet" href="./shortcuts.css?v=arb-305-recall-toolbar">
   <script src="./cloudkit-config.js?v=arb-215-popup-20261128-b" data-required-global="ARBOR_CLOUDKIT_CONFIG"></script>
@@ -58,7 +58,7 @@
   <script src="./note-sync.js?v=arb-287-newest-edit" data-required-global="ArborNoteSync" defer></script>
   <script src="./launch-library.js?v=arb-14-edit-journal" data-required-global="ArborLaunchLibrary" defer></script>
   <script type="module" src="./glass-material.mjs?v=arb-316"></script>
-  <script src="./app-bootstrap.js?v=icloud-sharing-transport" defer></script>
+  <script src="./app-bootstrap.js?v=account-profile-photo" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -375,7 +375,7 @@
             </section>
             <section id="about-users" class="about-note-data-section" aria-labelledby="about-users-heading" hidden>
               <h3 id="about-users-heading">Users</h3>
-              <ul id="about-user-list"></ul>
+              <ul class="collaborator-list" id="about-user-list"></ul>
             </section>
             <section class="about-note-data-section" aria-labelledby="about-history-heading">
               <h3 id="about-history-heading">History</h3>
@@ -493,6 +493,18 @@
           <div id="shared-note-cursors" class="shared-note-cursors" aria-hidden="true"></div>
         </div>
       </section>
+      <section id="shared-note-users" class="shared-note-users" aria-labelledby="shared-note-users-heading" hidden>
+        <h3 id="shared-note-users-heading">Users</h3>
+        <ul class="collaborator-list" id="shared-note-user-list"></ul>
+      </section>
+      <details id="shared-note-photo" class="shared-note-photo" hidden>
+        <summary>Your photo</summary>
+        <p>People with access to this private share can see this photo.</p>
+        <button class="about-note-action" id="shared-note-use-profile-photo" type="button">Use profile photo</button>
+        <input id="shared-note-photo-file" type="file" aria-label="Choose a profile photo" accept="image/jpeg,image/png,image/webp,image/heic,image/heif">
+        <button class="about-note-action" id="shared-note-photo-remove" type="button" hidden>Remove photo</button>
+        <p id="shared-note-photo-status" class="shared-note-status" role="status"></p>
+      </details>
       <div class="shared-note-view-actions" id="shared-note-view-actions" hidden>
         <p class="shared-note-status">Anyone with the link can view the published snapshot after signing in. Publish again to share newer edits.</p>
         <div class="folder-create-actions">
@@ -897,6 +909,19 @@
             <h3>Profile</h3>
             <div class="settings-card">
               <div class="settings-setting-row" data-setting-label="Name" data-setting-search="name profile display name"><div class="settings-setting-copy"><label for="settings-display-name">Name</label><small id="settings-display-name-note">Shown in greetings and on note versions. The name setting stays on this device. The name attached to a version syncs with that version through iCloud. Each word is added to your personal dictionary, which syncs with your Apple Account.</small></div><input id="settings-display-name" type="text" value="Noah" autocomplete="name" maxlength="80" aria-describedby="settings-display-name-note"></div>
+              <div class="settings-setting-row" id="settings-profile-photo" data-setting-label="Profile photo" data-setting-search="profile photo picture avatar upload">
+                <div class="settings-setting-copy">
+                  <span>Profile photo</span>
+                  <small>Saved privately in iCloud.</small>
+                  <small id="settings-profile-photo-status" role="status"></small>
+                </div>
+                <div class="settings-actions settings-profile-photo-actions">
+                  <img id="settings-profile-photo-preview" alt="Your profile photo" width="36" height="36" hidden>
+                  <input id="settings-profile-photo-input" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" aria-label="Choose a profile photo" hidden>
+                  <button id="settings-profile-photo-choose" type="button" disabled>Upload photo</button>
+                  <button id="settings-profile-photo-remove" type="button" hidden>Remove photo</button>
+                </div>
+              </div>
               <div class="settings-setting-row" data-setting-label="Apple account" data-setting-search="apple account sign in sign out icloud connected sync"><div class="settings-setting-copy"><span>Apple account</span><small class="connection-line" id="settings-connection-line"><span class="connection-dot" aria-hidden="true"></span><span id="settings-connection-label" aria-live="polite">Not connected</span></small></div><div class="auth-buttons"><div id="apple-sign-out-button"></div></div></div>
             </div>
           </div>

@@ -290,6 +290,19 @@ body.settings-open { overflow: hidden; }
   gap: var(--space-2);
 }
 
+.settings-profile-photo-actions img {
+  inline-size: 2.5rem;
+  block-size: 2.5rem;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+#settings-profile-photo-status:empty { display: none; }
+
+@media (max-width: 560px) {
+  #settings-profile-photo { grid-template-columns: minmax(0, 1fr); }
+}
+
 .settings-segment {
   display: flex;
   flex-wrap: wrap;

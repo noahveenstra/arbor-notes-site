@@ -40,6 +40,7 @@
   let aboutMembership = null;
   let sharePreparingRecord = "";
   let sharingError = "";
+  let accountPhotoControls;
 
   const defaultLayout = { sidebarWidth: 195, listWidth: 340, sidebarCollapsed: false };
   const overlayNavigation = window.matchMedia("(max-width: 899px)");
@@ -559,6 +560,7 @@
 
   function discardInMemoryLibrary() {
     resetSharedNote();
+    accountPhotoControls?.clear();
     sharedOwnerPromise = sharedOwnerSession = null;
     ownerRefreshAt = 0;
     aboutMembership = null;
@@ -1713,16 +1715,7 @@
     const list = $("about-user-list");
     if (!collaborative) { list.replaceChildren(); return; }
     if (aboutMembership.rendered && list.childElementCount) return;
-    list.replaceChildren();
-    for (const name of roster) {
-      const item = document.createElement("li");
-      const avatar = document.createElement("span");
-      avatar.className = "about-user-avatar";
-      avatar.setAttribute("aria-hidden", "true");
-      avatar.textContent = Array.from(name)[0]?.toLocaleUpperCase() || "";
-      item.append(avatar, document.createTextNode(name));
-      list.appendChild(item);
-    }
+    aboutMembership.renderUsers(list, roster);
     aboutMembership.rendered = true;
   }
 
@@ -1735,7 +1728,10 @@
     aboutMembership = request;
     renderNoteOwnership();
     try {
-      const owner = await ownerForSession(account);
+      const [owner, { renderCollaboratorList }] = await Promise.all([
+        ownerForSession(account), import("./shared-note-profiles.mjs"),
+      ]);
+      request.renderUsers = renderCollaboratorList;
       request.members = await owner.members(noteId, accountDisplayName());
     } catch (_) {
       request.status = "Unavailable";
@@ -14899,6 +14895,29 @@
     if (selected) selected.focus();
   }
 
+  async function refreshAccountProfilePhoto() {
+    try {
+      const { bindAccountProfilePhoto, createAccountProfilePhoto } = await import("./account-profile-photo.mjs");
+      accountPhotoControls ||= bindAccountProfilePhoto(
+        $("settings-profile-photo"),
+        () => {
+          const account = sharedNoteSession();
+          return account?.transport?.hasToken() ? account : null;
+        },
+        (account, current) => createAccountProfilePhoto(new window.ArborCloudKitWebServices.CloudKitEncryptedWebServices({
+          containerIdentifier: config.containerIdentifier,
+          environment: config.environment,
+          apiToken: account.apiToken,
+          authTokenStore: account.transport.authTokenStore,
+          fetchImpl: account.transport.fetch,
+        }), current)
+      );
+      void accountPhotoControls.refresh();
+    } catch (_) {
+      $("settings-profile-photo-status").textContent = "Couldn’t open profile photos. Reopen Account to try again.";
+    }
+  }
+
   function openSettings() {
     syncArborsBetaUI();
     $("settings-open-setup").disabled = !state.database && !state.demo;
@@ -14913,6 +14932,7 @@
     document.body.classList.add("settings-open");
     frame.inert = true;
     focusSettingsStart();
+    if (!$("settings-page-account").hidden) void refreshAccountProfilePhoto();
   }
 
   function closeSettings(afterClose) {
@@ -16202,6 +16222,7 @@
         $("settings-content").scrollTop = 0;
       }
       clearSettingsSearch();
+      if (section === "account") void refreshAccountProfilePhoto();
     }
     const settingsTabs = Array.from(document.querySelectorAll("[data-settings-section]"));
     const settingsSectionsNav = document.querySelector(".settings-sections");

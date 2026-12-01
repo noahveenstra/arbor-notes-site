@@ -408,6 +408,11 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 #icloud-invitation-host::backdrop { background: transparent; }
 .shared-note-status { margin: 12px 0 0; color: var(--secondary-label); font-size: 13px; }
 .shared-note-status:empty { display: none; }
+.shared-note-users, .shared-note-photo { margin-top: var(--space-3); font-size: var(--text-subheadline-size); }
+.shared-note-dialog .shared-note-users h3 { margin: 0 0 var(--space-1); font: inherit; color: var(--secondary-label); }
+.shared-note-photo summary { width: fit-content; cursor: pointer; }
+.shared-note-photo p { color: var(--secondary-label); }
+.shared-note-photo input[type="file"] { height: auto; max-width: 100%; font: inherit; }
 .shared-note-view-actions { margin-top: 20px; padding-top: 8px; border-top: 1px solid var(--separator); }
 .shared-note-view-actions .folder-create-actions { justify-content: flex-start; margin-top: 10px; }
 .shared-note-dialog h3 { margin: 20px 0 12px; font-size: 20px; overflow-wrap: anywhere; }
@@ -1359,10 +1364,11 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 .about-note-data-section, .about-note-ownership { margin: var(--info-gap) 0 0; }
 .about-style-field legend { color: var(--secondary-label); font: 500 14px/1.35 var(--font-sans); }
 .about-note-empty { color: var(--label); }
-#about-user-list { display: flex; flex-wrap: wrap; gap: .2rem .4rem; margin: 0; padding: 0; list-style: none; }
-#about-user-list li { display: inline-flex; align-items: center; gap: .32rem; }
-#about-user-list li:not(:last-child)::after { content: ","; margin-inline-start: -.32rem; }
+.collaborator-list { display: flex; flex-wrap: wrap; gap: .2rem .4rem; margin: 0; padding: 0; list-style: none; }
+.collaborator-list li { display: inline-flex; align-items: center; gap: .32rem; }
+.collaborator-list li:not(:last-child)::after { content: ","; margin-inline-start: -.32rem; }
 .about-user-avatar { display: inline-grid; place-items: center; flex: none; width: 1.25rem; height: 1.25rem; border-radius: 50%; background: var(--surface-control); color: var(--label); font: 600 var(--text-caption1-size)/1 var(--font-sans); }
+.about-user-avatar img { width: 1.25rem; height: 1.25rem; border-radius: 50%; object-fit: cover; }
 .about-note-history { display: grid; gap: .55rem; margin: 0; padding: 0; list-style: none; }
 .about-note-version { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: .1rem .35rem; width: 100%; margin: 0; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--info-label); font: inherit; text-align: start; }
 button.about-note-version:enabled { cursor: pointer; }

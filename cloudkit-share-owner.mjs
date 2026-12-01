@@ -1,7 +1,8 @@
 import {
-  cloudKitAssetURL, collaborationZoneName, containerIdentifier, readCollaborationCheckpoint, viewingZoneName,
+  cloudKitAssetURL, collaborationZoneName, containerIdentifier, privateShareMembers, readCollaborationCheckpoint, viewingZoneName,
 } from "./cloudkit-share-reader.mjs";
 import { openSharedNoteReplica } from "./shared-note-engine.mjs";
+import { createSharedNoteProfiles } from "./shared-note-profiles.mjs";
 
 const noteType = "ArborCollaborativeNote";
 const snapshotType = "ArborCollaborativeSnapshot";
@@ -76,17 +77,12 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
     const participants = share?.participants ?? share?.users;
     if (response?.hasErrors || share?.recordName !== shareID || share.recordType !== "cloudkit.share"
         || share.deleted || !Array.isArray(participants)) throw new Error("Sharing details are unavailable.");
-    const names = [];
-    let ownerLabel = ownerName || "Owner";
-    for (const member of participants) {
-      const identity = member.userIdentity || member;
-      const components = identity.nameComponents || {};
-      const name = components.givenName || components.familyName || "";
-      const role = member.type || member.role;
-      if (role === "OWNER" || identity.userRecordName === accountID) ownerLabel = name || ownerLabel;
-      else if (["PRIVATE_USER", "USER"].includes(role) && member.acceptanceStatus === "ACCEPTED") names.push(name || "Collaborator");
-    }
-    return names.length ? [ownerLabel, ...names] : [];
+    const roster = privateShareMembers(share, accountID, ownerName || "Owner");
+    if (roster.length < 2) return [];
+    const profiles = createSharedNoteProfiles({ client, share: prepared, accountID, currentSession });
+    const photos = await profiles.read(roster.map(member => member.accountID)).catch(() => new Map());
+    checkCurrent();
+    return roster.map(member => ({ ...member, photo: photos.get(member.accountID) }));
   }
 
   async function open(noteID) {

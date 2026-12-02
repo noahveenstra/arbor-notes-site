@@ -21,6 +21,7 @@
   const { lexicalSearchNotes: searchLexically, createLexicalIndex } = window.ArborSearchLogic;
   const lexicalIndex = createLexicalIndex();
   const launchLibrary = window.ArborLaunchLibrary;
+  let richLibrary, richReady, activeRichNote, readRichDocument, richInputProblem;
   const config = window.ARBOR_CLOUDKIT_CONFIG || { demoMode: false };
   const previewMode = new URLSearchParams(window.location.search).get("preview");
   const largeDemoMode = previewMode === "large";
@@ -636,6 +637,8 @@
     state.libraryLoadSlow = false;
     state.libraryLoadSlowMessage = "";
     state.loadRecordsErrorMessage = "";
+    richLibrary = richReady = null;
+    richInputProblem = false;
     state.records = new Map();
     state.noteSaveFlights = new Map();
     state.pendingNewNoteRecords.clear();
@@ -1309,7 +1312,7 @@
   }
 
   function previewCanLoad(note) {
-    if (!note || !state.database || !state.previewHydrationReady || state.accountCacheSuspended || browserOffline()) return false;
+    if (!note || note.rich || !state.database || !state.previewHydrationReady || state.accountCacheSuspended || browserOffline()) return false;
     if (state.previewLoadErrors.has(note.recordName)) return false;
     const record = state.records.get(note.recordName) || note.record;
     return !previewIsCurrent(note.recordName, record) &&
@@ -2885,6 +2888,7 @@
       clearFolderDropTarget();
     });
     card.addEventListener("click", function (event) {
+      if (note.rich) { openNote(note.recordName); return; }
       if (noteSelection.snapshot().active) {
         if (state.noteSelectionBusy) return;
         state.listCursor = note.recordName;
@@ -2899,7 +2903,11 @@
         openNote(note.recordName);
       }
     });
-    bindNoteCardMenu(card, note.recordName);
+    if (note.rich) {
+      card.draggable = false;
+      card.removeAttribute("aria-haspopup");
+      card.removeAttribute("aria-controls");
+    } else bindNoteCardMenu(card, note.recordName);
 
     const title = document.createElement("span");
     title.className = "note-card-title note-row-title";
@@ -2949,7 +2957,9 @@
   }
 
   function orderedVisibleNotes() {
-    return noteSorting.sortNotes(state.notes.filter(noteVisible), state.preferences.noteSortOrder);
+    const notes = richLibrary?.current() && !noteSelection.snapshot().active
+      ? state.notes.concat(Array.from(richLibrary.notes.values())) : state.notes;
+    return noteSorting.sortNotes(notes.filter(noteVisible), state.preferences.noteSortOrder);
   }
 
   function currentNoteSelectionScope(visible) {
@@ -2960,7 +2970,7 @@
     return {
       key: owner + "\u001f" + String(state.accountSession) + "\u001f" + "library\u001f" + (archive ? "archive" : "notes") + "\u001f" + folder,
       label: label,
-      ids: (visible || orderedVisibleNotes()).map(function (note) { return note.recordName; })
+      ids: (visible || orderedVisibleNotes()).filter(note => !note.rich).map(function (note) { return note.recordName; })
     };
   }
 
@@ -3003,7 +3013,7 @@
       const batchSelected = state.noteSelectionSelectedIDs.has(card.dataset.recordName);
       card.tabIndex = on ? 0 : -1;
       card.classList.toggle("is-cursor", on);
-      card.classList.toggle("is-selected", card.dataset.recordName === state.selectedRecordName);
+      card.classList.toggle("is-selected", card.dataset.recordName === (activeRichNote ? "rich-note-" + activeRichNote.id : state.selectedRecordName));
       card.classList.toggle("is-batch-selected", batchSelected);
       card.setAttribute("aria-selected", selecting
         ? (batchSelected ? "true" : "false")
@@ -5302,7 +5312,62 @@
     } catch (_) { return ""; }
   }
 
+  function usesRichComposition() {
+    return config.privateRichComposition === true && config.environment === "production" &&
+      !state.demo && !sharedPage;
+  }
+
+  async function openRichComposition(id, folder, request) {
+    const owner = browserLibraryOwner();
+    try {
+      if (activeRichNote?.id === id) return true;
+      if (!(await prepareEditorNavigation())) return false;
+      const library = await richReady;
+      if (!library?.current() || owner !== browserLibraryOwner()) throw new Error("The private rich-note store is unavailable.");
+      if (request !== noteOpenRequest) return false;
+      const handle = await library.open(id, folder);
+      if (!library.current() || request !== noteOpenRequest || (richInputProblem && !persistRichInput())) { handle.close(); return false; }
+      selectNote(null);
+      activeRichNote = handle;
+      const name = "rich-note-" + id;
+      const note = library.notes.get(name);
+      state.listCursor = name;
+      state.showingArchive = false;
+      $("empty-state").hidden = true;
+      $("note-workspace").hidden = false;
+      // The first line lives in the editable document and supplies its list title.
+      $("note-title").hidden = true;
+      $("note-title").readOnly = true;
+      $("note-title").value = note.title;
+      fitTitle();
+      renderNoteDate(note);
+      createEditor("", handle.document);
+      renderNotes();
+      if (window.matchMedia("(max-width: 760px)").matches) frame.classList.add("mobile-note-open", "mobile-editor-open");
+      $("note-body").focus();
+      return true;
+    } catch (error) {
+      if (owner === browserLibraryOwner()) showToast(readableError(error), true);
+      return false;
+    }
+  }
+
+  function persistRichInput() {
+    try {
+      activeRichNote.edit(readRichDocument());
+      richInputProblem = false;
+      const note = richLibrary.notes.get("rich-note-" + activeRichNote.id);
+      if ($("note-title").value !== note.title) { $("note-title").value = note.title; fitTitle(); }
+      return true;
+    } catch (error) {
+      richInputProblem = true;
+      showToast(readableError(error), true);
+      return false;
+    }
+  }
+
   async function openCapture() {
+    if (usesRichComposition()) return openRichComposition(crypto.randomUUID(), state.selectedFolder, ++noteOpenRequest);
     captureActiveNoteVersion();
     if (state.showingArchive) {
       state.showingArchive = false;
@@ -6232,27 +6297,30 @@
 
     const task = matched.id === "checkOpen" || matched.id === "checkDone";
     if (bullet && !task) return null;
-    const parts = bodyMarkdownParts(body);
-    const part = typedBlockPart(body, bullet ? block.parentElement : block, parts);
-    if (!part || insideTypedFence(parts.noteText.slice(0, part.start))) return null;
+    if (activeRichNote && matched.indentation) return null;
     let before;
-    if (bullet) {
-      const candidate = parts.noteText.indexOf(marker.trim(), part.start);
-      if (candidate < part.start || candidate >= part.end ||
-          candidate !== parts.noteText.lastIndexOf(marker.trim(), part.end - marker.trim().length)) return null;
-      before = typedLiteralSnapshot(parts, candidate, candidate + marker.trim().length, literal, true);
-    } else if (headingWithText) {
-      const source = inlineMarkdownWithOffsets(block, "");
-      // Empty text nodes can remain before the first styled run.
-      const first = editorPointAtTextOffset(block, 1);
-      const start = source.offsets.get(first.node)?.[first.offset - 1];
-      const end = source.offsets.get(selection.anchorNode)?.[selection.anchorOffset];
-      const blockMarkdown = parts.noteText.slice(part.start, part.end);
-      if (end - start !== prefix.length || source.markdown.slice(start, end) !== prefix) return null;
-      if (source.markdown !== blockMarkdown && source.markdown.trimEnd() !== blockMarkdown) return null;
-      before = typedLiteralSnapshot(parts, part.start + start, part.start + end, prefix, true);
-    } else before = typedLiteralSnapshot(parts, part.start, part.end, literal, false);
-    if (!before) return null;
+    if (!activeRichNote) {
+      const parts = bodyMarkdownParts(body);
+      const part = typedBlockPart(body, bullet ? block.parentElement : block, parts);
+      if (!part || insideTypedFence(parts.noteText.slice(0, part.start))) return null;
+      if (bullet) {
+        const candidate = parts.noteText.indexOf(marker.trim(), part.start);
+        if (candidate < part.start || candidate >= part.end ||
+            candidate !== parts.noteText.lastIndexOf(marker.trim(), part.end - marker.trim().length)) return null;
+        before = typedLiteralSnapshot(parts, candidate, candidate + marker.trim().length, literal, true);
+      } else if (headingWithText) {
+        const source = inlineMarkdownWithOffsets(block, "");
+        // Empty text nodes can remain before the first styled run.
+        const first = editorPointAtTextOffset(block, 1);
+        const start = source.offsets.get(first.node)?.[first.offset - 1];
+        const end = source.offsets.get(selection.anchorNode)?.[selection.anchorOffset];
+        const blockMarkdown = parts.noteText.slice(part.start, part.end);
+        if (end - start !== prefix.length || source.markdown.slice(start, end) !== prefix) return null;
+        if (source.markdown !== blockMarkdown && source.markdown.trimEnd() !== blockMarkdown) return null;
+        before = typedLiteralSnapshot(parts, part.start + start, part.start + end, prefix, true);
+      } else before = typedLiteralSnapshot(parts, part.start, part.end, literal, false);
+      if (!before) return null;
+    }
 
     if (bullet) {
       selection.collapse(makeTypedChecklistItem(block, matched.id === "checkDone"), 0);
@@ -6343,32 +6411,35 @@
     if (!matched) return null;
     const tag = TYPED_INLINE_TAGS[matched.id];
     const rich = tag === "u" || tag === "mark";
-    if (rich && state.nativeSchema) return null;
-    const top = block.closest("ul, ol, blockquote") || block;
-    const parts = bodyMarkdownParts(body);
-    const part = typedBlockPart(body, top, parts);
-    if (!part || insideTypedFence(parts.noteText.slice(0, part.start))) return null;
-    const offsets = inlineMarkdownWithOffsets(top, "").offsets.get(node);
-    // A checklist, heading or list number adds a source prefix ahead of the
-    // text. The containing line's text still needs an unambiguous source match.
-    const literal = source.slice(matched.start, end);
-    if (!offsets) return null;
-    const at = part.start + offsets[matched.start];
-    const headingLength = /^H[1-3]$/.test(top.tagName) ? Number(top.tagName[1]) + 1 : 0;
-    const direct = at + headingLength - (source.length - source.trimStart().length);
-    let candidate = direct;
-    if (top.tagName === "BLOCKQUOTE" || top.tagName === "UL" || top.tagName === "OL" ||
-        parts.noteText.slice(direct, direct + literal.length) !== literal) {
-      candidate = parts.noteText.indexOf(literal, part.start);
-      if (parts.noteText.lastIndexOf(literal, part.end - literal.length) !== candidate) return null;
+    if (!activeRichNote && rich && state.nativeSchema) return null;
+    let before;
+    if (!activeRichNote) {
+      const top = block.closest("ul, ol, blockquote") || block;
+      const parts = bodyMarkdownParts(body);
+      const part = typedBlockPart(body, top, parts);
+      if (!part || insideTypedFence(parts.noteText.slice(0, part.start))) return null;
+      const offsets = inlineMarkdownWithOffsets(top, "").offsets.get(node);
+      // A checklist, heading or list number adds a source prefix ahead of the
+      // text. The containing line's text still needs an unambiguous source match.
+      const literal = source.slice(matched.start, end);
+      if (!offsets) return null;
+      const at = part.start + offsets[matched.start];
+      const headingLength = /^H[1-3]$/.test(top.tagName) ? Number(top.tagName[1]) + 1 : 0;
+      const direct = at + headingLength - (source.length - source.trimStart().length);
+      let candidate = direct;
+      if (top.tagName === "BLOCKQUOTE" || top.tagName === "UL" || top.tagName === "OL" ||
+          parts.noteText.slice(direct, direct + literal.length) !== literal) {
+        candidate = parts.noteText.indexOf(literal, part.start);
+        if (parts.noteText.lastIndexOf(literal, part.end - literal.length) !== candidate) return null;
+      }
+      if (candidate < part.start || candidate + literal.length > part.end) return null;
+      if (insideTypedFence(parts.noteText.slice(0, candidate))) return null;
+      // Opting into the format must never reinterpret existing literal tags.
+      if (rich && !body.dataset.richFooter &&
+          /<\/?(?:u|mark)(?:[\s>])|<!-- arbor-format:/.test(parts.noteText)) return null;
+      before = typedLiteralSnapshot(parts, candidate, candidate + literal.length, literal, true);
+      if (!before) return null;
     }
-    if (candidate < part.start || candidate + literal.length > part.end) return null;
-    if (insideTypedFence(parts.noteText.slice(0, candidate))) return null;
-    // Opting into the format must never reinterpret existing literal tags.
-    if (rich && !body.dataset.richFooter &&
-        /<\/?(?:u|mark)(?:[\s>])|<!-- arbor-format:/.test(parts.noteText)) return null;
-    const before = typedLiteralSnapshot(parts, candidate, candidate + literal.length, literal, true);
-    if (!before) return null;
 
     const formatted = document.createElement(tag);
     if (tag === "mark") formatted.dataset.arborColor = "yellow";
@@ -6452,6 +6523,34 @@
 
   function indentListItem(item, direction) {
     const list = item.parentElement;
+    if (activeRichNote) {
+      const selection = window.getSelection();
+      const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+      if (direction > 0) {
+        const previous = item.previousElementSibling;
+        if (!previous) return false;
+        let nested = previous.lastElementChild;
+        if (nested?.tagName !== list.tagName || nested.dataset.checklist !== list.dataset.checklist) {
+          nested = list.cloneNode(false);
+          nested.removeAttribute("start");
+          previous.append(nested);
+        }
+        nested.append(item);
+      } else {
+        const parentItem = list.parentElement.closest("li");
+        if (!parentItem) return false;
+        if (item.nextElementSibling) {
+          const tail = list.cloneNode(false);
+          while (item.nextElementSibling) tail.append(item.nextElementSibling);
+          item.append(tail);
+        }
+        parentItem.after(item);
+        if (!list.children.length) list.remove();
+      }
+      if (anchorNode?.isConnected && focusNode?.isConnected) selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
+      scheduleSave();
+      return true;
+    }
     const indentation = item.dataset.indent != null ? item.dataset.indent : (list.dataset.indent || "");
     if (direction < 0 && !indentation.length) return false;
     updateListItemIndent(item, direction < 0 ? removeOneListIndent(indentation) : indentation + "  ");
@@ -6923,15 +7022,16 @@
     return body;
   }
 
-  function createEditor(value) {
+  function createEditor(value, richDocument) {
     inspectorSelection = null;
     cancelAutomaticSpellingContextRequests();
     state.autoCorrectionReturnBoundary = null;
     if (state.editor) { state.editor.destroy(); state.editor = null; }
     const container = $("rich-editor"); container.replaceChildren();
     const body = createNoteBody();
-    renderEditableMarkdown(body, value);
-    syncDuplicateTitleHeading(body, $("note-title") && $("note-title").value);
+    if (richDocument) readRichDocument = richLibrary.editableDocument(body, richDocument, safeMarkdownHref, typedCaretText);
+    else renderEditableMarkdown(body, value);
+    if (!richDocument) syncDuplicateTitleHeading(body, $("note-title") && $("note-title").value);
     const markdownTyping = trackMarkdownTyping(body);
     const onInput = function (event) {
       clearTypedPairCaret(body, false);
@@ -6954,7 +7054,7 @@
       // not change. Keep real input events such as a trailing space: Markdown
       // omits that space, but proofreading needs its word boundary.
       if (!autoCorrection && !acceptedSuggestion &&
-          (state.proofreadingDomDepth > 0 || (event.isTrusted && event.data == null && editorTextUnchanged()))) return;
+          (state.proofreadingDomDepth > 0 || (!activeRichNote && event.isTrusted && event.data == null && editorTextUnchanged()))) return;
       if (!event.isComposing) discardStaleProofreadingMarks(body);
       cancelAutomaticSpellingContextRequests();
       const history = autoCorrection
@@ -9192,6 +9292,13 @@
   }
 
   function selectNote(note, listUnchanged) {
+    if (activeRichNote) {
+      if (richLibrary?.current() && richInputProblem && !persistRichInput()) return;
+      activeRichNote.close();
+      activeRichNote = readRichDocument = null;
+      $("note-title").hidden = false;
+      richInputProblem = false;
+    }
     if (sharedPage && sharedNoteDialog && !sharedNoteDialog.canLeave() && sharedNoteSession()) {
       showToast("Finishing your edit…");
       return;
@@ -9317,6 +9424,7 @@
   }
 
   async function prepareEditorNavigation() {
+    if (activeRichNote) return !richInputProblem || persistRichInput();
     if (sharedPage && sharedNoteDialog) return sharedNoteDialog.prepareToLeave();
     captureActiveNoteVersion();
     const recordName = state.selectedRecordName;
@@ -9339,6 +9447,7 @@
     if (launchingInvitation) { ++sharedInviteLoad; launchingInvitation = false; }
     sharedNoteDialog?.cancelOpeningLink();
     const request = ++noteOpenRequest;
+    if (richLibrary?.current() && richLibrary.notes.has(recordName)) return openRichComposition(recordName.slice("rich-note-".length), undefined, request);
     const tabIntent = options && options.tabIntent === "new" ? "new" : "replace";
     const session = state.accountSession;
     const eligible = options?.eligible;
@@ -10313,9 +10422,20 @@
       const transport = state.arborCloudKitTransport;
       const isCurrent = () => accountSessionCurrent(session) && state.connectionUserID === userID &&
         state.arborCloudKitTransport === transport && Boolean(browserLibraryOwner());
-      import("./private-rich-notes.mjs").then(module => {
-        if (isCurrent()) module.bindPrivateRichNotes({ config, transport, isCurrent });
-      }).catch(() => {});
+      richReady = import("./private-rich-notes.mjs").then(async module => {
+        if (!isCurrent()) return;
+        module.bindPrivateRichNotes({ config, transport, isCurrent });
+        if (config.privateRichComposition !== true) return;
+        const adapter = await import("./rich-document/composition.mjs");
+        const store = await module.openPrivateRichNotes();
+        if (!isCurrent()) return;
+        richLibrary = adapter.compositionLibrary({ owner: browserLibraryOwner(), current: isCurrent, store,
+          notice: message => showToast(message, true), changed: renderNotes });
+        richLibrary.editableDocument = adapter.editableDocument;
+        renderNotes();
+        void richLibrary.retry();
+        return richLibrary;
+      }).catch(error => { if (config.privateRichComposition && isCurrent()) showToast(readableError(error), true); });
     }
     startAppearanceSync(session, userID).catch(() => {});
     state.loadingRecords = true;
@@ -12018,6 +12138,7 @@
   }
 
   function scheduleSave(bodyChanged, historyOptions) {
+    if (activeRichNote) { persistRichInput(); return; }
     if (sharedPage) { sharedNoteDialog?.change(); return; }
     if (!state.selectedRecord) return;
     const history = historyOptions || {};
@@ -12732,6 +12853,7 @@
   }
 
   async function createPendingBlankNote() {
+    if (usesRichComposition()) return openRichComposition(crypto.randomUUID(), state.selectedFolder, ++noteOpenRequest);
     const cachedOwner = state.paintedFromCache && browserLibraryOwner();
     if (!state.database && !cachedOwner) { showToast("Sign in with Apple before creating notes.", true); return; }
     if (!state.demo && !state.nativeZoneExists && !cachedOwner) { showToast("Arbor is still connecting to iCloud. Try again when the library has finished loading.", true); return; }
@@ -15165,7 +15287,7 @@
     $("settings-open-setup").disabled = !state.database && !state.demo;
     const modal = $("settings-modal");
     if (!modal.hidden) { focusSettingsStart(); return; }
-    $("export-note-markdown").disabled = !state.selectedRecordName;
+    $("export-note-markdown").disabled = !state.selectedRecordName && !activeRichNote;
     $("export-folder-markdown").disabled = !state.selectedFolder || state.showingArchive;
     pushFocus();
     renderRecoveredEdits();
@@ -15867,7 +15989,7 @@
       document.documentElement.classList.remove("keyboard-navigation");
     }, true);
 
-    const richEditor = $("rich-editor");
+    const richEditorElement = $("rich-editor");
     wireNoteFontControls();
     setAboutTab("information", false);
     $("note-actions-button").addEventListener("click", function (event) {
@@ -15915,9 +16037,9 @@
       }
       if (event.target.closest("#about-style-undo")) undoNoteFontOverrides();
     });
-    richEditor.addEventListener("focusin", function () { $("note-pane").classList.add("is-writing"); });
-    richEditor.addEventListener("focusout", function (event) {
-      if (!richEditor.contains(event.relatedTarget) && !$("editor-formatting-tools").contains(event.relatedTarget)) $("note-pane").classList.remove("is-writing");
+    richEditorElement.addEventListener("focusin", function () { $("note-pane").classList.add("is-writing"); });
+    richEditorElement.addEventListener("focusout", function (event) {
+      if (!richEditorElement.contains(event.relatedTarget) && !$("editor-formatting-tools").contains(event.relatedTarget)) $("note-pane").classList.remove("is-writing");
     });
     $("editor-formatting-tools").querySelectorAll("[data-rich-format]").forEach(function (button) {
       button.addEventListener("mousedown", function (event) { event.preventDefault(); });
@@ -16010,7 +16132,16 @@
       notesExporterImportTarget = null;
       importNotesExporterFolder(files, target).then(result => publishManifestNewNotes(result, target));
     });
-    $("export-note-markdown").addEventListener("click", function () {
+    $("export-note-markdown").addEventListener("click", async function () {
+      if (activeRichNote) {
+        const handle = activeRichNote;
+        const files = await import("./markdown-export.mjs?v=arb-20-zip-paths-20261126-a");
+        if (activeRichNote !== handle || !richLibrary?.current() || !persistRichInput()) return;
+        const { markdown, omissions } = handle.markdown();
+        files.downloadFile(files.downloadName(exportStem($("note-title").value), ".md"), new Blob([markdown], { type: "text/markdown;charset=utf-8" }));
+        if (omissions.length) showToast("Markdown export omits: " + omissions.join(", ") + ".");
+        return;
+      }
       const note = state.notes.find(function (item) { return item.recordName === state.selectedRecordName; });
       if (note) exportMarkdownNotes([note], "");
     });
@@ -16244,6 +16375,7 @@
     const discardDraftButton = $("draft-discard");
     if (discardDraftButton) discardDraftButton.addEventListener("click", discardRecoveredDraft);
     window.addEventListener("beforeunload", function (event) {
+      if (richInputProblem && richLibrary?.current()) { event.preventDefault(); event.returnValue = ""; return; }
       const durable = persistCurrentDraft();
       const unprotectedCapture = hasUnsavedCapture() && captureDraft.persistedText !== $("capture-input").value;
       const unprotectedFlight = [...state.noteSaveFlights].some(([name, flights]) => {
@@ -16872,6 +17004,14 @@
   });
   wireEvents();
   window.addEventListener("storage", function (event) {
+    if (richLibrary && !richLibrary.current()) {
+      if (activeRichNote) selectNote(null);
+      richLibrary = richReady = null;
+      renderNotes();
+    } else if (richLibrary && event.key?.startsWith(richLibrary.prefix)) {
+      richLibrary.loadIndex();
+      renderNotes();
+    }
     if (!$("settings-modal").hidden) renderRecoveredEdits();
     if (!state.demo && (event.key === null || event.key === "arbor.web.account-id") && !browserLibraryOwner()) resetNoteVersions();
     if ((state.recoveredEditNames.has(state.selectedRecordName) || state.editQueue.length) &&
@@ -16884,6 +17024,7 @@
     if (captureDraft?.owner && (event.key === null || event.key === "arbor.web.account-id") &&
         (!event.newValue || event.newValue !== state.connectionUserID)) clearCapture();
   });
+  window.addEventListener("online", function () { if (richLibrary?.current()) void richLibrary.retry(); });
   window.addEventListener("online", retryVisibleCapture);
   function retryVisibleCapture() {
     if (captureDraft?.retryOnReconnect && captureDraft.owner && browserLibraryOwner() === captureDraft.owner &&

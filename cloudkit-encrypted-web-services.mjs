@@ -61,7 +61,11 @@ export function createCloudKitAuthTransport({
   let queue = Promise.resolve();
   const setToken = value => authTokenStore.putToken(containerIdentifier, typeof value === "string" && value ? value : null);
 
-  function fetchSerialized(input, init) {
+  function fetchSerialized(input, init, isCurrent) {
+    const checkSession = () => {
+      if (isCurrent && !isCurrent()) throw new Error("The Apple Account changed during the request.");
+    };
+    checkSession();
     const originalURL = cloudKitURL(input);
     if (!originalURL || originalURL.hostname !== CLOUDKIT_API_HOST || !originalURL.searchParams.has("ckWebAuthToken")) {
       return fetchImpl(input, init);
@@ -71,6 +75,7 @@ export function createCloudKitAuthTransport({
     const release = deferred();
     queue = release.promise;
     return previous.then(async () => {
+      checkSession();
       const requestURL = cloudKitURL(input);
       const urlToken = requestURL.searchParams.get("ckWebAuthToken");
       const storedToken = authTokenStore.getToken(containerIdentifier);
@@ -98,6 +103,7 @@ export function createCloudKitAuthTransport({
         throw new Error("CloudKit did not return a usable response.");
       }
 
+      checkSession();
       const headerToken = rotatedWebAuthToken(response);
       const hasHeaderToken = typeof headerToken === "string" && Boolean(headerToken);
       if (hasHeaderToken) setToken(headerToken);
@@ -140,6 +146,7 @@ export function createCloudKitAuthTransport({
         async pull(controller) {
           try {
             const { value, done } = await reader.read();
+            checkSession();
             if (done) {
               inspect(null, true);
               controller.close();
@@ -177,7 +184,11 @@ export function createCloudKitAuthTransport({
 
   return Object.freeze({
     authTokenStore,
-    fetch: fetchSerialized,
+    fetch: (input, init) => fetchSerialized(input, init),
+    fetchForSession(input, init, isCurrent) {
+      if (typeof isCurrent !== "function") throw new TypeError("A current Apple Account session is required.");
+      return fetchSerialized(input, init, isCurrent);
+    },
     clearToken() { setToken(null); },
     hasToken() {
       const current = authTokenStore.getToken(containerIdentifier);

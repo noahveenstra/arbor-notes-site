@@ -1323,6 +1323,12 @@
 
   function enqueueVisiblePreviews() {
     if (!state.previewHydrationReady || !state.database || (typeof navigator !== "undefined" && navigator.onLine === false)) return;
+    // Keep bodies for rows that can still be opened directly from this viewport.
+    // Older offscreen bodies can use only the remaining warm-cache slots.
+    for (const name of state.warmPreviewBodies.keys()) {
+      if (state.warmPreviewBodies.size <= MAX_WARM_PREVIEW_BODIES) break;
+      if (!state.previewVisibleNames.has(name)) state.warmPreviewBodies.delete(name);
+    }
     const queuedLimit = 12;
     for (const recordName of state.previewVisibleNames) {
       if (state.previewQueue.length >= queuedLimit) break;
@@ -1418,9 +1424,6 @@
         if (result.body.length <= MAX_WARM_BODY_LENGTH) {
           state.warmPreviewBodies.delete(job.recordName);
           state.warmPreviewBodies.set(job.recordName, result);
-          if (state.warmPreviewBodies.size > MAX_WARM_PREVIEW_BODIES) {
-            state.warmPreviewBodies.delete(state.warmPreviewBodies.keys().next().value);
-          }
         }
         state.previewStaleNames.delete(job.recordName);
         if (state.cacheWriteTimer === null) scheduleLibraryCacheWrite(750);
@@ -5187,7 +5190,6 @@
   async function sendSemanticSearch(request, continuing) {
     if (!semanticSearchIsCurrent(request)) return;
     cancelSemanticWorkerIdleUnload();
-    const worker = startSemanticWorker(); if (!worker) return;
     if (state.semanticWorkerBusy) { state.semanticPendingRequest = request; return; }
     state.semanticWorkerBusy = true; state.semanticWorkerRequestId = request.id; state.semanticActiveRequest = request;
     try {
@@ -5217,6 +5219,7 @@
       if (!semanticSearchIsCurrent(request)) { releaseSemanticWorker(); sendPendingSemanticSearch(); return; }
       state.semanticPrepared = prepared;
       const queryVectors = state.semanticQueryVectors;
+      const worker = startSemanticWorker(); if (!worker) return;
       worker.postMessage({
         id: request.id, queryVectors: queryVectors,
         texts: (queryVectors ? [] : prepared.queryTexts).concat(prepared.passages)
@@ -5258,7 +5261,6 @@
     if (deferPressedSearchRender()) return;
     const query = state.searchQuery;
     const selected = state.searchItems[state.searchActiveIndex]?.id;
-    scheduleSemanticSearch(query);
     state.searchItems = searchNotes(query, 100);
     state.searchActiveIndex = selected ? state.searchItems.findIndex(note => note.id === selected) : -1;
     restoreSearchSelection(query);
@@ -5496,6 +5498,7 @@
     positionSearchResults();
     const list = $("expanded-search-results");
     list.scrollTop = 0;
+    scheduleSemanticSearch(text);
     renderSearchResults();
     scheduleCloudKitTitleSearch(text);
     list.focus({ preventScroll: true });
@@ -6612,8 +6615,16 @@
     return body.contains(range.commonAncestorContainer) ? range : null;
   }
 
+  function focusedInspectorSelection(body) {
+    const saved = inspectorSelection;
+    if (!saved || saved.body !== body || saved.recordName !== state.selectedRecordName) return null;
+    const focus = document.activeElement;
+    return focus === $("note-actions-button") || $("about-note-panel").contains(focus) ? saved : null;
+  }
+
   function rememberInspectorSelection() {
     const body = $("note-body");
+    if (focusedInspectorSelection(body)) return;
     const range = liveInspectorRange(body);
     if (range) inspectorSelection = {
       body, recordName: state.selectedRecordName, range: range.cloneRange(), text: range.toString()
@@ -6622,9 +6633,11 @@
   }
 
   function currentInspectorRange(body) {
-    const live = liveInspectorRange(body);
-    if (live) return live;
     const saved = inspectorSelection;
+    if (!focusedInspectorSelection(body)) {
+      const live = liveInspectorRange(body);
+      if (live) return live;
+    }
     if (saved?.body !== body || saved.recordName !== state.selectedRecordName ||
         saved.range.collapsed || !body.contains(saved.range.commonAncestorContainer) ||
         saved.range.toString() !== saved.text) return null;
@@ -7110,6 +7123,13 @@
   }
 
   function captureProofreadingSelection(body) {
+    const inspector = focusedInspectorSelection(body);
+    if (inspector) {
+      const range = currentInspectorRange(body);
+      return range && { inspector,
+        anchorNode: range.startContainer, anchorOffset: range.startOffset,
+        focusNode: range.endContainer, focusOffset: range.endOffset };
+    }
     const selection = window.getSelection();
     if (!selection || !selection.anchorNode || !body.contains(selection.anchorNode) || !body.contains(selection.focusNode)) return null;
     return {
@@ -7175,17 +7195,30 @@
       return Math.max(0, Math.min(Number(offset) || 0, limit));
     }
     try {
+      const anchorOffset = boundOffset(saved.anchorNode, saved.anchorOffset);
+      const focusOffset = boundOffset(saved.focusNode, saved.focusOffset);
+      // Moving a DOM Selection into a contenteditable also moves keyboard focus.
+      // While the drawer has focus, update only its saved range as marks change.
+      if (saved.inspector) {
+        const range = document.createRange();
+        range.setStart(saved.anchorNode, anchorOffset);
+        range.setEnd(saved.focusNode, focusOffset);
+        if (range.toString() === saved.inspector.text) saved.inspector.range = range;
+        return;
+      }
+      if (!body.contains(document.activeElement)) return;
       const selection = window.getSelection();
+      if (selection.anchorNode === saved.anchorNode && selection.anchorOffset === anchorOffset &&
+          selection.focusNode === saved.focusNode && selection.focusOffset === focusOffset) return;
       selection.removeAllRanges();
       if (typeof selection.setBaseAndExtent === "function") {
         selection.setBaseAndExtent(
-          saved.anchorNode, boundOffset(saved.anchorNode, saved.anchorOffset),
-          saved.focusNode, boundOffset(saved.focusNode, saved.focusOffset)
+          saved.anchorNode, anchorOffset, saved.focusNode, focusOffset
         );
       } else {
         const range = document.createRange();
-        range.setStart(saved.anchorNode, boundOffset(saved.anchorNode, saved.anchorOffset));
-        range.setEnd(saved.focusNode, boundOffset(saved.focusNode, saved.focusOffset));
+        range.setStart(saved.anchorNode, anchorOffset);
+        range.setEnd(saved.focusNode, focusOffset);
         selection.addRange(range);
       }
     } catch (_) {}
@@ -9106,7 +9139,34 @@
     return loading;
   }
 
+  const UNSUPPORTED_NOTE_FORMAT = "Update Arbor to edit this note. It uses a newer storage format.";
+
+  function usesUnsupportedNoteFormat(record) {
+    if (record?.recordType !== "ArborNote") return false;
+    const epoch = fieldValue(record, "schemaEpoch");
+    const storage = fieldValue(record, "bodyStorageRaw");
+    return (epoch != null && epoch !== 0 && epoch !== 1) ||
+      (storage != null && storage !== "" && storage !== "inline" && storage !== "asset");
+  }
+
+  function requireWritableNoteFormat(record) {
+    if (usesUnsupportedNoteFormat(record)) throw new Error(UNSUPPORTED_NOTE_FORMAT);
+  }
+
+  function renderUnsupportedNoteFormat() {
+    $("note-title").readOnly = true;
+    const message = document.createElement("p");
+    message.className = "editor-load-state";
+    message.setAttribute("role", "status");
+    message.textContent = UNSUPPORTED_NOTE_FORMAT;
+    $("rich-editor").replaceChildren(message);
+  }
+
   function renderUnavailableNoteBody(recordName) {
+    if (usesUnsupportedNoteFormat(state.records.get(recordName))) {
+      renderUnsupportedNoteFormat();
+      return;
+    }
     const offline = browserOffline();
     const disconnected = !state.database;
     if (disconnected && !offline && !state.loadRecordsErrorMessage) {
@@ -9215,7 +9275,9 @@
     const needsBody = nativeNeedsBody || legacyNeedsBody;
     const sharedOwner = ownedShareRecord(note.record);
     $("note-title").readOnly = needsBody || sharedOwner;
-    if (sharedOwner) {
+    if (usesUnsupportedNoteFormat(note.record)) {
+      renderUnsupportedNoteFormat();
+    } else if (sharedOwner) {
       const loading = openSharedPage(note);
       sharedPage.loading = loading;
     } else if (needsBody && draftFor(note.recordName) && revealRecoveredDraft(note, false)) {
@@ -9235,6 +9297,10 @@
           return;
         }
         state.selectedRecord = note.record;
+        if (usesUnsupportedNoteFormat(note.record)) {
+          renderUnsupportedNoteFormat();
+          return;
+        }
         $("note-title").value = editorTitleValue(note);
         rememberSyncBaseline(note.recordName, { title: note.title, body: note.editorBody || "" });
         $("note-title").readOnly = false;
@@ -9732,7 +9798,9 @@
     state.realtimeSyncTimer = null;
     if (!accountSessionCurrent(session) || !state.nativeZoneID) return;
     refreshZoneRecords(session);
-    state.realtimeSyncTimer = window.setInterval(function () { refreshZoneRecords(session); }, 1500);
+    // Leave room for autosave acknowledgement and a paint within the two-second
+    // foreground sync target. Hidden tabs skip the CloudKit request.
+    state.realtimeSyncTimer = window.setInterval(function () { refreshZoneRecords(session); }, 1200);
   }
 
   async function configureRealtimeNotifications(session) {
@@ -10249,6 +10317,14 @@
     }
     window.clearTimeout(accountPreparationSlowTimer);
     if (!ready || session !== state.accountSession) return;
+    if (config.environment === "production" && state.arborCloudKitTransport) {
+      const transport = state.arborCloudKitTransport;
+      const isCurrent = () => accountSessionCurrent(session) && state.connectionUserID === userID &&
+        state.arborCloudKitTransport === transport && Boolean(browserLibraryOwner());
+      import("./private-rich-notes.mjs").then(module => {
+        if (isCurrent()) module.bindPrivateRichNotes({ config, transport, isCurrent });
+      }).catch(() => {});
+    }
     startAppearanceSync(session, userID).catch(() => {});
     state.loadingRecords = true;
     state.libraryLoadSlow = false;
@@ -11178,6 +11254,7 @@
 
   async function documentFromCloudKitRecord(record, session, database, zoneID) {
     if (!record) throw new Error("CloudKit returned no current note version.");
+    requireWritableNoteFormat(record);
     if (noteMetadata.isPermanentlyDeletedNote(record) || noteMetadata.isPermanentlyDeletedNote(state.records.get(record.recordName))) {
       throw new Error("This note was permanently deleted in iCloud.");
     }
@@ -11216,6 +11293,8 @@
     return current;
   }
 
+  const UNCONFIRMED_CREATION = "iCloud already has another version of this note. Your draft is available in Settings → Account.";
+
   async function retryConflictedNoteSave(record, body, options, historyContext, attempt, originalError, operationContext) {
     if (attempt >= 2 || !isCloudKitRecordConflict(originalError)) throw originalError;
     const context = historyContext || operationContext;
@@ -11232,6 +11311,20 @@
       context ? context.database : state.database,
       context ? context.nativeZoneID : state.nativeZoneID);
     if (!isCurrent()) return current;
+    if (!record.recordChangeTag || record.recordType !== current.recordType || (noteUUID(record) && noteUUID(record) !== noteUUID(current))) {
+      // A queued create has no acknowledged base to merge. Only adopt an
+      // exact receipt for this identity; never update a different version with its freshly fetched tag.
+      if (!record.recordChangeTag && record.recordType === current.recordType && noteUUID(record) && noteUUID(record) === noteUUID(current) &&
+          sameSyncDocument(documentForSaveBody(body, record), currentDocument)) {
+        if (!historyContext) {
+          rememberSyncBaseline(record.recordName, currentDocument);
+          state.records.set(record.recordName, current);
+          syncDerivedCollections(record.recordName);
+        }
+        return current;
+      }
+      throw Object.assign(new Error(UNCONFIRMED_CREATION), { arborPreservedDraft: true });
+    }
     const baseline = state.syncBaselines.get(record.recordName) || await documentFromCloudKitRecord(record, session,
       context ? context.database : state.database,
       context ? context.nativeZoneID : state.nativeZoneID);
@@ -11567,6 +11660,7 @@
           checkRecovery();
         }
         if (noteMetadata.isPermanentlyDeletedNote(record)) parkEdit(removedMessage);
+        if (usesUnsupportedNoteFormat(record)) parkEdit(UNSUPPORTED_NOTE_FORMAT);
         const template = record || edit.creation;
         const native = isNativeModelRecord(template, "CapturedNote");
         if (!template || isArchived(template) || (state.nativeSchema ? !native : template.recordType !== "ArborNote") ||
@@ -11578,6 +11672,9 @@
         const current = record && await recoveryDocument(record);
         checkRecovery();
         if (record && !current) throw new Error("Arbor could not verify the current iCloud note.");
+        if (record && edit.creation && !edit.base?.recordChangeTag && !sameSyncDocument(current, draft)) {
+          parkEdit(UNCONFIRMED_CREATION);
+        }
         let saved = record;
         let document = draft;
         let editedAt = noteSync.editMillis(edit.updatedAt);
@@ -12152,7 +12249,7 @@
   }
 
   function confirmsNoteVersion(result, submitted) {
-    if (!result || result.deleted || result.recordName !== submitted.recordName ||
+    if (usesUnsupportedNoteFormat(result) || !result || result.deleted || result.recordName !== submitted.recordName ||
         result.recordType !== submitted.recordType || (!state.demo && !result.recordChangeTag)) return false;
     if (submitted.recordType === "CD_CapturedNote") {
       const text = fieldValue(result, "text");
@@ -12191,6 +12288,8 @@
   }
 
   async function saveRecord(record, body, options, historyContext, mergeAttempt, operationContext) {
+    requireWritableNoteFormat(record);
+    requireWritableNoteFormat(state.records.get(record.recordName));
     if (ownedShareRecord(record)) throw new Error("This note saves through iCloud collaboration.");
     const opts = Object.assign({}, options);
     opts.editedAt = opts.editedAt === undefined ? Date.now() : noteSync.editMillis(opts.editedAt);
@@ -12314,7 +12413,7 @@
   }
 
   async function flushPendingEdits() {
-    if (browserOffline() || !state.database || !state.nativeZoneExists || !state.editQueue.length) return;
+    if (browserOffline() || !state.database || (!state.demo && !state.nativeZoneExists) || !state.editQueue.length) return;
     const session = state.accountSession;
     if (state.pendingEditFlush?.session === session) return state.pendingEditFlush.promise;
     const flight = { session };
@@ -12684,6 +12783,14 @@
     }
   }
 
+  function matchesSubmittedCapture(current, expected, draft) {
+    if (!current || current.deleted || current.serverErrorCode || current.recordName !== expected.recordName ||
+        current.recordType !== expected.recordType || noteUUID(current) !== draft.id) return false;
+    const native = expected.recordType === "CD_CapturedNote";
+    return (!native || fieldValue(current, "userTitle") === fieldValue(expected, "userTitle")) &&
+      fieldValue(current, native ? "text" : "body") === fieldValue(expected, native ? "text" : "body");
+  }
+
   async function findSubmittedCapture(record, draft, session) {
     // A timed-out create may already exist. Read that exact identity before issuing another write.
     const zoneID = state.nativeSchema ? state.nativeZoneID : cloudKitWebZone.ARBOR_WEB_ZONE_ID;
@@ -12697,10 +12804,7 @@
     if (!accountSessionCurrent(session) || draft !== captureDraft) return null;
     const current = response?.records?.find(item => item.recordName === record.recordName);
     if (!current) throw new Error("Arbor couldn’t confirm whether this note was saved. Retry when connected.");
-    const textField = state.nativeSchema ? "text" : "body";
-    if (current.recordType !== record.recordType || noteUUID(current) !== draft.id ||
-        (state.nativeSchema && fieldValue(current, "userTitle") !== fieldValue(record, "userTitle")) ||
-        fieldValue(current, textField) !== fieldValue(record, textField)) {
+    if (!matchesSubmittedCapture(current, record, draft)) {
       throw new Error("The saved note differs from this capture. Copy your text before closing it and check the note in your library.");
     }
     return current;
@@ -12814,7 +12918,12 @@
           if (!accountSessionCurrent(session) || (draft && captureDraft !== draft)) return false;
           if (draft?.owner && browserLibraryOwner() !== draft.owner) { clearCapture(); return false; }
           saved = response?.records?.find(item => item.recordName === record.recordName);
-          if (!saved && draft) throw new Error("Arbor couldn’t confirm whether this note was saved. Press Enter to check again.");
+          if (draft && !matchesSubmittedCapture(saved, record, draft)) {
+            saved = await findSubmittedCapture(record, draft, session);
+            if (!accountSessionCurrent(session) || captureDraft !== draft) return false;
+            if (draft.owner && browserLibraryOwner() !== draft.owner) { clearCapture(); return false; }
+            if (!saved) throw new Error("Arbor couldn’t confirm whether this note was saved. Press Enter to check again.");
+          }
           saved = saved || record;
         }
         if (draft) clearCapture();
@@ -14547,7 +14656,7 @@
     if (!note) return historyConflict(action, "This note is no longer available in this library.");
     const isSelected = state.selectedRecordName === note.recordName && Boolean(state.editor);
     const actual = isSelected
-      ? { title: $("note-title").value || "Untitled", body: String(note.editorBody || "") }
+      ? { title: $("note-title").value || "Untitled", body: currentEditorBodyMarkdown() }
       : { title: note.title, body: String(note.editorBody || "") };
     const desiredContent = { title: desired.title, body: desired.body };
     const expectedContent = { title: expected.title, body: expected.body };

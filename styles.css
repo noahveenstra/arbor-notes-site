@@ -941,7 +941,7 @@ html[data-theme="light"] .welcome-mark { filter: none; }
   padding: 6px 9px;
   overflow: hidden;
   border: 1px solid var(--workspace-accent);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   color: var(--label);
   font: 550 11px/1.2 var(--font-sans);
   text-overflow: ellipsis;

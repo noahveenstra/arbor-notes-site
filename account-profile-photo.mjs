@@ -81,6 +81,7 @@ export function bindAccountProfilePhoto(row, getSession, storeFor, onPhoto) {
   let pending;
   let shownSession;
   let loaded = false;
+  const readFailure = "Couldn’t load the photo from iCloud. Reopen Account to try again.";
 
   function showPhoto(bytes) {
     const url = profilePhotoURL(bytes);
@@ -106,27 +107,29 @@ export function bindAccountProfilePhoto(row, getSession, storeFor, onPhoto) {
     busy(true);
   }
 
-  async function run(operation, oncePerSession = false) {
+  async function run(operation, { write = false, oncePerSession = false } = {}) {
     const account = getSession();
     if (!account) {
       clear();
       status.textContent = "Sign in to upload a profile photo.";
       return;
     }
-    if (pending?.session === account.id || (oncePerSession && shownSession === account.id && loaded)) return;
+    if (oncePerSession && shownSession === account.id && loaded) return;
+    // A file chosen while a refresh is reading still belongs to the user.
+    // Replacing the read job makes its late response fail the current() check.
+    if (pending?.session === account.id && (!write || pending.write)) return;
     if (shownSession !== account.id) {
       clear();
       shownSession = account.id;
     }
-    status.textContent = "";
     busy(true);
-    const job = { session: account.id };
+    const job = { session: account.id, write };
     pending = job;
     const current = () => job === pending && getSession()?.id === job.session;
     try {
       await operation(storeFor(account, current), current);
     } catch (_) {
-      if (current()) status.textContent = "Couldn’t load the photo from iCloud. Reopen Account to try again.";
+      if (current()) status.textContent = readFailure;
     } finally {
       if (current()) {
         pending = null;
@@ -154,7 +157,7 @@ export function bindAccountProfilePhoto(row, getSession, storeFor, onPhoto) {
       } catch (_) {
         if (current()) status.textContent = "iCloud couldn’t confirm the change. Try again.";
       }
-    });
+    }, { write: true });
   }
 
   choose.addEventListener("click", () => input.click());
@@ -167,8 +170,9 @@ export function bindAccountProfilePhoto(row, getSession, storeFor, onPhoto) {
       const bytes = await store.read();
       if (current()) {
         showPhoto(bytes);
+        if (status.textContent === readFailure) status.textContent = "";
         loaded = true;
       }
-    }, oncePerSession),
+    }, { oncePerSession }),
   };
 }

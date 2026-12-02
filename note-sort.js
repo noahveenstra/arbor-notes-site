@@ -19,6 +19,29 @@
     return dateFieldFor(value) || "modifiedAt";
   }
 
+  function normalizeWeekStart(value) {
+    return Number.isInteger(value) && value >= 0 && value <= 6 ? value : 0;
+  }
+
+  function createDateGrouper(now, weekStart) {
+    // Construct local midnights so a clock change never shifts a note into another day.
+    const midnight = daysBack => new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysBack).getTime();
+    const daysIntoWeek = (now.getDay() - normalizeWeekStart(weekStart) + 7) % 7;
+    const today = midnight(0);
+    const yesterday = midnight(1);
+    const thisWeek = midnight(daysIntoWeek);
+    const lastWeek = midnight(daysIntoWeek + 7);
+    const previous30 = midnight(29);
+    return function group(date) {
+      if (date >= today) return "Today";
+      if (date >= yesterday) return "Yesterday";
+      if (date >= thisWeek) return "This Week";
+      if (date >= lastWeek) return "Last Week";
+      if (date >= previous30) return "Previous 30 Days";
+      return "Earlier";
+    };
+  }
+
   function timestamp(value) {
     if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.getTime() : null;
     if (typeof value === "number") return Number.isFinite(value) ? value : null;
@@ -60,7 +83,9 @@
   root.ArborNoteSorting = Object.freeze({
     defaultOrder: DEFAULT_ORDER,
     isOrder: function (value) { return ORDERS.has(value); },
-    normalizeOrder: normalizeOrder,
+    normalizeOrder,
+    normalizeWeekStart,
+    createDateGrouper,
     dateFieldFor: dateFieldFor,
     displayDateFieldFor: displayDateFieldFor,
     sortNotes: sortNotes

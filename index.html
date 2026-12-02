@@ -636,6 +636,10 @@
       <div class="settings-content" id="settings-content">
         <section id="settings-page-general" class="settings-page" role="tabpanel" aria-labelledby="settings-tab-general" data-settings-page="general">
           <header class="settings-page-heading"><h1>General</h1><p>Shape how notes open and how your library is arranged.</p></header>
+          <div class="settings-card settings-setting-row" id="pwa-settings-update" data-setting-label="App updates" data-setting-search="check for updates reload version release build" hidden>
+            <div class="settings-setting-copy"><span>App updates</span><small id="pwa-settings-build">Web build unavailable</small><small id="pwa-settings-update-status" role="status">Arbor checks for updates automatically.</small></div>
+            <button type="button" id="pwa-settings-check">Check for updates</button>
+          </div>
           <div class="settings-group">
             <h3>Window</h3>
             <div class="settings-card">
@@ -660,6 +664,18 @@
                   <option value="modified-oldest">Last modified · oldest first</option>
                   <option value="title-ascending">Title · A to Z</option>
                   <option value="title-descending">Title · Z to A</option>
+                </select>
+              </div>
+              <div class="settings-setting-row" data-setting-label="Start of week" data-setting-search="calendar first day week grouping">
+                <label for="week-start">Start of week</label>
+                <select id="week-start">
+                  <option value="0">Sunday</option>
+                  <option value="1">Monday</option>
+                  <option value="2">Tuesday</option>
+                  <option value="3">Wednesday</option>
+                  <option value="4">Thursday</option>
+                  <option value="5">Friday</option>
+                  <option value="6">Saturday</option>
                 </select>
               </div>
             </div>
@@ -695,10 +711,6 @@
                 <button type="button" id="export-folder-markdown">Download ZIP</button>
               </div>
             </div>
-          </div>
-          <div class="settings-card settings-setting-row" id="pwa-settings-update" data-setting-label="App updates" data-setting-search="check for updates reload version release" hidden>
-            <div class="settings-setting-copy"><span>App updates</span><small id="pwa-settings-update-status" role="status">Arbor checks for updates automatically.</small></div>
-            <button type="button" id="pwa-settings-check">Check for updates</button>
           </div>
           <div class="settings-card settings-setting-row settings-install-row" id="pwa-settings-field" data-setting-label="Install Arbor" data-setting-search="install app dock home screen progressive web app" hidden>
             <div class="settings-setting-copy"><span>Install Arbor</span><small id="pwa-settings-copy"></small></div>

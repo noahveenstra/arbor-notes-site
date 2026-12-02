@@ -173,7 +173,7 @@ export function startPwaClient(doc, win) {
     if (app && typeof app.cancelShellUpdatePreparation === "function") app.cancelShellUpdatePreparation();
   }
 
-  function sendApplyRequest(worker) {
+  function requestWorker(worker, type) {
     return new Promise(function (resolve) {
       const channel = new win.MessageChannel();
       let finished = false;
@@ -187,7 +187,7 @@ export function startPwaClient(doc, win) {
       const timer = win.setTimeout(function () { finish({ type: "ARBOR_UPDATE_TIMEOUT" }); }, 8000);
       channel.port1.onmessage = function (event) { finish(event.data || { type: "ARBOR_UPDATE_REJECTED" }); };
       try {
-        worker.postMessage({ type: "ARBOR_APPLY_UPDATE" }, [channel.port2]);
+        worker.postMessage({ type }, [channel.port2]);
       } catch (_) {
         channel.port2.close();
         finish({ type: "ARBOR_UPDATE_REJECTED" });
@@ -248,7 +248,7 @@ export function startPwaClient(doc, win) {
         return;
       }
 
-      const response = await sendApplyRequest(worker);
+      const response = await requestWorker(worker, "ARBOR_APPLY_UPDATE");
       if (response.type === "ARBOR_UPDATE_BLOCKED") {
         cancelAppPreparation();
         setUpdateCopy("Close other Arbor tabs, then try again.");
@@ -288,6 +288,18 @@ export function startPwaClient(doc, win) {
   }
 
   if (win.navigator.serviceWorker && win.location && win.location.protocol !== "file:") {
+    // The controller serving this document owns its release. A waiting worker may be newer.
+    const controller = win.navigator.serviceWorker.controller;
+    const buildLabel = doc.getElementById("pwa-settings-build");
+    if (controller && buildLabel && win.MessageChannel) {
+      requestWorker(controller, "ARBOR_GET_RUNNING_BUILD").then(function (reply) {
+        const digest = /^arbor-shell-([a-f0-9]{64})$/.exec(reply.cacheName);
+        if (digest) {
+          const build = "Web build " + digest[1].slice(0, 8);
+          buildLabel.textContent = reply.version ? "v" + reply.version + " · " + build : build;
+        }
+      });
+    }
     const registrationPromise = win.__arborShellRegistration
       ? Promise.resolve(win.__arborShellRegistration)
       : win.navigator.serviceWorker.register(new URL("sw.js", new URL(appScope, win.location.origin)).pathname, { scope: appScope, updateViaCache: "none" });

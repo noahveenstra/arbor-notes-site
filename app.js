@@ -248,7 +248,7 @@
     accountCacheSuspended: false,
     layout: loadPreference("arbor.web.layout.v1", defaultLayout),
     appearance: loadPreference("arbor.web.appearance.v1", { uiScale: "100", bodyWidth: 70, bodySize: 18, theme: "system", font: "sans", headerFont: "sans", bodyFont: "sans", textSize: "small", margins: "compact" }),
-    preferences: loadPreference("arbor.web.preferences.v1", { tabsEnabled: false, confirmFolderArchive: true, checkGrammarSuggestions: true, checkSentenceCapitalization: true, autoCorrectHighConfidence: true, noteSortOrder: "created-newest" }),
+    preferences: loadPreference("arbor.web.preferences.v1", { tabsEnabled: false, confirmFolderArchive: true, checkGrammarSuggestions: true, checkSentenceCapitalization: true, autoCorrectHighConfidence: true, noteSortOrder: "created-newest", weekStart: 0 }),
     accountSettings: loadPreference("arbor.web.account.v1", { name: "" }),
     searchItems: [],
     searchVisits: new Map(),
@@ -495,6 +495,7 @@
     state.preferences.checkGrammarSuggestions = state.preferences.checkGrammarSuggestions !== false;
     state.preferences.checkSentenceCapitalization = state.preferences.checkSentenceCapitalization === true;
     state.preferences.autoCorrectHighConfidence = state.preferences.autoCorrectHighConfidence !== false;
+    state.preferences.weekStart = noteSorting.normalizeWeekStart(state.preferences.weekStart);
     state.preferences.noteSortOrder = noteSorting.normalizeOrder(state.preferences.noteSortOrder);
     state.accountSettings.name = String(state.accountSettings.name || "").slice(0, 80);
     if (!state.accountSettings.nameDictionary || typeof state.accountSettings.nameDictionary !== "object" || Array.isArray(state.accountSettings.nameDictionary)) {
@@ -2707,17 +2708,6 @@
     label.textContent = localCopy ? (review ? "Edit on this browser" : "On this browser · Waiting for iCloud") : "";
   }
 
-  function dateGroup(date) {
-    const now = new Date();
-    const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const startDate = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-    const days = Math.floor((startToday.getTime() - startDate.getTime()) / 86400000);
-    if (days <= 0) return "Today";
-    if (days < 7) return "Last Week";
-    if (days < 30) return "Previous 30 Days";
-    return "Earlier";
-  }
-
   function folderIcon() {
     const icon = document.createElement("span");
     icon.className = "folder-glyph";
@@ -3045,6 +3035,7 @@
     const list = $("note-list");
     const visible = orderedVisibleNotes();
     const dateField = noteSorting.dateFieldFor(state.preferences.noteSortOrder);
+    const dateGroup = noteSorting.createDateGrouper(new Date(), state.preferences.weekStart);
     const signature = state.preferences.noteSortOrder + "|" + visible.map(function (note) {
       return (dateField ? dateGroup(note[dateField]) : "Titles") + ":" + note.recordName;
     }).join("\u001f");
@@ -3054,7 +3045,7 @@
     const generation = ++noteListTransitionGeneration;
     const root = document.documentElement;
     const render = function () {
-      if (generation === noteListTransitionGeneration) renderNoteList(list, visible, signature);
+      if (generation === noteListTransitionGeneration) renderNoteList(list, visible, signature, dateGroup);
     };
     if (previousSignature === undefined || previousSignature === signature || skipTransition || typeof document.startViewTransition !== "function") {
       activeNoteListTransition?.skipTransition();
@@ -3081,7 +3072,7 @@
     transition.finished.then(finish, finish);
   }
 
-  function renderNoteList(list, visible, signature) {
+  function renderNoteList(list, visible, signature, dateGroup) {
     const existingCards = new Map(Array.from(list.querySelectorAll(".note-card"), card => [card.dataset.recordName, card]));
     const visibleNames = new Set(visible.map(note => note.recordName));
     for (const [name, card] of existingCards) {
@@ -4164,6 +4155,7 @@
     syncNoteFontChoices("settings", "body", state.appearance.bodyFont);
     const noteSortOrder = $("note-sort-order");
     if (noteSortOrder) noteSortOrder.value = state.preferences.noteSortOrder;
+    $("week-start").value = String(state.preferences.weekStart);
     const name = $("settings-display-name");
     if (name && document.activeElement !== name) name.value = settingsAccountName();
     renderAccountGreeting();
@@ -14501,6 +14493,7 @@
   function applyPreferences(snapshot) {
     const value = snapshot || {};
     const previousNoteSortOrder = state.preferences.noteSortOrder;
+    const previousWeekStart = state.preferences.weekStart;
     const previousSharedAppearance = sharedAppearanceValues();
     state.layout = Object.assign({}, state.layout, value.layout || {});
     state.appearance = Object.assign({}, state.appearance, value.appearance || {});
@@ -14517,7 +14510,7 @@
     applyLayout();
     applyAppearanceWithMotion();
     syncSettingsControls();
-    if (previousNoteSortOrder !== state.preferences.noteSortOrder) renderNotes();
+    if (previousNoteSortOrder !== state.preferences.noteSortOrder || previousWeekStart !== state.preferences.weekStart) renderNotes();
   }
 
   function historyContextCurrent(context) {
@@ -16261,6 +16254,19 @@
       event.preventDefault();
       event.returnValue = "";
     });
+    let listDay = new Date().toDateString();
+    let midnightTimer;
+    function scheduleCalendarRefresh() {
+      const now = new Date();
+      if (listDay !== now.toDateString()) {
+        listDay = now.toDateString();
+        renderNotes();
+      }
+      const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      clearTimeout(midnightTimer);
+      midnightTimer = setTimeout(scheduleCalendarRefresh, nextMidnight - now);
+    }
+    scheduleCalendarRefresh();
     document.addEventListener("visibilitychange", function () {
       if (document.visibilityState === "hidden") {
         captureActiveNoteVersion();
@@ -16269,6 +16275,7 @@
         if (state.dirty) flushSave().catch(function () {});
         return;
       }
+      scheduleCalendarRefresh();
       if (accountPhotoSession()) void refreshAccountProfilePhoto();
       const searchIsOpen = $("search-dialog").open;
       const query = state.searchQuery;
@@ -16677,6 +16684,13 @@
       syncSettingsControls();
       renderNotes();
       recordPreferenceChange(before, "Change note list sorting", "settings-note-sort");
+    });
+    $("week-start").addEventListener("change", function (event) {
+      const before = capturePreferences();
+      state.preferences.weekStart = noteSorting.normalizeWeekStart(Number(event.target.value));
+      persistSettingsPreferences();
+      renderNotes();
+      recordPreferenceChange(before, "Change start of week", "settings-week-start");
     });
     const autoCorrect = $("proofreading-autocorrect");
     const grammarSuggestions = $("proofreading-grammar-suggestions");

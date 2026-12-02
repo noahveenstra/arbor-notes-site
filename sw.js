@@ -1,7 +1,7 @@
 // Cache one integrity-checked release of the static app shell.
 // This worker never caches CloudKit traffic or user data.
 
-importScripts("./arbor-shell-44481d80e1c24ef7d310b739ba7fd92a287fbdded8302a69b5aacc1b149b0d2a.js");
+importScripts("./arbor-shell-6f5e4d060ff3ddaf65dfc9b5d4886b500430c068cbc74f3cd2d7d17f23f32a0e.js");
 
 const APP_SHELL_CACHE = self.ARBOR_SHELL_RELEASE.cacheName;
 const RUNTIME_ASSET_CACHE = "arbor-runtime-v1";
@@ -111,6 +111,10 @@ self.addEventListener("activate", function (event) {
 // open Arbor client. Activating removes the previous shell cache, so another
 // tab must not still be running against that release.
 self.addEventListener("message", function (event) {
+  if (event.data?.type === "ARBOR_GET_RUNNING_BUILD") {
+    event.ports[0]?.postMessage({ cacheName: APP_SHELL_CACHE, version: self.ARBOR_SHELL_RELEASE.version });
+    return;
+  }
   if (!event.data || event.data.type !== "ARBOR_APPLY_UPDATE") return;
   event.waitUntil((async function () {
     const source = event.source;

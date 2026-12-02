@@ -1,5 +1,14 @@
 // The editable DOM is a view. Only validated v1 document nodes enter the journal.
 import { renderBody } from "./writer.mjs";
+import Delta from "../vendor/collaboration/quill-delta.mjs";
+
+// Offsets are DOM text offsets in UTF-16. Use the same position transform as
+// the collaboration editor, including when a selection runs backwards.
+export function remapTextSelection(saved, before, after) {
+  const delta = new Delta().insert(before).diff(new Delta().insert(after));
+  return { anchorTextOffset: delta.transformPosition(saved.anchorTextOffset, true),
+    focusTextOffset: delta.transformPosition(saved.focusTextOffset, true) };
+}
 
 const marksByTag = { B: "bold", STRONG: "bold", I: "italic", EM: "italic",
   U: "underline", S: "strike", STRIKE: "strike", DEL: "strike", CODE: "code" };

@@ -2207,6 +2207,14 @@ var uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u;
 var text = new TextDecoder("utf-8", { fatal: true });
 var utf82 = new TextEncoder();
 var field = (type2, value) => ({ type: type2, value });
+var InvalidRichRecord = class extends Error {
+};
+function changedError(current) {
+  return Object.assign(
+    new Error("The rich note changed. Keep the local draft and reopen its current revision."),
+    { code: "SERVER_RECORD_CHANGED", current }
+  );
+}
 var missing = /* @__PURE__ */ new Set(["UNKNOWN_ITEM", "RECORD_NOT_FOUND", "NOT_FOUND", "ZONE_NOT_FOUND"]);
 async function digest(bytes) {
   const hash = await crypto.subtle.digest("SHA-256", bytes);
@@ -2219,7 +2227,7 @@ function recordName(id) {
   if (!uuid.test(id)) throw new TypeError("Expected a lowercase note UUID.");
   return "rich-note-" + id;
 }
-function cloudKitDocuments({ config, transport, isCurrent, fetchAsset = fetch }) {
+function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset = fetch }) {
   if (config?.environment !== "production" || config.containerIdentifier !== containerIdentifier || typeof isCurrent !== "function" || !transport?.authTokenStore || typeof transport.fetchForSession !== "function") {
     throw new TypeError("A private Arbor production session is required.");
   }
@@ -2254,12 +2262,15 @@ function cloudKitDocuments({ config, transport, isCurrent, fetchAsset = fetch })
       throw error;
     }
   }
-  async function read(id) {
-    const record = await lookup(id);
-    if (!record) return null;
+  function ownZone(zone) {
+    if (!zone || zone.zoneName !== richDocumentZone.zoneName) return false;
+    const owner = zone.ownerRecordName || zone.ownerName;
+    return !owner || !accountID || owner === accountID || owner === "_defaultOwner";
+  }
+  async function readRecord(id, record) {
     const fields = record.fields;
-    if (record.zoneID && record.zoneID.zoneName !== richDocumentZone.zoneName || record.recordName !== recordName(id) || record.recordType !== type || !record.recordChangeTag || fields?.noteUUID?.value !== id || fields.schemaEpoch?.value !== 2) {
-      throw new Error("iCloud returned an incompatible note identity or format.");
+    if (record.zoneID && !ownZone(record.zoneID) || record.recordName !== recordName(id) || record.recordType !== type || !record.recordChangeTag || fields?.noteUUID?.value !== id || fields.schemaEpoch?.value !== 2) {
+      throw new InvalidRichRecord("iCloud returned an incompatible note identity or format.");
     }
     let body;
     if (fields.bodyStorageRaw?.value === "rich-v1-inline" && typeof fields.body?.value === "string") {
@@ -2272,16 +2283,88 @@ function cloudKitDocuments({ config, transport, isCurrent, fetchAsset = fetch })
       body = new Uint8Array(await response.arrayBuffer());
       if (body.length !== fields.bodyAsset.value.size) throw new Error("The rich note asset is incomplete.");
     } else {
-      throw new Error("iCloud returned an unsupported rich note encoding.");
+      throw new InvalidRichRecord("iCloud returned an unsupported rich note encoding.");
     }
-    if (await digest(body) !== fields.contentFingerprint?.value) throw new Error("The rich note checksum did not match.");
-    decodeDocument(body);
+    if (await digest(body) !== fields.contentFingerprint?.value) throw new InvalidRichRecord("The rich note checksum did not match.");
+    try {
+      decodeDocument(body);
+    } catch (error) {
+      throw new InvalidRichRecord(error.message, { cause: error });
+    }
     checkSession();
-    return { id, revision: record.recordChangeTag, format: "arbor.rich-text", body };
+    return {
+      id,
+      revision: record.recordChangeTag,
+      format: "arbor.rich-text",
+      body,
+      created: fields.createdAt?.value ?? record.created?.timestamp,
+      modified: fields.modifiedAt?.value ?? record.modified?.timestamp
+    };
   }
-  async function write(id, opened, bytes) {
+  async function read(id) {
+    const record = await lookup(id);
+    return record ? readRecord(id, record) : null;
+  }
+  async function changes(cursor) {
+    checkSession();
+    let page;
+    try {
+      const result = await client.fetchRecordZoneChanges(richDocumentZone, cursor, 50);
+      checkSession();
+      page = result.zones?.find((zone) => ownZone(zone.zoneID));
+      if (!page) throw new Error("iCloud returned a different rich-note zone.");
+      if (page.serverErrorCode) throw Object.assign(new Error("The rich-note list could not be refreshed."), { code: page.serverErrorCode });
+    } catch (error) {
+      checkSession();
+      if (error.code === "ZONE_NOT_FOUND") return { missing: true, entries: [] };
+      throw error;
+    }
+    if (!Array.isArray(page.records) || !page.syncToken && (page.moreComing || page.records.length) || page.syncToken != null && typeof page.syncToken !== "string") {
+      throw new Error("iCloud returned an incomplete rich-note change page.");
+    }
+    const entries = [];
+    for (const record of page.records) {
+      const name = record.recordName;
+      if (typeof name !== "string" || !name.startsWith("rich-note-")) continue;
+      const id = name.slice("rich-note-".length);
+      if (!uuid.test(id)) continue;
+      if (record.zoneID && !ownZone(record.zoneID)) throw new Error("iCloud returned a different rich-note zone.");
+      if (record.serverErrorCode) throw new Error("iCloud returned an incomplete rich-note change.");
+      if (record.deleted || record.recordType !== type || record.fields?.schemaEpoch?.value !== 2) {
+        entries.push({ id, removed: true });
+        continue;
+      }
+      let checked;
+      try {
+        checked = await readRecord(id, record);
+      } catch (error) {
+        checkSession();
+        if (!(error instanceof InvalidRichRecord)) throw error;
+        entries.push({ id, removed: true });
+        continue;
+      }
+      const fields = record.fields;
+      const path = fields.relativePath?.value || "";
+      entries.push({
+        id,
+        body: checked.body,
+        revision: checked.revision,
+        folder: path.slice(0, Math.max(0, path.lastIndexOf("/"))),
+        created: checked.created,
+        modified: checked.modified
+      });
+    }
+    checkSession();
+    return { entries, cursor: page.syncToken || cursor, more: !!page.moreComing };
+  }
+  async function write(id, opened, bytes, folder, dates = {}) {
     const name = recordName(id);
     checkSession();
+    const { modifiedAt = Date.now(), createdAt = modifiedAt } = dates;
+    const validTime = (value) => Number.isSafeInteger(value) && Number.isFinite(new Date(value).getTime());
+    if (modifiedAt !== null && !validTime(modifiedAt) || !opened && !validTime(createdAt)) {
+      throw new TypeError("Expected valid rich note timestamps.");
+    }
     if (!(bytes instanceof Uint8Array)) throw new TypeError("Expected canonical rich document bytes.");
     const body = Uint8Array.from(bytes);
     decodeDocument(body);
@@ -2293,15 +2376,18 @@ function cloudKitDocuments({ config, transport, isCurrent, fetchAsset = fetch })
     const current = await read(id);
     if (current && sameBytes(current.body, body)) return current;
     if (Boolean(current) !== Boolean(base) || base && (current.revision !== base.revision || !sameBytes(current.body, base.body))) {
-      throw new Error("The rich note changed. Keep the local draft and reopen its current revision.");
+      throw changedError(current);
     }
     const fields = {
       noteUUID: field("STRING", id),
       schemaEpoch: field("INT64", 2),
-      contentFingerprint: field("STRING", fingerprint),
-      modifiedAt: field("TIMESTAMP", Date.now())
+      contentFingerprint: field("STRING", fingerprint)
     };
-    if (!opened) fields.createdAt = fields.modifiedAt;
+    if (modifiedAt !== null) fields.modifiedAt = field("TIMESTAMP", modifiedAt);
+    if (!opened) {
+      fields.createdAt = field("TIMESTAMP", createdAt);
+      if (folder) fields.relativePath = field("STRING", folder + "/" + name);
+    }
     if (body.length <= inlineLimit) {
       fields.bodyStorageRaw = field("STRING", "rich-v1-inline");
       fields.body = field("STRING", text.decode(body));
@@ -2334,9 +2420,17 @@ function cloudKitDocuments({ config, transport, isCurrent, fetchAsset = fetch })
       checkSession();
       return saved;
     }
+    if (opened && saved && saved.revision !== base.revision) {
+      throw changedError(saved);
+    }
     throw failure || new Error("iCloud did not confirm the submitted rich note revision.");
   }
-  return { read, create: (id, bytes) => write(id, null, bytes), save: (opened, bytes) => write(opened.id, opened, bytes) };
+  return {
+    read,
+    changes,
+    create: (id, bytes, folder, dates) => write(id, null, bytes, folder, dates),
+    save: (opened, bytes, dates) => write(opened.id, opened, bytes, void 0, dates)
+  };
 }
 
 // web.mjs
@@ -4403,11 +4497,62 @@ function portableMarkdown(bytes) {
   });
   return { markdown, omissions: [...omissions].sort() };
 }
+
+// merge.mjs
+function mergeDisjointRichEdits(baseBytes, localBytes, remoteBytes, mergeText) {
+  function mergeSiblings(base2, local2, remote2) {
+    const lines = (array) => array.map((node2) => JSON.stringify(node2));
+    const before = lines(base2), left = lines(local2), right = lines(remote2);
+    const source = before.join("\n"), ours = left.join("\n"), theirs = right.join("\n");
+    if (ours === theirs || source === theirs) return local2;
+    if (source === ours) return remote2;
+    if (before.length !== left.length || before.length !== right.length) {
+      let reordered = function(side) {
+        let previous = -1;
+        for (const line of side) {
+          if (!indexes.has(line)) continue;
+          const index = indexes.get(line);
+          if (index <= previous) return true;
+          previous = index;
+        }
+        return false;
+      };
+      if ([before, left, right].some((rows) => new Set(rows).size !== rows.length)) return null;
+      const indexes = new Map(before.map((line, index) => [line, index]));
+      if (reordered(left) || reordered(right)) return null;
+      const diff = mergeText(source, ours, theirs);
+      return diff.conflict || !diff.merged ? null : diff.merged.split("\n").map((line) => JSON.parse(line));
+    }
+    const originals = new Set(before);
+    const shifted = (side) => side.some((line, index) => line !== before[index] && originals.has(line));
+    if (shifted(left) || shifted(right)) return null;
+    const output = [];
+    for (let i = 0; i < before.length; i++) {
+      if (left[i] === right[i] || right[i] === before[i]) output.push(local2[i]);
+      else if (left[i] === before[i]) output.push(remote2[i]);
+      else {
+        const node2 = base2[i];
+        const children = Array.isArray(node2.items) ? "items" : "blocks";
+        if (![node2, local2[i], remote2[i]].every((value) => Array.isArray(value[children]))) return null;
+        const shell = (value) => JSON.stringify(Object.fromEntries(Object.entries(value).filter(([key]) => key !== children)));
+        if (shell(node2) !== shell(local2[i]) || shell(node2) !== shell(remote2[i])) return null;
+        const merged = mergeSiblings(node2[children], local2[i][children], remote2[i][children]);
+        if (!merged) return null;
+        output.push({ ...node2, [children]: merged });
+      }
+    }
+    return output;
+  }
+  const base = decodeDocument(baseBytes), local = decodeDocument(localBytes), remote = decodeDocument(remoteBytes);
+  const blocks = mergeSiblings(base.blocks, local.blocks, remote.blocks);
+  return blocks && encodeDocument({ ...base, blocks });
+}
 export {
   cloudKitDocuments,
   createCloudKitAuthTransport,
   decodeDocument,
   encodeDocument,
+  mergeDisjointRichEdits,
   portableMarkdown,
   renderBody
 };

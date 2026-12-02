@@ -457,7 +457,7 @@
     } catch (_) { return Object.assign({}, fallback); }
   }
 
-  function loadShortcutOperations(key) {
+  function loadStoredArray(key) {
     try {
       const value = JSON.parse(window.localStorage.getItem(key) || "null");
       return Array.isArray(value) ? value : [];
@@ -1718,8 +1718,8 @@
     const key = ownerRootKey(state.connectionUserID);
     if (!reset && key === ownedRootsKey) return ownedRoots;
     ownedRootsKey = key;
-    const values = key ? loadPreference(key, []) : [];
-    ownedRoots = new Set(Array.isArray(values) ? values.filter(value => typeof value === "string") : []);
+    const values = key ? loadStoredArray(key) : [];
+    ownedRoots = new Set(values.filter(value => typeof value === "string"));
     return ownedRoots;
   }
 
@@ -7081,6 +7081,11 @@
       else scheduleCapitalizationContextCheck(body);
       renderAboutPanel();
     };
+    let composing = false;
+    if (richDocument) {
+      body.addEventListener("compositionstart", () => { composing = true; });
+      body.addEventListener("compositionend", () => { composing = false; });
+    }
     body.addEventListener("input", onInput);
     body.addEventListener("change", function (event) { if (event.target.matches('input[type="checkbox"]')) scheduleSave(); });
     body.addEventListener("beforeinput", function (event) {
@@ -7130,6 +7135,26 @@
     container.appendChild(body);
     state.editor = {
       getMarkdown: function () { return bodyMarkdown(body); },
+      canPaintRich: () => richDocument && !composing && !richInputProblem && body.isConnected,
+      replaceRichDocument: function (document) {
+        const selection = body.contains(body.ownerDocument.activeElement) && captureEditorSelection(body);
+        const before = selection && body.textContent;
+        const scrollTop = body.scrollTop;
+        markdownTyping.reset();
+        closeCorrectionPopover(false);
+        cancelAutomaticSpellingContextRequests();
+        readRichDocument = richLibrary.editableDocument(body, document, safeMarkdownHref, typedCaretText);
+        if (selection) {
+          if (before === body.textContent) restoreEditorSelection(body, selection);
+          else restoreEditorTextSelection(body, richLibrary.remapTextSelection(selection, before, body.textContent));
+        }
+        body.scrollTop = scrollTop;
+        const note = richLibrary.notes.get("rich-note-" + activeRichNote.id);
+        $("note-title").value = note.title;
+        renderNoteDate(note);
+        scheduleProofreading(body, 120);
+        scheduleCascadeProofreading(body, 1000);
+      },
       replaceMarkdown: function (markdown) {
         markdownTyping.reset();
         const selection = captureEditorSelection(body);
@@ -9897,11 +9922,23 @@
   function startRealtimeSync(session) {
     window.clearInterval(state.realtimeSyncTimer);
     state.realtimeSyncTimer = null;
-    if (!accountSessionCurrent(session) || !state.nativeZoneID) return;
-    refreshZoneRecords(session);
+    if (!accountSessionCurrent(session) || (!state.nativeZoneID && !usesRichComposition())) return;
+    const refresh = function () {
+      void refreshZoneRecords(session);
+      const handle = activeRichNote;
+      const editor = state.editor;
+      const canPaint = () => accountSessionCurrent(session) && richLibrary?.current() &&
+        handle === activeRichNote && editor === state.editor && document.visibilityState === "visible" && editor?.canPaintRich?.();
+      if (handle && canPaint()) {
+        // Background reads are retried by the next foreground tick. The local
+        // journal and editor stay untouched when an account or revision changes.
+        handle.refresh(canPaint, editor.replaceRichDocument)?.catch(() => {});
+      }
+    };
+    refresh();
     // Leave room for autosave acknowledgement and a paint within the two-second
     // foreground sync target. Hidden tabs skip the CloudKit request.
-    state.realtimeSyncTimer = window.setInterval(function () { refreshZoneRecords(session); }, 1200);
+    state.realtimeSyncTimer = window.setInterval(refresh, 1200);
   }
 
   async function configureRealtimeNotifications(session) {
@@ -10389,7 +10426,7 @@
           state.cacheKey = libraryCacheKey(userID);
           state.shortcutStorageKey = shortcutPreferenceStorageKey(userID);
           state.shortcutOperations = keyboardShortcutPreferences
-            ? keyboardShortcutPreferences.normalizeOperations(loadShortcutOperations(state.shortcutStorageKey))
+            ? keyboardShortcutPreferences.normalizeOperations(loadStoredArray(state.shortcutStorageKey))
             : [];
           state.shortcutBindings = window.ArborShortcuts
             ? window.ArborShortcuts.resolveShortcutBindings(state.shortcutOperations)
@@ -10424,15 +10461,20 @@
         state.arborCloudKitTransport === transport && Boolean(browserLibraryOwner());
       richReady = import("./private-rich-notes.mjs").then(async module => {
         if (!isCurrent()) return;
-        module.bindPrivateRichNotes({ config, transport, isCurrent });
+        module.bindPrivateRichNotes({ config, transport, isCurrent, accountID: userID });
         if (config.privateRichComposition !== true) return;
         const adapter = await import("./rich-document/composition.mjs");
         const store = await module.openPrivateRichNotes();
         if (!isCurrent()) return;
         richLibrary = adapter.compositionLibrary({ owner: browserLibraryOwner(), current: isCurrent, store,
+          mergeText: window.ArborNoteSync.mergeText,
+          canReconcile: id => activeRichNote?.id !== id || state.editor?.canPaintRich?.(),
+          paintReconciled: (id, document) => {
+            if (activeRichNote?.id === id) state.editor.replaceRichDocument(document);
+          },
           notice: message => showToast(message, true), changed: renderNotes });
-        richLibrary.editableDocument = adapter.editableDocument;
         renderNotes();
+        void richLibrary.discover();
         void richLibrary.retry();
         return richLibrary;
       }).catch(error => { if (config.privateRichComposition && isCurrent()) showToast(readableError(error), true); });
@@ -10882,7 +10924,7 @@
       });
       window.addEventListener("storage", function (event) {
         if (!keyboardShortcutPreferences || !event.key || event.key !== state.shortcutStorageKey || !state.connectionUserID || state.accountCacheSuspended) return;
-        const operations = loadShortcutOperations(event.key);
+        const operations = loadStoredArray(event.key);
         applyShortcutOperations(keyboardShortcutPreferences.mergeOperations(state.shortcutOperations, operations));
         syncKeyboardShortcutPreferences(state.accountSession);
       });
@@ -16094,6 +16136,19 @@
       closeNoteActions(true);
       confirmDeleteSelectedNotes();
     });
+    // Sync can shrink the list and scroll a pressed row away from a stationary mouse.
+    $("note-list").addEventListener("pointerdown", function (event) {
+      const row = event.target.closest(".note-row");
+      if (row && event.pointerType === "mouse" && event.button === 0 && event.isTrusted) {
+        row.setPointerCapture(event.pointerId);
+      }
+    });
+    $("note-list").addEventListener("pointermove", function (event) {
+      const row = event.target.closest(".note-row");
+      if (event.pointerType === "mouse" && (event.movementX || event.movementY) && row?.hasPointerCapture(event.pointerId)) {
+        row.releasePointerCapture(event.pointerId);
+      }
+    });
     $("note-list").addEventListener("keydown", function (event) {
       if (state.noteSelectionBusy || !noteSelection.snapshot().active || !event.shiftKey || isTypingTarget(event.target)) return;
       if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
@@ -16273,11 +16328,18 @@
       openFolderSubmenu(false);
     });
     $("context-move-folder").addEventListener("click", function () { openFolderSubmenu(true); });
-    $("note-context-menu").addEventListener("pointerover", function (event) {
-      if (event.target.closest("#context-move-folder")) return;
-      const pointerMoved = event.movementX !== 0 || event.movementY !== 0;
-      if (document.activeElement !== $("context-move-folder") || pointerMoved) closeFolderSubmenu(false);
-    });
+    const dismissFolderOnPointer = function (event) {
+      const submenu = $("note-folder-submenu");
+      if (submenu.hidden || submenu.inert || event.target.closest("#context-move-folder")) return;
+      const focus = document.activeElement;
+      const navigatingFolders = focus === $("context-move-folder") || submenu.contains(focus);
+      // Animating the parent beneath a stationary pointer can dispatch pointerover
+      // after Arrow Right has already moved keyboard focus into the submenu.
+      if (navigatingFolders && !event.movementX && !event.movementY) return;
+      closeFolderSubmenu(false);
+    };
+    $("note-context-menu").addEventListener("pointerover", dismissFolderOnPointer);
+    $("note-context-menu").addEventListener("pointermove", dismissFolderOnPointer);
     $("note-context-menu").addEventListener("focusin", function (event) {
       if (!event.target.closest("#context-move-folder")) closeFolderSubmenu(false);
     });
@@ -17024,7 +17086,15 @@
     if (captureDraft?.owner && (event.key === null || event.key === "arbor.web.account-id") &&
         (!event.newValue || event.newValue !== state.connectionUserID)) clearCapture();
   });
-  window.addEventListener("online", function () { if (richLibrary?.current()) void richLibrary.retry(); });
+  window.addEventListener("focus", () => richLibrary?.discover());
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") void richLibrary?.discover();
+  });
+  window.addEventListener("online", function () {
+    if (!richLibrary?.current()) return;
+    void richLibrary.discover();
+    void richLibrary.retry();
+  });
   window.addEventListener("online", retryVisibleCapture);
   function retryVisibleCapture() {
     if (captureDraft?.retryOnReconnect && captureDraft.owner && browserLibraryOwner() === captureDraft.owner &&

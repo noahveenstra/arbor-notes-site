@@ -2209,10 +2209,10 @@ var utf82 = new TextEncoder();
 var field = (type2, value) => ({ type: type2, value });
 var InvalidRichRecord = class extends Error {
 };
-function changedError(current) {
+function changedError(current, writeRejected = false) {
   return Object.assign(
     new Error("The rich note changed. Keep the local draft and reopen its current revision."),
-    { code: "SERVER_RECORD_CHANGED", current }
+    { code: "SERVER_RECORD_CHANGED", current, writeRejected }
   );
 }
 var missing = /* @__PURE__ */ new Set(["UNKNOWN_ITEM", "RECORD_NOT_FOUND", "NOT_FOUND", "ZONE_NOT_FOUND"]);
@@ -2304,6 +2304,7 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
       format: "arbor.rich-text",
       body,
       created: fields.createdAt?.value ?? record.created?.timestamp,
+      authoredAt: fields.modifiedAt?.value ?? null,
       modified: fields.modifiedAt?.value ?? record.modified?.timestamp
     };
   }
@@ -2417,7 +2418,7 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
     const current = await read(id);
     if (current && sameBytes(current.body, body)) return current;
     if (Boolean(current) !== Boolean(base) || base && (current.revision !== base.revision || !sameBytes(current.body, base.body))) {
-      throw changedError(current);
+      throw changedError(current, true);
     }
     const fields = {
       noteUUID: field("STRING", id),
@@ -2463,7 +2464,7 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
       return { ...saved, writtenHere, createdHere: !opened && writtenHere };
     }
     if (opened && saved && saved.revision !== base.revision) {
-      throw changedError(saved);
+      throw changedError(saved, failure?.code === "SERVER_RECORD_CHANGED");
     }
     throw failure || new Error("iCloud did not confirm the submitted rich note revision.");
   }
@@ -4568,7 +4569,7 @@ function changedSpan(before, after, segmenter) {
   }
   return { start, end: before.length - suffix, replacement: after.slice(start, after.length - suffix) };
 }
-function mergeInlineText(base, local, remote) {
+function mergeInlineText(base, local, remote, orderInsertions, overlapWinner) {
   if (![base, local, remote].every((block) => block.runs?.length === 1)) return null;
   const shell = (block) => JSON.stringify({ ...block, runs: [{ ...block.runs[0], text: "" }] });
   if (shell(base) !== shell(local) || shell(base) !== shell(remote) || !Intl.Segmenter) return null;
@@ -4576,13 +4577,24 @@ function mergeInlineText(base, local, remote) {
   const before = base.runs[0].text;
   const left = changedSpan(before, local.runs[0].text, segmenter);
   const right = changedSpan(before, remote.runs[0].text, segmenter);
-  if (!left || !right) return null;
+  if (orderInsertions && left.start === left.end && right.start === right.end && left.start === right.start) {
+    const text5 = before.slice(0, left.start) + right.replacement + left.replacement + before.slice(left.end);
+    return { ...base, runs: [{ ...base.runs[0], text: text5 }] };
+  }
+  if (overlapWinner && Math.max(left.start, right.start) < Math.min(left.end, right.end)) {
+    if (left.start === right.start && left.end === right.end) return overlapWinner === "local" ? local : remote;
+    const words = new Intl.Segmenter("und", { granularity: "word" }).segment(before);
+    const word = words.containing(Math.min(left.start, right.start));
+    if (word?.isWordLike && Math.max(left.end, right.end) <= word.index + word.segment.length) {
+      return overlapWinner === "local" ? local : remote;
+    }
+  }
   const [first, second] = left.start <= right.start ? [left, right] : [right, left];
   if (first.end >= second.start) return null;
   const text4 = before.slice(0, first.start) + first.replacement + before.slice(first.end, second.start) + second.replacement + before.slice(second.end);
   return { ...base, runs: [{ ...base.runs[0], text: text4 }] };
 }
-function mergeDisjointRichEdits(baseBytes, localBytes, remoteBytes, mergeText) {
+function mergeDisjointRichEdits(baseBytes, localBytes, remoteBytes, mergeText, { orderInsertions = false, overlapWinner } = {}) {
   function mergeSiblings(base2, local2, remote2) {
     const lines = (array) => array.map((node2) => JSON.stringify(node2));
     const before = lines(base2), left = lines(local2), right = lines(remote2);
@@ -4616,7 +4628,7 @@ function mergeDisjointRichEdits(baseBytes, localBytes, remoteBytes, mergeText) {
       else {
         const node2 = base2[i];
         if (node2.runs) {
-          const paragraph2 = mergeInlineText(node2, local2[i], remote2[i]);
+          const paragraph2 = mergeInlineText(node2, local2[i], remote2[i], orderInsertions, overlapWinner);
           if (!paragraph2) return null;
           output.push(paragraph2);
           continue;
@@ -4624,10 +4636,13 @@ function mergeDisjointRichEdits(baseBytes, localBytes, remoteBytes, mergeText) {
         const children = Array.isArray(node2.items) ? "items" : "blocks";
         if (![node2, local2[i], remote2[i]].every((value) => Array.isArray(value[children]))) return null;
         const shell = (value) => JSON.stringify(Object.fromEntries(Object.entries(value).filter(([key]) => key !== children)));
-        if (shell(node2) !== shell(local2[i]) || shell(node2) !== shell(remote2[i])) return null;
+        let result = node2;
+        if ([node2, local2[i], remote2[i]].every((item) => typeof item.checked === "boolean" && Array.isArray(item.blocks))) {
+          result = { ...node2, checked: local2[i].checked === node2.checked ? remote2[i].checked : local2[i].checked };
+        } else if (shell(node2) !== shell(local2[i]) || shell(node2) !== shell(remote2[i])) return null;
         const merged = mergeSiblings(node2[children], local2[i][children], remote2[i][children]);
         if (!merged) return null;
-        output.push({ ...node2, [children]: merged });
+        output.push({ ...result, [children]: merged });
       }
     }
     return output;

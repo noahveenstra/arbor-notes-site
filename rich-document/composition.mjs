@@ -21,7 +21,7 @@ function preview(document) {
 
 // Discovery keeps the searchable text projection in memory. Opened bodies and unsent edits
 // use the account-scoped journal with the existing sign-out purge prefix.
-export function compositionLibrary({ owner, current, notice, changed, mergeText, canReconcile, paintReconciled }) {
+export function compositionLibrary({ owner, current, notice, changed, mergeText, preferLocalEdit, canReconcile, paintReconciled }) {
   const prefix = "arbor.web.draft.rich-v1." + encodeURIComponent(owner) + ".";
   const notes = new Map();
   const handles = new Map();
@@ -217,14 +217,24 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
         check();
         remember(row, loaded);
         let timer, flight, locationFlight, closing = false, deferredMerge = false;
-        function reconcile(fresh) {
+        function reconcile(fresh, orderInsertions, submitted, submittedAt) {
           if (!row.base || !fresh || fresh.id !== id || fresh.revision === row.revision) return false;
-          const merged = mergeDisjointRichEdits(encoder.encode(row.base), encoder.encode(row.draft), fresh.body, mergeText);
+          const submittedBytes = encoder.encode(submitted);
+          const options = time => ({ orderInsertions,
+            overlapWinner: preferLocalEdit(time, fresh.authoredAt) ? "local" : "remote" });
+          // Resolve what was submitted using its own authoring time. Later
+          // keystrokes must not make an earlier replacement win retroactively.
+          let merged = mergeDisjointRichEdits(encoder.encode(row.base), submittedBytes, fresh.body,
+            mergeText, options(submittedAt));
+          if (merged && submitted !== row.draft) {
+            merged = mergeDisjointRichEdits(submittedBytes, encoder.encode(row.draft), merged,
+              mergeText, options(row.modified));
+          }
           if (!merged) return false;
           const previous = row.draft;
           const draft = decoder.decode(merged);
           const next = { ...row, base: decoder.decode(fresh.body), revision: fresh.revision, draft,
-            modified: Math.max(row.modified, fresh.modified ?? row.modified) };
+            modified: Math.max(row.modified, fresh.authoredAt ?? row.modified) };
           delete next.filingReceipt;
           delete next.filingMove;
           if (fresh.path != null) next.folder = fresh.folder;
@@ -245,6 +255,8 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           while (current() && connected() && (row.sending || row.base !== row.draft)) {
             // Keep the exact submission across a crash or missing acknowledgement.
             // Later typing may have already advanced the draft beyond these bytes.
+            // A replay may already be part of a newer revision after an acknowledgement was lost.
+            const replay = Boolean(row.sending);
             const submitted = row.sending || row.draft;
             if (!row.sending) {
               const next = { ...row, sending: submitted, sendingAt: row.modified };
@@ -264,7 +276,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
               check();
               if (error.code !== "SERVER_RECORD_CHANGED" || !row.revision || !error.current) throw error;
               if (!canReconcile(id) || rebases >= 3) { deferredMerge = true; return; }
-              if (!reconcile(error.current)) throw error;
+              if (!reconcile(error.current, !replay && error.writeRejected, submitted, modifiedAt)) throw error;
               rebases++;
               continue;
             }

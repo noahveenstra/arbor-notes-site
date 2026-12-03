@@ -5478,6 +5478,7 @@
       if (!current()) return;
       richLibrary = adapter.compositionLibrary({ owner, current,
         mergeText: window.ArborNoteSync.mergeText,
+        preferLocalEdit: window.ArborNoteSync.preferLocalEdit,
         canReconcile: id => activeRichNote?.id !== id || state.editor?.canPaintRich?.(),
         paintReconciled: (id, document) => {
           if (activeRichNote?.id === id) state.editor.replaceRichDocument(document);

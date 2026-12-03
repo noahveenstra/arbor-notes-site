@@ -1,6 +1,11 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.5";
+export const WEB_VERSION = "0.1.6";
 export const releaseNotes = [
+  {
+    version: "0.1.6", date: "2026-12-03",
+    Fixed: ["When two browsers insert different text at the same position in a private rich-text note, Arbor can keep both insertions and the text you continued typing while the note saved.",
+      "When two browsers replace the same word, Arbor uses the later edit time. Edits to another paragraph and changes to a task’s text can sync alongside it."]
+  },
   {
     version: "0.1.5", date: "2026-12-02",
     Improved: ["In General settings, App Updates now groups the version, update check, and release notes in the same layout as other settings."]

@@ -1,6 +1,10 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.10";
+export const WEB_VERSION = "0.1.11";
 export const releaseNotes = [
+  {
+    version: "0.1.11", date: "2026-12-03",
+    Fixed: ["The paperclip stays beside the About this Note button when the panel is open, including on narrow screens."]
+  },
   {
     version: "0.1.10", date: "2026-12-03",
     New: ["Attach files to shared notes with the paperclip, paste, or drag and drop. Editors can add and remove files, and viewers can open and download them.",

@@ -1,6 +1,10 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.8";
+export const WEB_VERSION = "0.1.9";
 export const releaseNotes = [
+  {
+    version: "0.1.9", date: "2026-12-03",
+    New: ["In a private rich-text note, use the paperclip, paste a file, or drag it into the editor. Photos and videos appear inline. Audio and other files appear below the title."]
+  },
   {
     version: "0.1.8", date: "2026-12-03",
     Improved: ["Restoring a private note version now checks its Web attachments before changing the note. If an original can’t be recovered, you can retry with the current note intact."]

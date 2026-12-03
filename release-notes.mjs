@@ -1,6 +1,10 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.4";
+export const WEB_VERSION = "0.1.5";
 export const releaseNotes = [
+  {
+    version: "0.1.5", date: "2026-12-02",
+    Improved: ["In General settings, App Updates now groups the version, update check, and release notes in the same layout as other settings."]
+  },
   {
     version: "0.1.4", date: "2026-12-02",
     New: [

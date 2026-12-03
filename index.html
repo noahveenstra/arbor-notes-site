@@ -645,15 +645,21 @@
       <div class="settings-content" id="settings-content">
         <section id="settings-page-general" class="settings-page" role="tabpanel" aria-labelledby="settings-tab-general" data-settings-page="general">
           <header class="settings-page-heading"><h1>General</h1><p>Shape how notes open and how your library is arranged.</p></header>
-          <div class="settings-updates" data-setting-label="App Updates" data-setting-search="check for updates reload version release notes build">
-            <div class="settings-card settings-setting-row" id="pwa-settings-update">
-              <div class="settings-setting-copy">
-                <div class="settings-update-heading">App Updates <span id="pwa-settings-version"></span></div>
-                <div class="settings-update-status"><span id="pwa-status-icon" aria-hidden="true"></span><small id="pwa-settings-update-status" role="status">Arbor checks for updates automatically.</small></div>
+          <div class="settings-group">
+            <h3>App Updates</h3>
+            <div class="settings-card">
+              <div class="settings-setting-row" id="pwa-settings-update" data-setting-label="App Updates" data-setting-search="arbor web check for updates reload version build">
+                <div class="settings-setting-copy">
+                  <span>Arbor Web <span id="pwa-settings-version"></span></span>
+                  <small><span id="pwa-status-icon" aria-hidden="true"></span><span id="pwa-settings-update-status" role="status">Arbor checks for updates automatically.</span></small>
+                </div>
+                <button type="button" class="settings-row-action" id="pwa-settings-check" disabled>Check for Updates</button>
               </div>
-              <button type="button" id="pwa-settings-check" disabled>Check for Updates</button>
+              <div class="settings-setting-row" data-setting-label="Release Notes" data-setting-search="read release notes version history what changed">
+                <div class="settings-setting-copy"><span>Release Notes</span></div>
+                <button type="button" class="settings-row-action" id="release-notes-open" aria-label="Read Release Notes">Read Notes</button>
+              </div>
             </div>
-            <button type="button" id="release-notes-open"><span>Read Release Notes</span> <span aria-hidden="true">→</span></button>
           </div>
           <div class="settings-group">
             <h3>Window</h3>

@@ -50,7 +50,8 @@ export function releaseNotesView(doc) {
     const build = digest ? "Web build " + digest.slice(0, 8) : "Web build unavailable";
     get("pwa-settings-build").textContent = build;
     get("pwa-settings-version").title = build;
-    open.querySelector("span").textContent = running ? "Read v" + running + " Release Notes" : "Read Release Notes";
+    open.textContent = running ? "Read v" + running : "Read Notes";
+    open.setAttribute("aria-label", running ? open.textContent + " Release Notes" : "Read Notes for this release");
     if (!view.hidden) { if (following) selected = running; render(); }
   }
   open.addEventListener("click", () => {

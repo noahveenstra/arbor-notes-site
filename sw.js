@@ -1,10 +1,12 @@
 // Cache one integrity-checked release of the static app shell.
 // This worker never caches CloudKit traffic or user data.
 
-importScripts("./arbor-shell-1f7b980098840788d8c73956d932cecc4712e42ff9f31039bbfe9fa4785879f6.js");
+importScripts("./arbor-shell-104e96c02f9a7e51e7137f62ba6e8d20cda5432ee6593bd969cb2aeb8f4eb5f8.js");
 
 const APP_SHELL_CACHE = self.ARBOR_SHELL_RELEASE.cacheName;
 const RUNTIME_ASSET_CACHE = "arbor-runtime-v1";
+const runtimeDownloads = new Set();
+let replacingWorker = null;
 const SHELL_ASSETS = self.ARBOR_SHELL_RELEASE.assets;
 const SHELL_ASSET_BY_PATH = new Map(SHELL_ASSETS.map(function (asset) {
   return [new URL(asset.url, self.registration.scope).pathname, asset];
@@ -111,6 +113,13 @@ self.addEventListener("activate", function (event) {
 // open Arbor client. Activating removes the previous shell cache, so another
 // tab must not still be running against that release.
 self.addEventListener("message", function (event) {
+  if (event.data?.type === "ARBOR_CANCEL_RUNTIME_DOWNLOADS") {
+    if (event.source && event.source === self.registration.waiting) {
+      replacingWorker = event.source;
+      for (const download of runtimeDownloads) download.abort();
+    }
+    return;
+  }
   if (event.data?.type === "ARBOR_GET_RUNNING_BUILD") {
     event.ports[0]?.postMessage({ cacheName: APP_SHELL_CACHE, version: self.ARBOR_SHELL_RELEASE.version });
     return;
@@ -141,8 +150,14 @@ self.addEventListener("message", function (event) {
     }
 
     try {
-      await self.skipWaiting();
+      // The page waits for the actual activation before reloading. Tell it we
+      // accepted its request as soon as the single-tab check succeeds.
+      // An outstanding optional model download in the old worker can hold
+      // activation until the entire response arrives, even after skipWaiting.
+      self.registration.active?.postMessage({ type: "ARBOR_CANCEL_RUNTIME_DOWNLOADS" });
+      const activation = self.skipWaiting();
       if (port) port.postMessage({ type: "ARBOR_UPDATE_ACCEPTED" });
+      await activation;
     } catch (_) {
       if (port) port.postMessage({ type: "ARBOR_UPDATE_REJECTED" });
     }
@@ -184,15 +199,23 @@ function store(cache, key, response) {
   return cache.put(key, copy).then(function () { return response; });
 }
 
-function cacheFirst(request) {
-  return caches.open(RUNTIME_ASSET_CACHE).then(function (cache) {
-    return cache.match(request).then(function (cached) {
-      if (cached) return cached;
-      return fetch(request).then(function (response) {
-        return store(cache, request, response);
-      });
-    });
-  });
+async function cacheFirst(request) {
+  const cache = await caches.open(RUNTIME_ASSET_CACHE);
+  const cached = await cache.match(request);
+  if (cached) return cached;
+  if (replacingWorker && self.registration.waiting === replacingWorker) return Response.error();
+  const download = new AbortController();
+  const cancel = () => download.abort();
+  runtimeDownloads.add(download);
+  request.signal.addEventListener("abort", cancel, { once: true });
+  if (request.signal.aborted) cancel();
+  try {
+    const response = await fetch(request, { signal: download.signal });
+    return await store(cache, request, response);
+  } finally {
+    runtimeDownloads.delete(download);
+    request.signal.removeEventListener("abort", cancel);
+  }
 }
 
 self.addEventListener("fetch", function (event) {

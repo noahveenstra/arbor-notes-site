@@ -135,7 +135,10 @@ export async function openUndoHistory(options) {
         next.updatedAt = now;
         next.label = String(next.label || "Change");
         const previous = undoStack[undoStack.length - 1];
-        if (next.groupKey && previous && previous.groupKey === next.groupKey && now - previous.updatedAt <= UNDO_GROUP_WINDOW_MS) {
+        // A peer may have edited this rich note between two quick keystrokes.
+        // Grouping across that revision would include their work in local Undo.
+        const continuous = next.kind !== "rich-editor" || previous?.after === next.before;
+        if (next.groupKey && previous && previous.groupKey === next.groupKey && continuous && now - previous.updatedAt <= UNDO_GROUP_WINDOW_MS) {
           previous.after = next.after;
           previous.afterSelection = next.afterSelection;
           previous.updatedAt = now;

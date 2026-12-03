@@ -4499,6 +4499,46 @@ function portableMarkdown(bytes) {
 }
 
 // merge.mjs
+function changedSpan(before, after, segmenter) {
+  const limit = Math.min(before.length, after.length);
+  let start = 0, suffix = 0;
+  while (start < limit && before.charCodeAt(start) === after.charCodeAt(start)) start++;
+  while (suffix < limit && before.charCodeAt(before.length - 1 - suffix) === after.charCodeAt(after.length - 1 - suffix)) suffix++;
+  if (start + suffix > limit) {
+    const latest = start;
+    start = limit - suffix;
+    suffix = limit - latest;
+  }
+  const boundaries = [before, after].map((text4) => ({ length: text4.length, segments: segmenter.segment(text4) }));
+  for (; ; ) {
+    const aligned = Math.min(...boundaries.map((part) => part.segments.containing(start)?.index ?? start));
+    if (aligned === start) break;
+    start = aligned;
+  }
+  for (; ; ) {
+    const aligned = Math.min(...boundaries.map((part) => {
+      const preceding = part.segments.containing(part.length - suffix - 1);
+      return preceding ? part.length - preceding.index - preceding.segment.length : suffix;
+    }));
+    if (aligned === suffix) break;
+    suffix = aligned;
+  }
+  return { start, end: before.length - suffix, replacement: after.slice(start, after.length - suffix) };
+}
+function mergeInlineText(base, local, remote) {
+  if (![base, local, remote].every((block) => block.runs?.length === 1)) return null;
+  const shell = (block) => JSON.stringify({ ...block, runs: [{ ...block.runs[0], text: "" }] });
+  if (shell(base) !== shell(local) || shell(base) !== shell(remote) || !Intl.Segmenter) return null;
+  const segmenter = new Intl.Segmenter("und", { granularity: "grapheme" });
+  const before = base.runs[0].text;
+  const left = changedSpan(before, local.runs[0].text, segmenter);
+  const right = changedSpan(before, remote.runs[0].text, segmenter);
+  if (!left || !right) return null;
+  const [first, second] = left.start <= right.start ? [left, right] : [right, left];
+  if (first.end >= second.start) return null;
+  const text4 = before.slice(0, first.start) + first.replacement + before.slice(first.end, second.start) + second.replacement + before.slice(second.end);
+  return { ...base, runs: [{ ...base.runs[0], text: text4 }] };
+}
 function mergeDisjointRichEdits(baseBytes, localBytes, remoteBytes, mergeText) {
   function mergeSiblings(base2, local2, remote2) {
     const lines = (array) => array.map((node2) => JSON.stringify(node2));
@@ -4532,6 +4572,12 @@ function mergeDisjointRichEdits(baseBytes, localBytes, remoteBytes, mergeText) {
       else if (left[i] === before[i]) output.push(remote2[i]);
       else {
         const node2 = base2[i];
+        if (node2.runs) {
+          const paragraph2 = mergeInlineText(node2, local2[i], remote2[i]);
+          if (!paragraph2) return null;
+          output.push(paragraph2);
+          continue;
+        }
         const children = Array.isArray(node2.items) ? "items" : "blocks";
         if (![node2, local2[i], remote2[i]].every((value) => Array.isArray(value[children]))) return null;
         const shell = (value) => JSON.stringify(Object.fromEntries(Object.entries(value).filter(([key]) => key !== children)));

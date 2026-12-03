@@ -153,6 +153,7 @@ export function startPwaClient(doc, win) {
   const settingsStatus = doc.getElementById("pwa-settings-update-status");
   let offeredWorker = null;
   let dismissedWorker = null;
+  let approvedWorker = null;
   let updateBusy = false;
   let updateRegistration = null;
 
@@ -176,18 +177,29 @@ export function startPwaClient(doc, win) {
   function requestWorker(worker, type) {
     return new Promise(function (resolve) {
       const channel = new win.MessageChannel();
+      const applying = type === "ARBOR_APPLY_UPDATE";
       let finished = false;
+      function onStateChange() {
+        if (worker.state === "activating" || worker.state === "activated") {
+          finish({ type: "ARBOR_UPDATE_ACCEPTED" });
+        }
+      }
       const finish = function (result) {
         if (finished) return;
         finished = true;
+        if (applying) worker.removeEventListener("statechange", onStateChange);
         win.clearTimeout(timer);
         channel.port1.close();
         resolve(result);
       };
-      const timer = win.setTimeout(function () { finish({ type: "ARBOR_UPDATE_TIMEOUT" }); }, 8000);
+      const timer = win.setTimeout(function () { finish({ type: "ARBOR_UPDATE_TIMEOUT" }); }, applying ? 30_000 : 8000);
       channel.port1.onmessage = function (event) { finish(event.data || { type: "ARBOR_UPDATE_REJECTED" }); };
+      // Activation of this exact waiting worker also confirms the request when
+      // its message port closes during takeover.
+      if (applying) worker.addEventListener("statechange", onStateChange);
       try {
         worker.postMessage({ type }, [channel.port2]);
+        if (applying) onStateChange();
       } catch (_) {
         channel.port2.close();
         finish({ type: "ARBOR_UPDATE_REJECTED" });
@@ -202,7 +214,7 @@ export function startPwaClient(doc, win) {
       const finish = function (activated) {
         if (finished) return;
         finished = true;
-        win.clearTimeout(slowTimer);
+        win.clearTimeout(timeout);
         worker.removeEventListener("statechange", onStateChange);
         resolve(activated);
       };
@@ -210,12 +222,24 @@ export function startPwaClient(doc, win) {
         if (worker.state === "activated") finish(true);
         else if (worker.state === "redundant") finish(false);
       };
-      const slowTimer = win.setTimeout(function () {
-        setUpdateCopy("Still applying the update. Keep Arbor open…");
-      }, 15_000);
+      // Bound the time the editor stays locked. The state listener for the
+      // approved worker stays attached after this foreground wait ends.
+      const timeout = win.setTimeout(function () { finish(false); }, 5000);
       worker.addEventListener("statechange", onStateChange);
       onStateChange();
     });
+  }
+
+  function followApprovedWorker(worker) {
+    if (approvedWorker === worker) return;
+    if (approvedWorker) approvedWorker.removeEventListener("statechange", finishLateUpdate);
+    approvedWorker = worker;
+    if (worker) worker.addEventListener("statechange", finishLateUpdate);
+  }
+
+  function finishLateUpdate() {
+    if (approvedWorker?.state === "redundant") followApprovedWorker(null);
+    else if (approvedWorker?.state === "activated" && dismissedWorker !== approvedWorker && !updateBusy) void applyUpdate();
   }
 
   async function applyUpdate() {
@@ -239,6 +263,13 @@ export function startPwaClient(doc, win) {
         setUpdateCopy(messages[preparation && preparation.reason] || "Arbor couldn't prepare safely. Try again in a moment.");
         return;
       }
+      // A slow activation can finish after editing resumed. The preparation
+      // above verifies any intervening edits before this tab reloads.
+      if (approvedWorker?.state === "activated") {
+        keepPreparationLocked = true;
+        win.location.reload();
+        return;
+      }
       const serviceWorkers = win.navigator.serviceWorker;
       const registration = updateRegistration || win.__arborShellRegistration
         || (serviceWorkers && await serviceWorkers.getRegistration(appScope));
@@ -254,18 +285,22 @@ export function startPwaClient(doc, win) {
         setUpdateCopy("Close other Arbor tabs, then try again.");
         return;
       }
-      if (response.type !== "ARBOR_UPDATE_ACCEPTED") {
+      // A missed acknowledgement leaves the outcome unknown. The browser can
+      // still activate this worker after its message port has timed out.
+      if (response.type !== "ARBOR_UPDATE_ACCEPTED" && response.type !== "ARBOR_UPDATE_TIMEOUT") {
         setUpdateCopy("Arbor couldn't start the update. Keep this tab open and try again.");
         return;
       }
 
+      followApprovedWorker(worker);
       setUpdateCopy("Applying update…");
       if (await waitForActivation(worker)) {
         keepPreparationLocked = true;
         win.location.reload();
         return;
       }
-      setUpdateCopy("The update didn't finish activating. Keep this tab open and try again.");
+      setUpdateCopy(worker.state === "redundant" ? "The update couldn’t finish. Check for updates again."
+        : "The update is still applying. You can keep writing.");
     } catch (error) {
       console.warn("Arbor could not apply its app-shell update.", error);
       setUpdateCopy("Arbor couldn't apply the update. Keep this tab open and try again.");
@@ -318,8 +353,8 @@ export function startPwaClient(doc, win) {
           watchedWorker = installing;
           if (installing) installing.addEventListener("statechange", syncUpdate);
         }
-        const worker = registration.waiting;
-        const ready = shouldShowUpdateToast(registration.active, worker?.state);
+        const worker = approvedWorker || registration.waiting;
+        const ready = Boolean(approvedWorker) || shouldShowUpdateToast(registration.active, worker?.state);
         if (ready) {
           if (worker !== offeredWorker) setUpdateCopy(UPDATE_COPY);
           offeredWorker = worker;

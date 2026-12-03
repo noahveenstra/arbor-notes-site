@@ -4,7 +4,7 @@ export { editableDocument };
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
-const empty = { format: "arbor.rich-text", version: 1, blocks: [{ type: "paragraph", runs: [] }] };
+const empty = decoder.decode(encodeDocument({ format: "arbor.rich-text", version: 1, blocks: [{ type: "paragraph", runs: [] }] }));
 
 function preview(document) {
   const lines = [];
@@ -18,14 +18,17 @@ function preview(document) {
   return lines.join("\n").trim();
 }
 
-// Discovery retains only previews in memory. Opened bodies and unsent edits
+// Discovery keeps the searchable text projection in memory. Opened bodies and unsent edits
 // use the account-scoped journal with the existing sign-out purge prefix.
-export function compositionLibrary({ owner, current, store, notice, changed, mergeText, canReconcile, paintReconciled }) {
+export function compositionLibrary({ owner, current, notice, changed, mergeText, canReconcile, paintReconciled }) {
   const prefix = "arbor.web.draft.rich-v1." + encodeURIComponent(owner) + ".";
   const notes = new Map();
   const handles = new Map();
   const replays = new Map();
   let remote = new Map(), cursor, discovery;
+  // Cached drafts can be edited before Apple restores the account session.
+  let store;
+  const connected = () => Boolean(store) && navigator.onLine;
   function check() {
     if (!current()) throw new Error("The rich-note account changed.");
   }
@@ -33,7 +36,7 @@ export function compositionLibrary({ owner, current, store, notice, changed, mer
     const name = "rich-note-" + row.id;
     const text = preview(doc);
     return { rich: true, recordName: name, revision: row.revision, title: text.split("\n")[0]?.slice(0, 180) || "Untitled",
-      preview: text.slice(0, 240), folderPath: row.folder || "", createdAt: new Date(row.created), modifiedAt: new Date(row.modified) };
+      preview: text.slice(0, 240), editorBody: text, folderPath: row.folder || "", createdAt: new Date(row.created), modifiedAt: new Date(row.modified) };
   }
   function remember(row, doc) {
     const note = summary(row, doc);
@@ -56,7 +59,7 @@ export function compositionLibrary({ owner, current, store, notice, changed, mer
       if (key !== prefix + row.id) throw new Error("The rich-note journal has an invalid identity.");
       const name = "rich-note-" + row.id;
       const clean = !handles.has(row.id) && !row.sending && row.draft === row.base;
-      if (clean && row.removed && !remote.get(name)) continue;
+      if (row.removed && !row.sending && row.base === row.draft && !remote.get(name)) continue;
       if (clean && remote.has(name)) {
         const entry = remote.get(name);
         // Notes created before folder paths were synced retain their local folder.
@@ -74,7 +77,13 @@ export function compositionLibrary({ owner, current, store, notice, changed, mer
     for (const [name, entry] of updates) {
       check();
       if (entry || !navigator.locks) continue;
-      const key = prefix + name.slice("rich-note-".length);
+      const id = name.slice("rich-note-".length);
+      const active = handles.get(id);
+      if (active) {
+        if (canReconcile(id)) active.confirmRemoval();
+        continue;
+      }
+      const key = prefix + id;
       if (!localStorage.getItem(key)) continue;
       await navigator.locks.request(key, { ifAvailable: true }, lock => {
         check();
@@ -147,7 +156,7 @@ export function compositionLibrary({ owner, current, store, notice, changed, mer
   }
 
   function discover(quiet = false) {
-    if (!current() || !navigator.onLine) return;
+    if (!current() || !connected()) return;
     discovery ??= refresh().catch(error => { if (current() && !quiet) notice(error.message); })
       .finally(() => { discovery = undefined; });
     return discovery;
@@ -170,29 +179,40 @@ export function compositionLibrary({ owner, current, store, notice, changed, mer
         if (newFolder !== undefined) {
           if (row) throw new Error("A rich note already uses this ID.");
           const time = Date.now();
-          row = { id, folder: newFolder, created: time, modified: time, base: null, revision: null,
-            draft: decoder.decode(encodeDocument(empty)) };
+          row = { id, folder: newFolder, created: time, modified: time, base: empty, revision: null, draft: empty };
           persist(row);
         } else if (!row) {
           const note = remote.get("rich-note-" + id);
-          if (!note || !navigator.onLine) throw new Error("Connect to iCloud to open this rich note.");
+          if (!note || !connected()) throw new Error("Connect to iCloud to open this rich note.");
           row = { id, folder: note.folderPath, created: note.createdAt.getTime(), modified: note.modifiedAt.getTime() };
         }
         if (row.id !== id) throw new Error("This rich-note journal has a different identity.");
-        if (!row.sending && row.base === row.draft && navigator.onLine) {
-          const fresh = await store.read(id);
-          check();
-          if (fresh === null) throw new Error("The rich note was removed from iCloud. Its cached copy is retained.");
-          if (fresh) {
-            row.base = row.draft = decoder.decode(fresh.body);
-            row.revision = fresh.revision;
-            row.modified = fresh.modified ?? row.modified;
-            delete row.removed;
-            persist(row);
+        const cleanCache = !row.sending && row.base === row.draft;
+        const removed = cleanCache && (row.removed || remote.get("rich-note-" + id) === null);
+        const missingRevision = cleanCache && !row.revision && row.draft !== empty && connected();
+        let loaded;
+        if (typeof row.draft === "string" && !removed && !missingRevision) {
+          try { loaded = decodeDocument(encoder.encode(row.draft)); }
+          catch (error) {
+            if (!cleanCache || !connected()) throw error;
           }
         }
+        // A valid journal opens immediately. The foreground refresh checks its
+        // revision and only paints if no typing or editor switch intervened.
+        if (!loaded) {
+          if (!cleanCache) throw new Error("The local rich-note draft could not be opened.");
+          if (!connected()) throw new Error("Connect to iCloud to open this rich note.");
+          const fresh = await store.read(id);
+          check();
+          if (!fresh) throw new Error("The rich note was removed from iCloud. Its cached copy is retained.");
+          loaded = decodeDocument(fresh.body);
+          row.base = row.draft = decoder.decode(fresh.body);
+          row.revision = fresh.revision;
+          row.modified = fresh.modified ?? row.modified;
+          delete row.removed;
+          persist(row);
+        }
         check();
-        const loaded = decodeDocument(encoder.encode(row.draft));
         remember(row, loaded);
         let timer, flight, closing = false, deferredMerge = false;
         function reconcile(fresh) {
@@ -217,7 +237,7 @@ export function compositionLibrary({ owner, current, store, notice, changed, mer
         async function drain() {
           let rebases = 0;
           deferredMerge = false;
-          while (current() && navigator.onLine && (row.sending || row.base !== row.draft)) {
+          while (current() && connected() && (row.sending || row.base !== row.draft)) {
             // Keep the exact submission across a crash or missing acknowledgement.
             // Later typing may have already advanced the draft beyond these bytes.
             const submitted = row.sending || row.draft;
@@ -261,7 +281,7 @@ export function compositionLibrary({ owner, current, store, notice, changed, mer
           return flight;
         }
         let pulling;
-        const clean = () => current() && !closing && navigator.onLine && !row.sending &&
+        const clean = () => current() && !closing && connected() && !row.sending &&
           Boolean(row.revision) && row.draft === row.base;
         async function pull(canPaint, paint) {
           const opened = row;
@@ -287,18 +307,35 @@ export function compositionLibrary({ owner, current, store, notice, changed, mer
         }
         const handle = {
           id, document: loaded,
+          confirmRemoval() {
+            if (!row.revision || row.sending || row.base !== row.draft) return;
+            row = { ...row, removed: true };
+            persist(row);
+          },
           edit(doc) {
             check();
             if (closing) throw new Error("The rich note is closing.");
             const draft = decoder.decode(encodeDocument(doc));
-            if (row.draft === draft) return;
+            const before = row.draft;
+            if (before === draft) return;
             const next = { ...row, draft, modified: Date.now() };
             persist(next);
             row = next;
             remember(row, doc);
-            changed();
+            changed("rich-note-" + id);
             clearTimeout(timer);
             timer = setTimeout(sync, 350);
+            return { before, after: draft };
+          },
+          restore(expected, desired) {
+            check();
+            const desiredBytes = encoder.encode(desired);
+            const restored = row.draft === expected ? desiredBytes :
+              mergeDisjointRichEdits(encoder.encode(expected), desiredBytes, encoder.encode(row.draft), mergeText);
+            if (!restored) throw new Error("This passage has changed since your edit.");
+            const document = decodeDocument(restored);
+            handle.edit(document);
+            return document;
           },
           refresh(canPaint, paint) {
             if (deferredMerge && canPaint()) return sync();
@@ -311,6 +348,9 @@ export function compositionLibrary({ owner, current, store, notice, changed, mer
           close() {
             if (!closing) {
               closing = true;
+              if (current() && !row.revision && !row.sending && row.base === empty && row.draft === empty) {
+                localStorage.removeItem(prefix + id);
+              }
               sync().finally(release);
             }
             return finished;
@@ -335,9 +375,10 @@ export function compositionLibrary({ owner, current, store, notice, changed, mer
       await replays.get(id);
       return open(id, folder);
     },
+    connect(authenticatedStore) { check(); store = authenticatedStore; },
     notes, current, prefix, loadIndex, discover, editableDocument, remapTextSelection,
     async retry() {
-      if (!current() || !navigator.onLine) return;
+      if (!current() || !connected()) return;
       for (const name of [...notes.keys()]) {
         if (!current()) return;
         const id = name.slice("rich-note-".length);

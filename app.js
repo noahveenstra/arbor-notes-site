@@ -21,7 +21,7 @@
   const { lexicalSearchNotes: searchLexically, createLexicalIndex } = window.ArborSearchLogic;
   const lexicalIndex = createLexicalIndex();
   const launchLibrary = window.ArborLaunchLibrary;
-  let richLibrary, richReady, activeRichNote, readRichDocument, richInputProblem;
+  let richLibrary, richReady, richOwner, activeRichNote, readRichDocument, richInputProblem;
   const config = window.ARBOR_CLOUDKIT_CONFIG || { demoMode: false };
   const previewMode = new URLSearchParams(window.location.search).get("preview");
   const largeDemoMode = previewMode === "large";
@@ -3324,7 +3324,8 @@
       });
     }
 
-    const notesByName = new Map(state.notes.map(function (note) { return [note.recordName, note]; }));
+    const notesByName = new Map(richLibrary?.current() ? richLibrary.notes : []);
+    for (const note of state.notes) notesByName.set(note.recordName, note);
     const openNotes = state.openNoteTabs.map(function (recordName) { return invitedNoteTabs.get(recordName) || notesByName.get(recordName); }).filter(Boolean);
     const notePage = $("note-page");
     const notePane = $("note-pane");
@@ -3394,7 +3395,7 @@
         group.append(tab, close);
       }
       const tab = group.firstElementChild;
-      const active = note.recordName === state.selectedRecordName;
+      const active = note.recordName === (activeRichNote ? "rich-note-" + activeRichNote.id : state.selectedRecordName);
       tab.id = "note-tab-" + index;
       group.classList.toggle("is-active", active);
       tab.setAttribute("aria-selected", String(active));
@@ -3419,13 +3420,14 @@
   }
 
   function restoreOpenTabsForLoadedNotes() {
-    const notesByName = new Map(state.notes.map(function (note) { return [note.recordName, note]; }));
+    const notesByName = new Map(richLibrary?.current() ? richLibrary.notes : []);
+    for (const note of state.notes) notesByName.set(note.recordName, note);
     const historyName = state.noteHistory.recordNames[state.noteHistory.index] || "";
     const preferredName = state.preferences.tabsEnabled
       ? (state.activeNoteTabName || state.openNoteTabs[state.openNoteTabs.length - 1] || historyName)
       : historyName;
     const hiddenTarget = window.ArborNoteHistory.shouldSuppressRestoredSelection(
-      state.notes.map(function (note) { return { recordName: note.recordName, archived: isArchived(note.record) }; }),
+      Array.from(notesByName.values(), note => ({ recordName: note.recordName, archived: isArchived(note.record) })),
       preferredName,
       state.restoreHiddenNoteName
     );
@@ -4519,7 +4521,8 @@
 
   function currentNoteFromHistory() {
     const recordName = state.noteHistory.recordNames[state.noteHistory.index];
-    const note = state.notes.find(function (item) { return item.recordName === recordName; }) || null;
+    const note = (richLibrary?.current() && richLibrary.notes.get(recordName)) ||
+      state.notes.find(function (item) { return item.recordName === recordName; });
     return note && !isArchived(note.record) ? note : null;
   }
 
@@ -4527,7 +4530,8 @@
     let targetIndex = state.noteHistory.index + offset;
     while (targetIndex >= 0 && targetIndex < state.noteHistory.recordNames.length) {
       const recordName = state.noteHistory.recordNames[targetIndex];
-      const note = state.notes.find(function (item) { return item.recordName === recordName; });
+      const note = (richLibrary?.current() && richLibrary.notes.get(recordName)) ||
+        state.notes.find(function (item) { return item.recordName === recordName; });
       if (!note) {
         state.noteHistory.recordNames.splice(targetIndex, 1);
         if (targetIndex < state.noteHistory.index) state.noteHistory.index -= 1;
@@ -4661,6 +4665,7 @@
 
   function noteBodyLoaded(note) {
     if (!note) return false;
+    if (note.rich) return typeof note.editorBody === "string";
     if (state.bodyCache.has(note.recordName)) return true;
     if (state.nativeSchema) {
       const text = fieldValue(note.record, "text");
@@ -4684,12 +4689,17 @@
   }
 
   function searchCorpus() {
-    return state.notes.filter(function (note) { return !isArchived(note.record); }).map(searchableDocument);
+    const notes = state.notes.filter(note => !isArchived(note.record)).map(searchableDocument);
+    if (richLibrary?.current()) {
+      for (const rich of richLibrary.notes.values()) notes.push(searchableDocument(rich));
+    }
+    return notes;
   }
 
   function refreshLexicalIndex(changedNoteID) {
     if (changedNoteID) {
-      const note = state.notes.find(function (entry) { return entry.recordName === changedNoteID; });
+      const note = (richLibrary?.current() && richLibrary.notes.get(changedNoteID)) ||
+        state.notes.find(function (entry) { return entry.recordName === changedNoteID; });
       if (note) { refreshLexicalNote(note); return; }
       if (lexicalIndex) lexicalIndex.remove(changedNoteID);
     } else if (lexicalIndex) lexicalIndex.sync(searchCorpus());
@@ -5313,16 +5323,51 @@
   }
 
   function usesRichComposition() {
-    return config.privateRichComposition === true && config.environment === "production" &&
-      !state.demo && !sharedPage;
+    return config.environment === "production" && !state.demo;
   }
 
-  async function openRichComposition(id, folder, request) {
+  function discoverPrivateRichNotes() {
+    if (!richLibrary?.current()) return;
+    return richLibrary.discover(!richLibrary.notes.size);
+  }
+
+  function prepareRichLibrary() {
+    const owner = browserLibraryOwner();
+    if (!owner || !usesRichComposition()) return;
+    if (richReady && richOwner === owner) return richReady;
+    richOwner = owner;
+    const current = () => richReady === ready && browserLibraryOwner() === owner;
+    const ready = import("./rich-document/composition.mjs").then(adapter => {
+      if (!current()) return;
+      richLibrary = adapter.compositionLibrary({ owner, current,
+        mergeText: window.ArborNoteSync.mergeText,
+        canReconcile: id => activeRichNote?.id !== id || state.editor?.canPaintRich?.(),
+        paintReconciled: (id, document) => {
+          if (activeRichNote?.id === id) state.editor.replaceRichDocument(document);
+        },
+        notice: message => showToast(message, true),
+        changed: name => {
+          if (activeRichNote && !richLibrary.notes.has("rich-note-" + activeRichNote.id)) selectNote(null);
+          refreshLexicalIndex(name);
+          renderNotes();
+        } });
+      refreshLexicalIndex();
+      renderNotes();
+      return richLibrary;
+    }).catch(error => {
+      if (current()) richReady = null;
+      throw error;
+    });
+    richReady = ready;
+    return ready;
+  }
+
+  async function openRichComposition(id, folder, request, options) {
     const owner = browserLibraryOwner();
     try {
       if (activeRichNote?.id === id) return true;
       if (!(await prepareEditorNavigation())) return false;
-      const library = await richReady;
+      const library = await prepareRichLibrary();
       if (!library?.current() || owner !== browserLibraryOwner()) throw new Error("The private rich-note store is unavailable.");
       if (request !== noteOpenRequest) return false;
       const handle = await library.open(id, folder);
@@ -5332,6 +5377,8 @@
       const name = "rich-note-" + id;
       const note = library.notes.get(name);
       state.listCursor = name;
+      prepareNoteTabOpen(name, folder !== undefined ? "new" : options?.tabIntent);
+      if (!options?.skipHistory) recordNoteHistory(name);
       state.showingArchive = false;
       $("empty-state").hidden = true;
       $("note-workspace").hidden = false;
@@ -5352,9 +5399,14 @@
     }
   }
 
-  function persistRichInput() {
+  function persistRichInput(historyOptions) {
     try {
-      activeRichNote.edit(readRichDocument());
+      const change = activeRichNote.edit(readRichDocument());
+      if (change) {
+        const target = "rich-note-" + activeRichNote.id;
+        recordUndoAction({ kind: "rich-editor", target, ...change, label: historyOptions?.label || "Edit note",
+          groupKey: historyOptions?.groupKey === null ? "" : "rich-editor:" + target });
+      }
       richInputProblem = false;
       const note = richLibrary.notes.get("rich-note-" + activeRichNote.id);
       if ($("note-title").value !== note.title) { $("note-title").value = note.title; fitTitle(); }
@@ -5367,7 +5419,6 @@
   }
 
   async function openCapture() {
-    if (usesRichComposition()) return openRichComposition(crypto.randomUUID(), state.selectedFolder, ++noteOpenRequest);
     captureActiveNoteVersion();
     if (state.showingArchive) {
       state.showingArchive = false;
@@ -5404,6 +5455,13 @@
         } else if (!claim) {
           $("capture-status").textContent = "This browser can only keep this capture in the current tab.";
         }
+      }
+      // Resume a pre-update capture under its original ID, including a submission
+      // whose iCloud acknowledgement may still be outstanding.
+      if (usesRichComposition() && !draft.claim?.stored) {
+        draft.claim?.release();
+        captureDraft = null;
+        return openRichComposition(draft.id.toLowerCase(), draft.folder, ++noteOpenRequest);
       }
       draft.opening = false;
     }
@@ -9223,6 +9281,12 @@
   }
 
   function selectRestoredNote(note) {
+    // A refresh of the legacy library can finish while the user is typing.
+    if (activeRichNote) return;
+    if (note?.rich) {
+      if (!launchingInvitation && !sharedPage) void openNote(note.recordName, { skipHistory: true });
+      return;
+    }
     if (launchingInvitation || sharedPage?.guest || (sharedPage && note?.recordName === state.selectedRecordName)) return;
     if (!note) {
       if (noteEditInProgress(state.selectedRecordName)) return;
@@ -9472,7 +9536,7 @@
     if (launchingInvitation) { ++sharedInviteLoad; launchingInvitation = false; }
     sharedNoteDialog?.cancelOpeningLink();
     const request = ++noteOpenRequest;
-    if (richLibrary?.current() && richLibrary.notes.has(recordName)) return openRichComposition(recordName.slice("rich-note-".length), undefined, request);
+    if (richLibrary?.current() && richLibrary.notes.has(recordName)) return openRichComposition(recordName.slice("rich-note-".length), undefined, request, options);
     const tabIntent = options && options.tabIntent === "new" ? "new" : "replace";
     const session = state.accountSession;
     const eligible = options?.eligible;
@@ -9922,7 +9986,7 @@
   function startRealtimeSync(session) {
     window.clearInterval(state.realtimeSyncTimer);
     state.realtimeSyncTimer = null;
-    if (!accountSessionCurrent(session) || (!state.nativeZoneID && !usesRichComposition())) return;
+    if (!accountSessionCurrent(session) || (!state.nativeZoneID && !richReady)) return;
     const refresh = function () {
       void refreshZoneRecords(session);
       const handle = activeRichNote;
@@ -10459,25 +10523,15 @@
       const transport = state.arborCloudKitTransport;
       const isCurrent = () => accountSessionCurrent(session) && state.connectionUserID === userID &&
         state.arborCloudKitTransport === transport && Boolean(browserLibraryOwner());
-      richReady = import("./private-rich-notes.mjs").then(async module => {
-        if (!isCurrent()) return;
+      Promise.all([prepareRichLibrary(), import("./private-rich-notes.mjs")]).then(async ([library, module]) => {
+        if (!library?.current() || !isCurrent()) return;
         module.bindPrivateRichNotes({ config, transport, isCurrent, accountID: userID });
-        if (config.privateRichComposition !== true) return;
-        const adapter = await import("./rich-document/composition.mjs");
         const store = await module.openPrivateRichNotes();
-        if (!isCurrent()) return;
-        richLibrary = adapter.compositionLibrary({ owner: browserLibraryOwner(), current: isCurrent, store,
-          mergeText: window.ArborNoteSync.mergeText,
-          canReconcile: id => activeRichNote?.id !== id || state.editor?.canPaintRich?.(),
-          paintReconciled: (id, document) => {
-            if (activeRichNote?.id === id) state.editor.replaceRichDocument(document);
-          },
-          notice: message => showToast(message, true), changed: renderNotes });
-        renderNotes();
-        void richLibrary.discover();
-        void richLibrary.retry();
-        return richLibrary;
-      }).catch(error => { if (config.privateRichComposition && isCurrent()) showToast(readableError(error), true); });
+        if (!library.current() || !isCurrent()) return;
+        library.connect(store);
+        void discoverPrivateRichNotes();
+        void library.retry();
+      }).catch(error => { if (isCurrent()) showToast(readableError(error), true); });
     }
     startAppearanceSync(session, userID).catch(() => {});
     state.loadingRecords = true;
@@ -12180,7 +12234,7 @@
   }
 
   function scheduleSave(bodyChanged, historyOptions) {
-    if (activeRichNote) { persistRichInput(); return; }
+    if (activeRichNote) { persistRichInput(historyOptions); return; }
     if (sharedPage) { sharedNoteDialog?.change(); return; }
     if (!state.selectedRecord) return;
     const history = historyOptions || {};
@@ -15112,6 +15166,18 @@
 
   async function applyHistoryAction(action, direction, context) {
     assertHistoryContext(context);
+    if (action.kind === "rich-editor") {
+      const id = action.target.slice("rich-note-".length);
+      if (!richLibrary?.current() || !await openRichComposition(id, undefined, ++noteOpenRequest)) {
+        throw new Error("Open this rich note to replay its edit.");
+      }
+      assertHistoryContext(context);
+      if (activeRichNote?.id !== id || !state.editor?.canPaintRich()) throw new Error("Finish editing before using Undo or Redo.");
+      const expected = direction === "undo" ? action.after : action.before;
+      const desired = direction === "undo" ? action.before : action.after;
+      state.editor.replaceRichDocument(activeRichNote.restore(expected, desired));
+      return;
+    }
     if (action.kind === "editor") return applyEditorHistory(action, direction, context);
     if (action.kind === "record-patch") return applyRecordPatchHistory(action, direction, context);
     if (action.kind === "folder-change") return applyFolderChangeHistory(action, direction, context);
@@ -17086,13 +17152,13 @@
     if (captureDraft?.owner && (event.key === null || event.key === "arbor.web.account-id") &&
         (!event.newValue || event.newValue !== state.connectionUserID)) clearCapture();
   });
-  window.addEventListener("focus", () => richLibrary?.discover());
+  window.addEventListener("focus", discoverPrivateRichNotes);
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") void richLibrary?.discover();
+    if (document.visibilityState === "visible") void discoverPrivateRichNotes();
   });
   window.addEventListener("online", function () {
     if (!richLibrary?.current()) return;
-    void richLibrary.discover();
+    void discoverPrivateRichNotes();
     void richLibrary.retry();
   });
   window.addEventListener("online", retryVisibleCapture);
@@ -17112,6 +17178,7 @@
     const capture = $("capture-dialog");
     if (hasUnsavedCapture()) return { ok: false, reason: "capture" };
     if (state.demo && state.dirty) return { ok: false, reason: "sample" };
+    if (activeRichNote && richInputProblem && !persistRichInput()) return { ok: false, reason: "save" };
 
     frame.inert = true;
     capture.inert = true;
@@ -17490,8 +17557,16 @@
       loadEditQueue();
       const restored = await restoreLibraryCache();
       state.loadingRecords = false;
-      if (!restored || state.prepareInitialNotes || state.records.size === 0) return false;
-      if (!launchLibrary || !launchLibrary.cachedLibraryIsPaintable({ records: Array.from(state.records.values()) })) return false;
+      let cachedRich;
+      try {
+        cachedRich = await prepareRichLibrary();
+      } catch (error) {
+        console.warn("Could not restore the rich-note library from this browser.", error);
+      }
+      if (state.connectionUserID !== stored || state.accountCacheSuspended || state.prepareInitialNotes) return false;
+      const hasLegacyNotes = restored && state.records.size > 0 &&
+        launchLibrary?.cachedLibraryIsPaintable({ records: Array.from(state.records.values()) });
+      if (!hasLegacyNotes && !cachedRich?.notes.size) return false;
       state.paintedFromCache = true;
       syncDerivedCollections();
       showApp();
@@ -17499,8 +17574,8 @@
       const restoredState = restoreOpenTabsForLoadedNotes();
       let note = state.preferences.tabsEnabled ? restoredState.note : currentNoteFromHistory();
       if (!note) note = orderedLibraryNotes().find(noteBodyReady) || null;
-      if (note && !noteBodyReady(note)) note = null;
-      selectNote(note || null);
+      if (note && !note.rich && !noteBodyReady(note)) note = null;
+      selectRestoredNote(note || null);
       setConnection("Showing notes saved in this browser…", false);
       const session = state.accountSession;
       loadAppearanceSyncModule().then(({ readLocalAppearance }) => {

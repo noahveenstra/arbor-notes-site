@@ -1,0 +1,49 @@
+// Entries are bundled with the shell and ordered by publication, newest first.
+export const WEB_VERSION = "0.1.4";
+export const releaseNotes = [
+  {
+    version: "0.1.4", date: "2026-12-02",
+    New: [
+      "When you pause in a new, unfiled note, Arbor can move it into an existing folder if there’s a clear match. Choose Undo to put it back. You can turn automatic filing off in Settings.",
+      "Newly imported notes can also be filed. The import summary shows where they went and lets you undo each move.",
+      "Reorganize Library in Settings lets you preview folder suggestions for new unfiled notes and choose which ones to move.",
+      "Read what changed in this release and earlier releases in Settings, even when you’re offline."
+    ]
+  },
+  {
+    version: "0.1.3", date: "2026-12-02",
+    Fixed: ["Quick Capture starts outside folders, even when you open it from inside a folder."]
+  },
+  {
+    version: "0.1.2", date: "2026-12-02",
+    New: ["New private notes use rich text by default. You can format them as you write."]
+  },
+  {
+    version: "0.1.1", date: "2026-12-02",
+    Improved: ["Arbor finds private rich-text notes saved in iCloud and picks up edits made in another browser."]
+  },
+  {
+    version: "0.1.0", date: "2026-12-02",
+    Improved: ["The note list groups dates using your chosen start of the week. You can find the running web version in Settings."]
+  }
+];
+
+export const sectionNames = ["New", "Improved", "Fixed"];
+export const isVersion = value => typeof value === "string" && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(value);
+export function validRelease(entry) {
+  if (!entry || !isVersion(entry.version) || typeof entry.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(entry.date)) return false;
+  const date = new Date(entry.date + "T00:00:00Z");
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === entry.date &&
+    Object.keys(entry).every(key => ["version", "date", ...sectionNames].includes(key)) &&
+    sectionNames.every(key => entry[key] === undefined || (Array.isArray(entry[key]) &&
+      entry[key].every(line => typeof line === "string" && line.trim().length > 0)));
+}
+
+export function validateReleaseNotes(entries, version) {
+  if (!Array.isArray(entries) || !entries.length || entries[0]?.version !== version ||
+      !entries.every(validRelease) || new Set(entries.map(row => row.version)).size !== entries.length ||
+      entries.some((row, i) => i && (row.date > entries[i-1].date ||
+        row.version.localeCompare(entries[i-1].version, "en", { numeric: true }) >= 0))) {
+    throw new Error("Release notes must include the running Web version and valid, unique entries in newest-first order.");
+  }
+}

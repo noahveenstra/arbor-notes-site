@@ -1163,3 +1163,18 @@ html[data-theme="light"] .welcome-mark { filter: none; }
 @media (prefers-reduced-motion: reduce) {
   .note-workspace.note-entering { animation: none; }
 }
+
+.welcome-auto-filing { width: min(100%, 490px); margin: 20px auto 0; padding: 13px 15px; border: 1px solid var(--separator); border-radius: 12px; background: var(--surface-editor); text-align: left; }
+.welcome-auto-filing label { display: flex; align-items: center; gap: 10px; color: var(--label); font: 550 13px/1.35 var(--font-sans); cursor: pointer; }
+.welcome-auto-filing input[type="checkbox"] { appearance: none; position: relative; width: 36px; height: 21px; flex: 0 0 36px; margin: 0; padding: 0; border: 1px solid var(--separator); border-radius: 99px; background: var(--surface-control); cursor: pointer; transition: background-color var(--motion-fade-duration) ease, border-color var(--motion-fade-duration) ease; }
+.welcome-auto-filing input[type="checkbox"]::before { position: absolute; top: 2px; left: 2px; width: 15px; height: 15px; border-radius: 50%; background: var(--secondary-label); content: ""; transition: transform var(--motion-fade-duration) ease, background-color var(--motion-fade-duration) ease; }
+.welcome-auto-filing input[type="checkbox"]:checked { border-color: color-mix(in srgb, var(--system-blue) 70%, var(--separator)); background: var(--system-blue); }
+.welcome-auto-filing input[type="checkbox"]:checked::before { transform: translateX(15px); background: white; }
+.welcome-auto-filing input[type="checkbox"]:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
+.welcome-auto-filing input[type="checkbox"]:disabled { opacity: .55; cursor: not-allowed; }
+.welcome-auto-filing p { margin: 9px 0 0 46px; color: var(--secondary-label); font: 12px/1.5 var(--font-sans); }
+
+.filing-actions { color: var(--secondary-label); font: 13px/1.5 var(--font-sans); margin-block: 8px; }
+.filing-actions > div, .filing-actions > label { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-block: 6px; }
+.filing-actions button { color: var(--label); background: var(--surface-control); border: 1px solid var(--separator); border-radius: 6px; padding: 3px 8px; cursor: pointer; }
+.filing-actions > button + button { margin-inline-start: 6px; }

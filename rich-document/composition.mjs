@@ -37,7 +37,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
     const name = "rich-note-" + row.id;
     const text = preview(doc);
     return { rich: true, recordName: name, revision: row.revision, title: text.split("\n")[0]?.slice(0, 180) || "Untitled",
-      preview: text.slice(0, 240), editorBody: text, folderPath: row.folder || "", createdAt: new Date(row.created), modifiedAt: new Date(row.modified) };
+      hasLocation: row.hasLocation, preview: text.slice(0, 240), editorBody: text, folderPath: row.folder || "", createdAt: new Date(row.created), modifiedAt: new Date(row.modified) };
   }
   function remember(row, doc) {
     const note = summary(row, doc);
@@ -64,7 +64,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
       if (clean && remote.has(name)) {
         const entry = remote.get(name);
         // Notes created before folder paths were synced retain their local folder.
-        if (entry && !entry.folderPath && row.folder) notes.set(name, { ...entry, folderPath: row.folder });
+        if (entry && !entry.hasLocation && !entry.folderPath && row.folder) notes.set(name, { ...entry, folderPath: row.folder });
         continue;
       }
       remember(row, decodeDocument(encoder.encode(row.draft)));
@@ -208,6 +208,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           if (!fresh) throw new Error("The rich note was removed from iCloud. Its cached copy is retained.");
           loaded = decodeDocument(fresh.body);
           row.base = row.draft = decoder.decode(fresh.body);
+          if (fresh.path != null) row.folder = fresh.folder;
           row.revision = fresh.revision;
           row.modified = fresh.modified ?? row.modified;
           delete row.removed;
@@ -215,7 +216,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
         }
         check();
         remember(row, loaded);
-        let timer, flight, closing = false, deferredMerge = false;
+        let timer, flight, locationFlight, closing = false, deferredMerge = false;
         function reconcile(fresh) {
           if (!row.base || !fresh || fresh.id !== id || fresh.revision === row.revision) return false;
           const merged = mergeDisjointRichEdits(encoder.encode(row.base), encoder.encode(row.draft), fresh.body, mergeText);
@@ -225,6 +226,8 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           const next = { ...row, base: decoder.decode(fresh.body), revision: fresh.revision, draft,
             modified: Math.max(row.modified, fresh.modified ?? row.modified) };
           delete next.filingReceipt;
+          delete next.filingMove;
+          if (fresh.path != null) next.folder = fresh.folder;
           delete next.sending;
           delete next.sendingAt;
           persist(next);
@@ -276,6 +279,8 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
             } else {
               delete acknowledged.filingReceipt;
             }
+            if (acknowledged.filingMove && !confirmed.writtenHere) delete acknowledged.filingMove;
+            if (confirmed.path != null) acknowledged.folder = confirmed.folder;
             delete acknowledged.sending;
             delete acknowledged.sendingAt;
             delete acknowledged.removed;
@@ -286,6 +291,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
         }
         function sync() {
           clearTimeout(timer);
+          if (locationFlight) return locationFlight.catch(() => {}).then(sync);
           if (!flight) flight = drain().catch(error => {
             if (current()) notice(error.message);
           }).finally(() => { flight = null; });
@@ -298,18 +304,20 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           const opened = row;
           const base = row.revision;
           const eligible = () => clean() && row === opened && row.revision === base && canPaint();
-          if (!eligible()) return;
+          if (!eligible() || locationFlight) return;
           await discover(true);
-          if (!eligible()) return;
+          if (!eligible() || locationFlight) return;
           const name = "rich-note-" + id;
           const hint = remote.get(name);
           if (!hint || hint.revision === base) return;
           const fresh = await store.read(id);
-          if (!fresh || fresh.revision !== hint.revision || !eligible() || hint !== remote.get(name)) return;
+          if (locationFlight || !fresh || fresh.revision !== hint.revision || !eligible() || hint !== remote.get(name)) return;
           const document = decodeDocument(fresh.body);
           const bytes = decoder.decode(fresh.body);
           const next = { ...row, base: bytes, draft: bytes, revision: fresh.revision, modified: hint.modifiedAt.getTime() };
           delete next.filingReceipt;
+          delete next.filingMove;
+          if (fresh.path != null) next.folder = fresh.folder;
           persist(next);
           row = next;
           remote.set(name, summary(row, document));
@@ -319,6 +327,31 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
         }
         const handle = {
           id, document: loaded,
+          filingReceipt() { return clean() ? row.filingReceipt : null; },
+          undoRevision(moveId) { return clean() && row.filingMove === moveId ? row.revision : null; },
+          async relocate({ revision, from, to, moveId, undo, allowed, validate }) {
+            const ready = () => clean() && allowed() && row.revision === revision && row.folder === from &&
+              (undo ? row.filingMove === moveId : row.filingReceipt?.revision === revision);
+            if (locationFlight || flight || !ready()) return false;
+            locationFlight = (async () => {
+              const saved = await store.moveFolder(id, revision, from, to, ready, validate);
+              check();
+              // Typing can continue after the conditional request leaves the browser.
+              // Keep the newest local draft and only advance its location and base tag.
+              const next = { ...row, revision: saved.revision, folder: to, hasLocation: true };
+              delete next.filingReceipt;
+              if (undo) delete next.filingMove; else next.filingMove = moveId;
+              persist(next);
+              row = next;
+              const name = "rich-note-" + id;
+              remote.set(name, summary(row, decodeDocument(saved.body)));
+              remember(row, decodeDocument(encoder.encode(row.draft)));
+              changed(name);
+              return true;
+            })();
+            try { return await locationFlight; }
+            finally { locationFlight = null; }
+          },
           confirmRemoval() {
             if (!row.revision || row.sending || row.base !== row.draft) return;
             row = { ...row, removed: true };
@@ -386,6 +419,12 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
     async open(id, folder, origin) {
       await replays.get(id);
       return open(id, folder, origin);
+    },
+    async withFilingHandle(id, action) {
+      const existing = handles.get(id);
+      if (existing) return action(existing);
+      const handle = await open(id);
+      try { return await action(handle); } finally { await handle.close(); }
     },
     connect(authenticatedStore) { check(); store = authenticatedStore; },
     notes, current, prefix, loadIndex, discover, editableDocument, remapTextSelection,

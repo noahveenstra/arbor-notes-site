@@ -1,3 +1,6 @@
+import { releaseNotesView } from "./release-notes-view.mjs";
+import { isVersion } from "./release-notes.mjs";
+
 // Install affordance and explicit, user-initiated app-shell updates.
 
 export const IOS_HINT_DISMISSED_KEY = "arbor.web.pwa-install-hint.dismissed";
@@ -151,6 +154,11 @@ export function startPwaClient(doc, win) {
   if (updateCopy) updateCopy.textContent = UPDATE_COPY;
   const settingsCheck = doc.getElementById("pwa-settings-check");
   const settingsStatus = doc.getElementById("pwa-settings-update-status");
+  const setRunningBuild = releaseNotesView(doc);
+  function status(message, icon = "") {
+    if (settingsStatus && settingsStatus.textContent !== message) settingsStatus.textContent = message;
+    doc.getElementById("pwa-status-icon").textContent = icon;
+  }
   let offeredWorker = null;
   let dismissedWorker = null;
   let approvedWorker = null;
@@ -159,7 +167,7 @@ export function startPwaClient(doc, win) {
 
   function setUpdateCopy(message) {
     if (updateCopy) updateCopy.textContent = message;
-    if (settingsStatus) settingsStatus.textContent = message;
+    status(message);
   }
 
   function setUpdateBusy(busy) {
@@ -318,105 +326,118 @@ export function startPwaClient(doc, win) {
       if (updateBusy) return;
       dismissedWorker = offeredWorker;
       update.hidden = true;
-      if (settingsCheck) settingsCheck.textContent = "Check for updates";
+      if (settingsCheck) settingsCheck.textContent = "Check for Updates";
     });
   }
 
   if (win.navigator.serviceWorker && win.location && win.location.protocol !== "file:") {
     // The controller serving this document owns its release. A waiting worker may be newer.
     const controller = win.navigator.serviceWorker.controller;
-    const buildLabel = doc.getElementById("pwa-settings-build");
-    if (controller && buildLabel && win.MessageChannel) {
+    if (controller && win.MessageChannel) {
       requestWorker(controller, "ARBOR_GET_RUNNING_BUILD").then(function (reply) {
         const digest = /^arbor-shell-([a-f0-9]{64})$/.exec(reply.cacheName);
-        if (digest) {
-          const build = "Web build " + digest[1].slice(0, 8);
-          buildLabel.textContent = reply.version ? "v" + reply.version + " · " + build : build;
-        }
+        setRunningBuild(reply.version, digest?.[1]);
       });
     }
-    const registrationPromise = win.__arborShellRegistration
-      ? Promise.resolve(win.__arborShellRegistration)
-      : win.navigator.serviceWorker.register(new URL("sw.js", new URL(appScope, win.location.origin)).pathname, { scope: appScope, updateViaCache: "none" });
-    registrationPromise.then(function (registration) {
-      win.__arborShellRegistration = registration;
-      updateRegistration = registration;
-      show(doc.getElementById("pwa-settings-update"), true);
-      let watchedWorker = null;
-      let checking = false;
-      let lastUpdateCheck = -Infinity;
+    function registerUpdates() {
+      const registrationPromise = win.__arborShellRegistration
+        ? Promise.resolve(win.__arborShellRegistration)
+        : win.navigator.serviceWorker.register(new URL("sw.js", new URL(appScope, win.location.origin)).pathname, { scope: appScope, updateViaCache: "none" });
+      registrationPromise.then(function (registration) {
+        win.__arborShellRegistration = registration;
+        updateRegistration = registration;
+        if (settingsCheck) settingsCheck.disabled = false;
+        let watchedWorker = null;
+        let checking = false;
+        let lastUpdateCheck = -Infinity;
 
-      function syncUpdate(event) {
-        const installing = registration.installing;
-        if (watchedWorker !== installing) {
-          if (watchedWorker) watchedWorker.removeEventListener("statechange", syncUpdate);
-          watchedWorker = installing;
-          if (installing) installing.addEventListener("statechange", syncUpdate);
-        }
-        const worker = approvedWorker || registration.waiting;
-        const ready = Boolean(approvedWorker) || shouldShowUpdateToast(registration.active, worker?.state);
-        if (ready) {
-          if (worker !== offeredWorker) setUpdateCopy(UPDATE_COPY);
-          offeredWorker = worker;
-          const visible = dismissedWorker !== worker;
-          show(update, visible);
-          if (settingsCheck) settingsCheck.textContent = visible ? "Reload to update" : "Check for updates";
-        } else if (!updateBusy) {
-          if (settingsStatus) {
-            if (event?.target?.state === "redundant") settingsStatus.textContent = "The update couldn’t finish downloading. Check again.";
-            else if (installing) settingsStatus.textContent = "Downloading the update…";
-            else if (offeredWorker) settingsStatus.textContent = "Arbor checks for updates automatically.";
+        function syncUpdate(event) {
+          const installing = registration.installing;
+          if (watchedWorker !== installing) {
+            if (watchedWorker) watchedWorker.removeEventListener("statechange", syncUpdate);
+            watchedWorker = installing;
+            if (installing) installing.addEventListener("statechange", syncUpdate);
           }
-          offeredWorker = null;
-          dismissedWorker = null;
-          show(update, false);
-          if (settingsCheck) settingsCheck.textContent = "Check for updates";
+          const worker = approvedWorker || registration.waiting;
+          const ready = Boolean(approvedWorker) || shouldShowUpdateToast(registration.active, worker?.state);
+          if (ready) {
+            if (worker !== offeredWorker) {
+              setUpdateCopy(UPDATE_COPY);
+              if (win.MessageChannel) requestWorker(worker, "ARBOR_GET_RUNNING_BUILD").then(reply => {
+                if (offeredWorker === worker && !updateBusy && settingsStatus?.textContent === UPDATE_COPY && isVersion(reply.version)) {
+                  status("Arbor v" + reply.version + " is ready to install.", "↑");
+                }
+              });
+            }
+            offeredWorker = worker;
+            const visible = dismissedWorker !== worker;
+            show(update, visible);
+            if (settingsCheck) settingsCheck.textContent = visible ? "Reload to update" : "Check for Updates";
+          } else if (!updateBusy) {
+            if (settingsStatus) {
+              if (event?.target?.state === "redundant") status("The update couldn’t finish downloading. Check again.", "!");
+              else if (installing) status("Downloading the update…", "↓");
+              else if (offeredWorker) status("Arbor checks for updates automatically.");
+            }
+            offeredWorker = null;
+            dismissedWorker = null;
+            show(update, false);
+            if (settingsCheck) settingsCheck.textContent = "Check for Updates";
+          }
+          return ready;
         }
-        return ready;
-      }
 
-      async function checkForUpdate(manual = false) {
-        if (manual) dismissedWorker = null;
-        // A suspended page can miss updatefound/statechange. Read the current
-        // registration before any network, visibility, or cooldown guard.
-        if (syncUpdate()) return;
-        if (doc.hidden || !registration.active || typeof registration.update !== "function") return;
-        if (win.navigator.onLine === false) {
-          if (manual && settingsStatus) settingsStatus.textContent = "Connect to the internet to check for updates.";
-          return;
-        }
-        if (registration.installing || checking) return;
-        if (manual && settingsStatus) settingsStatus.textContent = "Checking for updates…";
-        const now = Date.now();
-        if (!manual && now - lastUpdateCheck < UPDATE_CHECK_COOLDOWN_MS) return;
-        lastUpdateCheck = now;
-        checking = true;
-        try {
-          await registration.update();
-          if (!syncUpdate() && settingsStatus) {
-            settingsStatus.textContent = registration.installing ? "Downloading the update…" : "Arbor is up to date.";
+        async function checkForUpdate(manual = false) {
+          if (manual) dismissedWorker = null;
+          // A suspended page can miss updatefound/statechange. Read the current
+          // registration before any network, visibility, or cooldown guard.
+          if (syncUpdate()) return;
+          if (doc.hidden || !registration.active || typeof registration.update !== "function") return;
+          if (win.navigator.onLine === false) {
+            if (settingsStatus) status("Connect to the internet to check for updates.", "!");
+            return;
           }
-        } catch (_) {
-          if (!syncUpdate() && settingsStatus) settingsStatus.textContent = "Couldn’t check for updates. Try again.";
-        } finally {
-          checking = false;
+          if (registration.installing || checking) return;
+          if (manual && settingsStatus) status("Checking for updates…", "↻");
+          const now = Date.now();
+          if (!manual && now - lastUpdateCheck < UPDATE_CHECK_COOLDOWN_MS) return;
+          lastUpdateCheck = now;
+          checking = true;
+          try {
+            await registration.update();
+            if (!syncUpdate() && settingsStatus) {
+              status(registration.installing ? "Downloading the update…" : "Arbor is up to date.", registration.installing ? "↓" : "✓");
+            }
+          } catch (_) {
+            if (!syncUpdate() && settingsStatus) status("Couldn’t check for updates. Try again.", "!");
+          } finally {
+            checking = false;
+          }
         }
-      }
-      registration.addEventListener("updatefound", syncUpdate);
-      if (settingsCheck) settingsCheck.addEventListener("click", function () {
-        if (offeredWorker && !update?.hidden) void applyUpdate();
-        else void checkForUpdate(true);
+        registration.addEventListener("updatefound", syncUpdate);
+        if (settingsCheck) settingsCheck.addEventListener("click", function () {
+          if (offeredWorker && !update?.hidden) void applyUpdate();
+          else void checkForUpdate(true);
+        });
+        function resumeChecks() { void checkForUpdate(); }
+        doc.addEventListener("visibilitychange", resumeChecks);
+        win.addEventListener("pageshow", resumeChecks);
+        win.addEventListener("focus", resumeChecks);
+        win.addEventListener("online", resumeChecks);
+        win.setInterval(resumeChecks, UPDATE_CHECK_INTERVAL_MS);
+        resumeChecks();
+      }).catch(function (error) {
+        status("Couldn’t check for updates. Try again.", "!");
+        if (settingsCheck) {
+          settingsCheck.disabled = false;
+          settingsCheck.addEventListener("click", registerUpdates, { once: true });
+        }
+        console.warn("Arbor could not register the app shell.", error);
       });
-      function resumeChecks() { void checkForUpdate(); }
-      doc.addEventListener("visibilitychange", resumeChecks);
-      win.addEventListener("pageshow", resumeChecks);
-      win.addEventListener("focus", resumeChecks);
-      win.addEventListener("online", resumeChecks);
-      win.setInterval(resumeChecks, UPDATE_CHECK_INTERVAL_MS);
-      resumeChecks();
-    }).catch(function (error) {
-      console.warn("Arbor could not register the app shell.", error);
-    });
+    }
+    registerUpdates();
+  } else {
+    status("Update checks are unavailable in this browser.");
   }
 
   try {

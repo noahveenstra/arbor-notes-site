@@ -17,6 +17,7 @@
   const runSnapshotBatch = window.ArborNoteSelection.runSnapshotBatch;
   let noteSelectionOperation = null;
   const keyboardShortcutPreferences = window.ArborKeyboardShortcutPreferences;
+  const autoFilingPreference = window.ArborAutoFilingPreference;
   const keyboardShortcutSync = window.ArborKeyboardShortcutSync;
   const { lexicalSearchNotes: searchLexically, createLexicalIndex } = window.ArborSearchLogic;
   const lexicalIndex = createLexicalIndex();
@@ -30,7 +31,7 @@
   const $ = function (id) { return document.getElementById(id); };
   const savedNoteTabs = loadPreference("arbor.web.open-tabs.v1", { recordNames: [], activeRecordName: "" });
   const frame = $("app-frame");
-  let sharedNoteDialog;
+  let sharedNoteDialog, filingUI, filingReady, firstFilingHandle, unsavedFilingOptOut;
   const invitedNoteTabs = new Map();
   let sharedPage = null;
   let sharedPageGeneration = 0;
@@ -714,6 +715,8 @@
   function resetSignedOutAccount() {
     pendingSharedInvite = null;
     stopAppearanceSync();
+    filingUI?.reset();
+    firstFilingHandle = null;
     const session = ++state.accountSession;
     cancelFolderNameRequest?.();
     state.accountCacheSuspended = true;
@@ -2113,6 +2116,7 @@
     $("welcome-open-available").hidden = true;
 
     const connected = Boolean(state.database && state.connectionUserID || welcomeRevisit && state.demo);
+    syncAutoFilingControls();
     $("welcome-auth-title").textContent = "Account Login.";
     $("welcome-auth-description").textContent = connected
       ? "Your Apple Account is connected. Continue to bring your notes into Arbor."
@@ -2136,6 +2140,138 @@
     frame.hidden = true;
     screen.scrollTop = 0;
     $(heading).focus({ preventScroll: true });
+  }
+
+  async function filingContext() {
+    const accountId = browserLibraryOwner(), appleId = state.connectionUserID;
+    const database = state.database, zoneID = state.nativeZoneID, native = state.nativeSchema;
+    const session = state.accountSession, transport = state.arborCloudKitTransport;
+    const current = () => config.environment === "production" && config.autoFilingEnabled !== false && !state.demo &&
+      !browserOffline() && zoneID && accountSessionCurrent(session) && database === state.database &&
+      zoneID === state.nativeZoneID && state.nativeZoneExists && accountId && browserLibraryOwner() === accountId;
+    if (!current() || !transport?.hasToken()) return null;
+    const [{ openPrivateRichNotes }, { localFilingReceipts }, { importReceiptPrefix }, { privateFilingIds }] = await Promise.all([
+      import("./private-rich-notes.mjs"), import("./note-filing.mjs"), import("./filing-eligibility.mjs"), import("./filing-private.mjs")
+    ]);
+    const [richStore, library] = await Promise.all([openPrivateRichNotes(), prepareRichLibrary()]);
+    if (!current() || !library?.current()) return null;
+    const client = new window.ArborCloudKitWebServices.CloudKitEncryptedWebServices({
+      containerIdentifier: config.containerIdentifier, environment: "production", apiToken: config.apiToken, databaseScope: "private",
+      authTokenStore: { getToken(id) { if (current()) return transport.authTokenStore.getToken(id); },
+        putToken(...args) { if (current()) transport.authTokenStore.putToken(...args); } },
+      fetchImpl: (input, init) => transport.fetchForSession(input, init, current)
+    });
+    let privateIds;
+    const prefix = importReceiptPrefix + encodeURIComponent(accountId) + ".";
+    const receipts = () => localFilingReceipts(localStorage, accountId, library.prefix);
+    return { accountId, appleId, current, database, zoneID, native, richStore, richLibrary: library, receipts,
+      titleFor: id => library.notes.get(id)?.title || state.notes.find(note => note.recordName === id)?.title,
+      isRich: id => id.startsWith("rich-note-") && !state.records.has(id),
+      receiptCurrent(receipt) {
+        if (!current()) return false;
+        try {
+          if (receipt.origin === "import") {
+            const stored = JSON.parse(localStorage.getItem(prefix + encodeURIComponent(receipt.noteId)));
+            return stored?.noteId === receipt.noteId && stored.accountId === accountId && stored.revision === receipt.revision;
+          }
+          const row = JSON.parse(localStorage.getItem(library.prefix + receipt.noteId.slice(10)));
+          return row && !row.removed && !row.sending && row.base === row.draft && row.revision === receipt.revision &&
+            row.filingReceipt?.accountId === accountId && row.filingReceipt.noteId === receipt.noteId && row.filingReceipt.revision === receipt.revision;
+        } catch { return false; }
+      },
+      async preparePrivate(records) {
+        const ids = [...new Set(records.map(sharedDocumentID).filter(Boolean))];
+        privateIds = await privateFilingIds(client, appleId, ids, current);
+      },
+      async privateNote(record, recheck = false) {
+        const id = sharedDocumentID(record);
+        if (!id || !current()) return false;
+        return (recheck ? await privateFilingIds(client, appleId, [id], current) : privateIds)?.has(id) === true;
+      },
+      pathOccupied(path, id) { return state.notes.some(note => note.recordName !== id && note.path?.toLowerCase() === path.toLowerCase()); },
+      update(operation) {
+        if (!current()) throw new Error("The active account changed.");
+        return typeof database.updateMetadataRecord === "function" ? database.updateMetadataRecord(operation, zoneID) :
+          client.updateMetadataRecord(operation, zoneID);
+      },
+      updated(saved) {
+        if (!current()) return;
+        applyLibraryRecord(saved);
+        if (state.selectedRecordName === saved.recordName) state.selectedRecord = saved;
+        syncDerivedCollections(saved.recordName);
+        renderNotes();
+      },
+      forgetImport(id) { if (current()) localStorage.removeItem(prefix + encodeURIComponent(id)); }
+    };
+  }
+
+  function filingControlsReady() {
+    filingReady ||= import("./filing-controls.mjs").then(module => {
+      filingUI = module.filingControls({ contextFor: filingContext, enabled: () => currentAutoFilingPreference().enabled,
+        active: () => activeRichNote });
+      if (firstFilingHandle && activeRichNote === firstFilingHandle) filingUI.start(firstFilingHandle);
+      return filingUI;
+    }).catch(error => { filingReady = null; throw error; });
+    return filingReady;
+  }
+
+  function fileNewImports(ids, target) {
+    if (state.demo || !currentAutoFilingPreference().enabled || !ids.length) return;
+    const current = () => accountSessionCurrent(target.session);
+    void filingControlsReady().then(ui => ui.imported(ids, current)).catch(() => {});
+  }
+
+  function autoFilingAccountID() {
+    return state.demo ? "sample-preview" : String(state.connectionUserID || "").trim();
+  }
+
+  function currentAutoFilingPreference() {
+    if (!autoFilingPreference || config.autoFilingEnabled === false) return { available: false, enabled: false, source: "unavailable" };
+    if (unsavedFilingOptOut && unsavedFilingOptOut === autoFilingAccountID()) return { available: true, enabled: false, source: "session" };
+    return autoFilingPreference.read(autoFilingStorage(), autoFilingAccountID());
+  }
+
+  function autoFilingStorage() {
+    try { return window.localStorage; }
+    catch (_) { return null; }
+  }
+
+  function syncAutoFilingControls() {
+    const result = currentAutoFilingPreference();
+    if (!result.enabled) filingUI?.stopPending();
+    [$("welcome-auto-filing-enabled"), $("settings-auto-filing-enabled")].forEach(function (control) {
+      if (!control) return;
+      control.checked = Boolean(result.enabled);
+      control.disabled = !result.available;
+    });
+    $("settings-reorganize").disabled = config.autoFilingEnabled === false;
+    const status = $("auto-filing-settings-status");
+    const message = !result.available
+      ? "Automatic filing is off because the current account preference could not be read."
+      : result.source === "invalid"
+        ? "The saved preference could not be read. Automatic filing is off until you save a new choice."
+        : "This preference stays on this browser for this Apple Account and does not sync. Turning it off leaves separately confirmed manual reorganization available.";
+    if (status) status.textContent = message;
+    const onboardingStatus = $("welcome-auto-filing-status");
+    if (onboardingStatus) {
+      onboardingStatus.hidden = result.available && result.source !== "invalid";
+      onboardingStatus.textContent = message;
+    }
+  }
+
+  function saveAutoFilingPreference(control) {
+    if (!control || !autoFilingPreference) return;
+    const saved = autoFilingPreference.write(autoFilingStorage(), autoFilingAccountID(), control.checked);
+    if (!saved) {
+      if (!control.checked) unsavedFilingOptOut = autoFilingAccountID();
+      control.checked = Boolean(currentAutoFilingPreference().enabled);
+      syncAutoFilingControls();
+      const status = $("auto-filing-settings-status");
+      if (status) status.textContent = unsavedFilingOptOut ? "Automatic filing is off for this session. This browser couldn’t save your choice." : "This browser couldn’t save your choice.";
+      return;
+    }
+    unsavedFilingOptOut = null;
+    syncAutoFilingControls();
   }
 
   const FIRST_RUN_KEY_PREFIX = "arbor.web.first-run.v1.";
@@ -4177,6 +4313,7 @@
     if (sentenceCapitalization) sentenceCapitalization.checked = state.preferences.checkSentenceCapitalization;
     const autoCorrect = $("proofreading-autocorrect");
     if (autoCorrect) autoCorrect.checked = state.preferences.autoCorrectHighConfidence;
+    syncAutoFilingControls();
     renderPersonalDictionarySettings();
     document.querySelectorAll("[data-settings-section]").forEach(function (button) {
       button.setAttribute("aria-selected", String(button.classList.contains("is-selected")));
@@ -5374,6 +5511,10 @@
       if (!library.current() || request !== noteOpenRequest || (richInputProblem && !persistRichInput())) { handle.close(); return false; }
       selectNote(null);
       activeRichNote = handle;
+      if (folder === "") {
+        firstFilingHandle = handle;
+        filingUI?.start(handle);
+      }
       const name = "rich-note-" + id;
       const note = library.notes.get(name);
       state.listCursor = name;
@@ -5402,6 +5543,10 @@
   function persistRichInput(historyOptions) {
     try {
       const change = activeRichNote.edit(readRichDocument());
+      if (change && activeRichNote === firstFilingHandle && currentAutoFilingPreference().enabled) {
+        const handle = activeRichNote;
+        void filingControlsReady().then(ui => { if (activeRichNote === handle) ui.edited(handle); }).catch(() => {});
+      }
       if (change) {
         const target = "rich-note-" + activeRichNote.id;
         recordUndoAction({ kind: "rich-editor", target, ...change, label: historyOptions?.label || "Edit note",
@@ -9383,6 +9528,8 @@
   function selectNote(note, listUnchanged) {
     if (activeRichNote) {
       if (richLibrary?.current() && richInputProblem && !persistRichInput()) return;
+      filingUI?.leave();
+      firstFilingHandle = null;
       activeRichNote.close();
       activeRichNote = readRichDocument = null;
       $("note-title").hidden = false;
@@ -9513,7 +9660,10 @@
   }
 
   async function prepareEditorNavigation() {
-    if (activeRichNote) return !richInputProblem || persistRichInput();
+    if (activeRichNote) {
+      filingUI?.stopPending();
+      return !richInputProblem || persistRichInput();
+    }
     if (sharedPage && sharedNoteDialog) return sharedNoteDialog.prepareToLeave();
     captureActiveNoteVersion();
     const recordName = state.selectedRecordName;
@@ -10445,6 +10595,8 @@
       resetSharedNote();
     }
     stopAppearanceSync();
+    filingUI?.reset();
+    firstFilingHandle = null;
     const session = ++state.accountSession;
     if (captureDraft && state.connectionUserID && state.connectionUserID !== userID) clearCapture();
     const pendingSetup = ["import", "personalize"].includes(firstRunProgress(userID));
@@ -13154,6 +13306,7 @@
       renderAll();
       if (importing) {
         if (createOnly && folderPath === "" && saved.recordChangeTag && !state.demo) {
+          options.createdIds?.push(saved.recordName);
           const { rememberNewImport } = await import("./filing-eligibility.mjs");
           if (accountSessionCurrent(session)) rememberNewImport(localStorage, {
             accountId: draftAccountKey(), noteId: saved.recordName, revision: saved.recordChangeTag,
@@ -13198,13 +13351,14 @@
     if (button.disabled) return;
     button.disabled = true;
     let imported = 0;
+    const createdIds = [];
     try {
       for (const file of files) {
         if (!/\.(md|markdown)$/i.test(file.name)) throw new Error("Choose .md or .markdown files.");
         const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
         const body = decoder.decode(await file.arrayBuffer());
         if (!accountSessionCurrent(session)) return;
-        if (!await createNote(body, false, file.name.replace(/\.(md|markdown)$/i, ""), { importFolder: destination })) {
+        if (!await createNote(body, false, file.name.replace(/\.(md|markdown)$/i, ""), { importFolder: destination, createdIds })) {
           if (!accountSessionCurrent(session)) return;
           throw new Error($("toast").textContent || "The note could not be created.");
         }
@@ -13216,6 +13370,7 @@
     } finally {
       button.disabled = false;
     }
+    fileNewImports(createdIds, target);
     return imported;
   }
 
@@ -13514,6 +13669,7 @@
 
   function publishManifestNewNotes(result, target) {
     if (result?.newlyCreated?.length && manifestImportDestinationCurrent(target)) {
+      if (result.status === "complete") fileNewImports(result.newlyCreated.filter(row => row.folderPath === "").map(row => row.recordName), target);
       document.dispatchEvent(new CustomEvent("arbor:manifest-notes-created", { detail: result.newlyCreated }));
     }
   }
@@ -15408,6 +15564,7 @@
     pushFocus();
     renderRecoveredEdits();
     renderSettingsShortcuts();
+    syncAutoFilingControls();
     setMotionVisibility(modal, true);
     document.body.classList.add("settings-open");
     frame.inert = true;
@@ -15416,11 +15573,17 @@
   }
 
   function closeSettings(afterClose) {
+    filingUI?.closePreview();
     const modal = $("settings-modal");
     if (modal.hidden) return;
     state.shortcutRecordingId = "";
     document.body.classList.remove("settings-open");
     setMotionVisibility(modal, false, function () {
+      if (!$("settings-page-release-notes").hidden) {
+        $("settings-page-release-notes").hidden = true;
+        $("settings-page-general").hidden = false;
+        $("settings-content").scrollTop = 0;
+      }
       clearSettingsSearch();
       frame.inert = false;
       popFocus($("settings-open"));
@@ -16084,6 +16247,18 @@
   }
 
   function wireEvents() {
+    $("settings-reorganize").addEventListener("click", () => {
+      void filingControlsReady().then(ui => ui.reorganize()).catch(() => showToast("Couldn’t open folder organization.", true));
+    });
+    for (const id of ["welcome-auto-filing-enabled", "settings-auto-filing-enabled"]) {
+      $(id).addEventListener("change", event => saveAutoFilingPreference(event.currentTarget));
+    }
+    window.addEventListener("storage", event => {
+      if (event.key === autoFilingPreference?.keyForAccount(autoFilingAccountID())) {
+        if (event.newValue === "false") filingUI?.stopPending();
+        syncAutoFilingControls();
+      }
+    });
     $("expanded-search-results").addEventListener("pointerdown", function (event) {
       if (!event.isPrimary || event.button !== 0) return;
       const row = event.target.closest("[data-search-note-id]");

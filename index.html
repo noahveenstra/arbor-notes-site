@@ -57,6 +57,7 @@
   <script src="./search-logic.js?v=arb-related-margin-20261125-a" data-required-global="ArborSearchLogic" defer></script>
   <script src="./note-sync.js?v=arb-287-newest-edit" data-required-global="ArborNoteSync" defer></script>
   <script src="./launch-library.js?v=arb-14-edit-journal" data-required-global="ArborLaunchLibrary" defer></script>
+  <script src="./auto-filing-preference.js" data-required-global="ArborAutoFilingPreference" defer></script>
   <script src="./app-bootstrap.js?v=classic-material" defer></script>
 </head>
 <body>
@@ -93,6 +94,11 @@
           <li><a class="source-obsidian" href="https://usearbor.app/support/import/obsidian/" target="_blank" rel="noopener">Obsidian</a></li>
           <li><a class="source-bear" href="https://usearbor.app/support/import/bear/" target="_blank" rel="noopener">Bear</a></li>
         </ul>
+          <div class="welcome-auto-filing">
+            <label><input id="welcome-auto-filing-enabled" type="checkbox" checked> Automatically file new notes</label>
+            <p>After you pause, Arbor can file a new unfiled note when it clearly matches an existing folder. You can undo the move. This also applies to new imports.</p>
+            <p id="welcome-auto-filing-status" role="status" hidden></p>
+          </div>
         <div class="welcome-import-actions">
           <button class="welcome-action" id="welcome-import-markdown" type="button">Choose Markdown files</button>
           <button class="welcome-secondary" id="welcome-import-folder" type="button">Choose Apple Notes export folder</button>
@@ -100,6 +106,7 @@
           <input type="file" id="welcome-exporter-files" webkitdirectory directory multiple hidden>
         </div>
         <p class="welcome-import-status" id="welcome-import-status" role="status" hidden></p>
+        <div class="filing-actions" id="welcome-filing-result" aria-live="polite" hidden></div>
         <div class="welcome-step-actions">
           <button class="welcome-secondary" id="welcome-import-back" type="button">Back</button>
           <button class="welcome-secondary welcome-next" id="welcome-import-next" type="button">Skip import</button>
@@ -109,6 +116,7 @@
         <h1 id="welcome-personalize-title" tabindex="-1">Personalization.</h1>
         <p class="welcome-description">Let’s make your Arbor feel like home.</p>
         <div class="welcome-personalization">
+
           <div class="welcome-preview-heading">
             <span id="welcome-preview-label">Workspace preview</span>
             <button class="welcome-secondary welcome-preview-toggle" id="welcome-preview-toggle" type="button" aria-controls="welcome-preview" aria-pressed="false">Full-page preview</button>
@@ -334,6 +342,7 @@
             </div>
             <textarea class="note-title" id="note-title" rows="1" maxlength="180" aria-label="Note title" placeholder="Untitled"></textarea>
             <div id="rich-editor"></div>
+            <div class="filing-actions" id="editor-filing-result" aria-live="polite" hidden></div>
             <div id="shared-note-cursors" class="shared-note-cursors" aria-hidden="true"></div>
             <div id="shared-page-feedback" hidden>
               <span id="shared-page-status" role="status"></span>
@@ -636,9 +645,15 @@
       <div class="settings-content" id="settings-content">
         <section id="settings-page-general" class="settings-page" role="tabpanel" aria-labelledby="settings-tab-general" data-settings-page="general">
           <header class="settings-page-heading"><h1>General</h1><p>Shape how notes open and how your library is arranged.</p></header>
-          <div class="settings-card settings-setting-row" id="pwa-settings-update" data-setting-label="App updates" data-setting-search="check for updates reload version release build" hidden>
-            <div class="settings-setting-copy"><span>App updates</span><small id="pwa-settings-build">Web build unavailable</small><small id="pwa-settings-update-status" role="status">Arbor checks for updates automatically.</small></div>
-            <button type="button" id="pwa-settings-check">Check for updates</button>
+          <div class="settings-updates" data-setting-label="App Updates" data-setting-search="check for updates reload version release notes build">
+            <div class="settings-card settings-setting-row" id="pwa-settings-update">
+              <div class="settings-setting-copy">
+                <div class="settings-update-heading">App Updates <span id="pwa-settings-version"></span></div>
+                <div class="settings-update-status"><span id="pwa-status-icon" aria-hidden="true"></span><small id="pwa-settings-update-status" role="status">Arbor checks for updates automatically.</small></div>
+              </div>
+              <button type="button" id="pwa-settings-check" disabled>Check for Updates</button>
+            </div>
+            <button type="button" id="release-notes-open"><span>Read Release Notes</span> <span aria-hidden="true">→</span></button>
           </div>
           <div class="settings-group">
             <h3>Window</h3>
@@ -690,6 +705,19 @@
             </div>
           </div>
           <div class="settings-group">
+            <h3>Organization</h3>
+            <div class="settings-card">
+              <label class="settings-toggle-row" for="settings-auto-filing-enabled" data-setting-label="Automatic filing" data-setting-search="auto file filing notes folders unfiled organization">
+                <span><strong>Automatically file new notes</strong><small>Move new unfiled notes into an existing folder when the match is clear.</small></span>
+                <input id="settings-auto-filing-enabled" type="checkbox" checked aria-describedby="auto-filing-settings-status">
+              </label>
+              <p class="settings-description" id="auto-filing-settings-status" role="status" aria-live="polite">Turning this off stops automatic filing. Separately confirmed manual reorganization remains available.</p>
+              <div class="settings-actions"><button id="settings-reorganize" type="button">Reorganize Library…</button></div>
+              <div class="filing-actions" id="filing-preview" aria-live="polite" hidden></div>
+              <div class="filing-actions" id="import-filing-result" aria-live="polite" hidden></div>
+            </div>
+          </div>
+          <div class="settings-group">
             <h3>Markdown files</h3>
             <div class="settings-card">
               <div class="settings-setting-row" data-setting-label="Import Markdown" data-setting-search="files choose markdown import">
@@ -716,6 +744,17 @@
             <div class="settings-setting-copy"><span>Install Arbor</span><small id="pwa-settings-copy"></small></div>
             <button type="button" id="pwa-settings-install">Install</button>
           </div>
+        </section>
+
+        <section id="settings-page-release-notes" class="settings-page settings-release-notes" aria-labelledby="release-notes-heading" data-settings-page="release-notes" hidden>
+          <button type="button" id="release-notes-back">← Back to General</button>
+          <header class="settings-page-heading">
+            <h1 id="release-notes-heading" tabindex="-1">Release Notes</h1>
+            <p id="release-notes-version"></p>
+            <small id="pwa-settings-build" title="Running app build"></small>
+          </header>
+          <div id="release-notes-body"></div>
+          <section id="release-notes-history-group"><h2>Earlier releases</h2><ul id="release-notes-history"></ul></section>
         </section>
 
         <section id="settings-page-appearance" class="settings-page" role="tabpanel" aria-labelledby="settings-tab-appearance" data-settings-page="appearance" hidden>
@@ -961,7 +1000,7 @@
               <summary>How Arbor handles your data</summary>
               <p>Apple encrypts your notes in transit and on its servers. Most note text is stored in standard iCloud fields. Apple holds the keys and can read text in those fields. Arbor reads it on this device so you can view, edit and search your notes.</p>
               <p>Advanced Data Protection adds end-to-end encryption to eligible CloudKit fields. Arbor’s standard note fields keep their usual protection when you turn it on. Larger notes can be saved as files in iCloud. Arbor has not verified their end-to-end protection. You manage this setting in your Apple Account. <a href="https://support.apple.com/en-us/108756" target="_blank" rel="noopener noreferrer">Read Apple’s guide to Advanced Data Protection</a>.</p>
-              <p>Arbor reads and writes notes, proofreading dictionary entries, and keyboard shortcut preferences in the Apple account you sign in with. Shortcut preferences contain Arbor command names and key combinations, not note content. Signing out of this browser removes notes, metadata, dictionary entries, shortcut preferences, and search data cached here. The app shell and Arbor’s public search model stay on this device. They do not include your notes. Notes and dictionary entries stored in iCloud stay in iCloud.</p>
+              <p>Arbor reads and writes notes, proofreading dictionary entries, and keyboard shortcut preferences in the Apple account you sign in with. Shortcut preferences contain Arbor command names and key combinations, not note content. The automatic-filing preference stays on this browser for the current Apple Account and does not sync. Signing out of this browser removes notes, metadata, dictionary entries, shortcut preferences, the automatic-filing preference, and search data cached here. The app shell and Arbor’s public search model stay on this device. They do not include your notes. Notes and dictionary entries stored in iCloud stay in iCloud.</p>
               <p>The name in Settings stays in this browser. It is not written to iCloud. Each word of that name is added to the proofreading dictionary, and those dictionary entries sync with the Apple Account you sign in with. A note’s revision history on this browser keeps the name you were using when that revision was saved.</p>
               <p>The text of your notes is downloaded to this browser and stored unencrypted. Attachments and audio load when needed. Signing out deletes that cache. It does not delete your iCloud notes. Unfinished Quick Captures and pending editor changes are stored unencrypted here until they save or you sign out. Note versions are also stored unencrypted in this browser and clear on sign-out. Arbor syncs note versions through an encrypted field in your private iCloud database when available. Clearing site data or running low on storage can erase an edit before it reaches iCloud. Safari can also clear a site's data after seven days of Safari use without interaction with the site.</p>
               <p>Ignoring a proofreading suggestion stores the marked text and a short excerpt on either side in this browser. Ignored words and counts of accepted or dismissed suggestions also stay on this device, in the IndexedDB database <code>arbor-web-proofreading-learning</code>. Signing out deletes the database.</p>

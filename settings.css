@@ -790,3 +790,41 @@ body.settings-open { overflow: hidden; }
   .settings-toggle-row input { appearance: auto; inline-size: 1.25rem; block-size: 1.25rem; }
   .settings-toggle-row input::before { content: none; }
 }
+
+.settings-updates { margin-block-end: var(--space-6); }
+#pwa-settings-update {
+  border-color: transparent;
+  background: var(--surface-sidebar-solid);
+  padding-block: var(--space-4);
+}
+.settings-update-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-2); }
+#pwa-settings-version { color: var(--secondary-label); font-size: var(--text-footnote-size); font-weight: 450; }
+.settings-update-status { display: flex; gap: var(--space-1); align-items: baseline; margin-block-start: var(--space-1); }
+#pwa-status-icon { color: var(--workspace-accent); font-weight: 650; }
+#pwa-status-icon:empty { display: none; }
+.settings-window #release-notes-open {
+  display: inline-flex; gap: var(--space-2); align-items: center;
+  margin-inline-start: var(--space-2); max-inline-size: calc(100% - var(--space-2));
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm); border-block-start: 0;
+  color: var(--secondary-label); background: transparent; text-align: start;
+}
+.settings-release-notes { overflow-wrap: anywhere; }
+#release-notes-back { margin-block-end: var(--space-5); }
+#pwa-settings-build { color: var(--secondary-label); font-size: var(--text-footnote-size); }
+.settings-release-notes h2 { margin: var(--space-5) 0 var(--space-2); font: 600 var(--text-headline-size)/1.4 var(--font-sans); }
+#release-notes-body ul { margin: 0; padding-inline-start: 1.3em; }
+#release-notes-body li + li { margin-block-start: var(--space-2); }
+#release-notes-history { max-width: 24rem; list-style: none; margin: 0; padding: 0; }
+#release-notes-history li + li { margin-block-start: var(--space-1); }
+#release-notes-history button { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-3); width: 100%; text-align: start; }
+#release-notes-history button::after { content: "→" / ""; color: var(--secondary-label); }
+#release-notes-history [aria-current="true"]::after { content: "✓" / ""; color: var(--workspace-accent); }
+#release-notes-history [aria-current="true"] { border-color: var(--system-blue); }
+@media (max-width: 600px) {
+  .settings-window :is(#release-notes-open, #pwa-settings-check, #release-notes-back, #release-notes-history button) { min-block-size: calc(44px / var(--app-scale)); }
+  #pwa-settings-update { grid-template-columns: minmax(0, 1fr); justify-items: start; gap: var(--space-2); }
+}
+@media (forced-colors: active) {
+  #pwa-settings-update { border-color: CanvasText; }
+  #release-notes-history [aria-current="true"] { border-color: Highlight; }
+}

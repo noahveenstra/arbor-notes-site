@@ -2292,8 +2292,14 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
       throw new InvalidRichRecord(error.message, { cause: error });
     }
     checkSession();
+    const path = fields.relativePath?.value;
+    if (path != null && typeof path !== "string") throw new InvalidRichRecord("Invalid rich-note location.");
     return {
       id,
+      path,
+      folder: (path || "").split("/").slice(0, -1).join("/"),
+      archived: fields.archivedAt?.value != null || /^Archive\//iu.test(path || ""),
+      shared: Boolean(record.share || record.parent || record.shareInfo),
       revision: record.recordChangeTag,
       format: "arbor.rich-text",
       body,
@@ -2305,12 +2311,13 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
     const record = await lookup(id);
     return record ? readRecord(id, record) : null;
   }
-  async function changes(cursor) {
+  async function changes(cursor, { filingIds } = {}) {
     checkSession();
     let page;
     try {
       const result = await client.fetchRecordZoneChanges(richDocumentZone, cursor, 50);
       checkSession();
+      if (filingIds && (result.zones?.length !== 1 || result.zones[0].moreComing != null && typeof result.zones[0].moreComing !== "boolean")) throw new Error("Incomplete private rich-note zone.");
       page = result.zones?.find((zone) => ownZone(zone.zoneID));
       if (!page) throw new Error("iCloud returned a different rich-note zone.");
       if (page.serverErrorCode) throw Object.assign(new Error("The rich-note list could not be refreshed."), { code: page.serverErrorCode });
@@ -2327,19 +2334,31 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
       const name = record.recordName;
       if (typeof name !== "string" || !name.startsWith("rich-note-")) continue;
       const id = name.slice("rich-note-".length);
-      if (!uuid.test(id)) continue;
+      if (!uuid.test(id)) {
+        if (filingIds) throw new Error("Invalid rich-note identity.");
+        continue;
+      }
       if (record.zoneID && !ownZone(record.zoneID)) throw new Error("iCloud returned a different rich-note zone.");
       if (record.serverErrorCode) throw new Error("iCloud returned an incomplete rich-note change.");
       if (record.deleted || record.recordType !== type || record.fields?.schemaEpoch?.value !== 2) {
+        if (filingIds && !record.deleted) throw new Error("Unknown rich-note format.");
         entries.push({ id, removed: true });
         continue;
+      }
+      if (filingIds) {
+        const path2 = record.fields.relativePath?.value;
+        if (path2 != null && typeof path2 !== "string") throw new Error("Unknown rich-note location.");
+        if (record.share || record.parent || record.shareInfo || record.fields.archivedAt?.value != null || /^Archive\//iu.test(path2 || "") || !filingIds.has(name) && !path2?.includes("/")) {
+          entries.push({ id, omitted: true });
+          continue;
+        }
       }
       let checked;
       try {
         checked = await readRecord(id, record);
       } catch (error) {
         checkSession();
-        if (!(error instanceof InvalidRichRecord)) throw error;
+        if (filingIds || !(error instanceof InvalidRichRecord)) throw error;
         entries.push({ id, removed: true });
         continue;
       }
@@ -2350,12 +2369,34 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
         body: checked.body,
         revision: checked.revision,
         folder: path.slice(0, Math.max(0, path.lastIndexOf("/"))),
+        hasLocation: fields.relativePath?.value != null,
         created: checked.created,
         modified: checked.modified
       });
     }
     checkSession();
     return { entries, cursor: page.syncToken || cursor, more: !!page.moreComing };
+  }
+  async function moveFolder(id, revision, fromFolder, toFolder, canWrite, validate2 = async () => true) {
+    const name = recordName(id);
+    const current = await read(id);
+    const validPath = (path2) => typeof path2 === "string" && (!path2 || path2.split("/").every((part) => part && part !== "." && part !== ".."));
+    if (!revision || current?.revision !== revision || current.archived || current.shared || current.folder !== fromFolder || !validPath(toFolder) || fromFolder === toFolder || !canWrite()) throw changedError(current);
+    if (!await validate2() || !canWrite()) throw changedError(current);
+    const filename = current.path?.split("/").pop() || name;
+    const path = toFolder ? toFolder + "/" + filename : filename;
+    checkSession();
+    const result = await client.modifyRecords([{ operationType: "update", record: {
+      recordName: name,
+      recordType: type,
+      recordChangeTag: revision,
+      fields: { relativePath: field("STRING", path) }
+    } }], richDocumentZone, true);
+    const reply = result.records?.[0];
+    if (!reply || reply.serverErrorCode || reply.recordName !== name || reply.recordType !== type || !reply.recordChangeTag || reply.recordChangeTag === revision) throw changedError();
+    const saved = await read(id);
+    if (saved?.revision !== reply.recordChangeTag || saved.path !== path || !sameBytes(saved.body, current.body)) throw changedError(saved);
+    return saved;
   }
   async function write(id, opened, bytes, folder, dates = {}) {
     const name = recordName(id);
@@ -2429,6 +2470,7 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
   return {
     read,
     changes,
+    moveFolder,
     create: (id, bytes, folder, dates) => write(id, null, bytes, folder, dates),
     save: (opened, bytes, dates) => write(opened.id, opened, bytes, void 0, dates)
   };

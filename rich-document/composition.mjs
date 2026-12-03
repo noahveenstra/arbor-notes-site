@@ -1,4 +1,5 @@
 import { decodeDocument, encodeDocument, mergeDisjointRichEdits, portableMarkdown } from "./writer.mjs";
+import { newUnfiledReceipt } from "../filing-eligibility.mjs";
 import { editableDocument, remapTextSelection } from "./editor.mjs";
 export { editableDocument };
 
@@ -165,7 +166,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
   // Hold one origin-wide writer lease through read, edit and acknowledged save.
   // A remote device can still race us. The cloud writer compares the exact
   // opened revision and bytes, and a rejected save leaves that base on disk.
-  async function open(id, newFolder) {
+  async function open(id, newFolder, origin = "authored") {
     check();
     if (!navigator.locks) throw new Error("This browser cannot protect concurrent rich-note drafts.");
     let release;
@@ -223,6 +224,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           const draft = decoder.decode(merged);
           const next = { ...row, base: decoder.decode(fresh.body), revision: fresh.revision, draft,
             modified: Math.max(row.modified, fresh.modified ?? row.modified) };
+          delete next.filingReceipt;
           delete next.sending;
           delete next.sendingAt;
           persist(next);
@@ -265,6 +267,15 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
             }
             check();
             const acknowledged = { ...row, revision: confirmed.revision, base: decoder.decode(confirmed.body) };
+            if (row.revision === null && newFolder !== undefined) {
+              const receipt = newUnfiledReceipt({ accountId: owner, noteId: "rich-note-" + id,
+                revision: confirmed.revision, origin, folder: row.folder, created: confirmed.createdHere });
+              if (receipt) acknowledged.filingReceipt = receipt;
+            } else if (row.filingReceipt?.revision === row.revision && confirmed.writtenHere) {
+              acknowledged.filingReceipt = { ...row.filingReceipt, revision: confirmed.revision };
+            } else {
+              delete acknowledged.filingReceipt;
+            }
             delete acknowledged.sending;
             delete acknowledged.sendingAt;
             delete acknowledged.removed;
@@ -298,6 +309,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           const document = decodeDocument(fresh.body);
           const bytes = decoder.decode(fresh.body);
           const next = { ...row, base: bytes, draft: bytes, revision: fresh.revision, modified: hint.modifiedAt.getTime() };
+          delete next.filingReceipt;
           persist(next);
           row = next;
           remote.set(name, summary(row, document));
@@ -371,9 +383,9 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
     });
   }
   return {
-    async open(id, folder) {
+    async open(id, folder, origin) {
       await replays.get(id);
-      return open(id, folder);
+      return open(id, folder, origin);
     },
     connect(authenticatedStore) { check(); store = authenticatedStore; },
     notes, current, prefix, loadIndex, discover, editableDocument, remapTextSelection,

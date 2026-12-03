@@ -5370,7 +5370,7 @@
       const library = await prepareRichLibrary();
       if (!library?.current() || owner !== browserLibraryOwner()) throw new Error("The private rich-note store is unavailable.");
       if (request !== noteOpenRequest) return false;
-      const handle = await library.open(id, folder);
+      const handle = await library.open(id, folder, options?.creationOrigin);
       if (!library.current() || request !== noteOpenRequest || (richInputProblem && !persistRichInput())) { handle.close(); return false; }
       selectNote(null);
       activeRichNote = handle;
@@ -5427,7 +5427,7 @@
     }
     if (captureDraft?.opening) return;
     if (!captureDraft) {
-      const draft = { id: crypto.randomUUID().toUpperCase(), folder: state.selectedFolder, owner: browserLibraryOwner(),
+      const draft = { id: crypto.randomUUID().toUpperCase(), folder: "", owner: browserLibraryOwner(),
         submitted: false, attempted: false, busy: false, opening: true };
       captureDraft = draft;
       $("capture-input").value = "";
@@ -5445,7 +5445,7 @@
         if (claim?.stored) {
           const stored = claim.stored;
           draft.id = stored.id;
-          draft.folder = stored.folder;
+          draft.folder = stored.submitted || stored.attempted ? stored.folder : "";
           draft.submitted = stored.submitted === true;
           draft.attempted = stored.attempted === true;
           draft.retryOnReconnect = stored.retryOnReconnect === true;
@@ -5461,7 +5461,7 @@
       if (usesRichComposition() && !draft.claim?.stored) {
         draft.claim?.release();
         captureDraft = null;
-        return openRichComposition(draft.id.toLowerCase(), draft.folder, ++noteOpenRequest);
+        return openRichComposition(draft.id.toLowerCase(), draft.folder, ++noteOpenRequest, { creationOrigin: "capture" });
       }
       draft.opening = false;
     }
@@ -13089,12 +13089,13 @@
         return false;
       }
       let saved;
-      if (importID) {
+      const createOnly = Boolean(importID || (importing && typeof state.database.newRecordsBatch === "function"));
+      if (createOnly) {
         let response;
         try {
           response = assertResponse(await createOnlyToDatabase(record));
         } catch (error) {
-          if (cloudKitCode(error) === "EXISTS" && accountSessionCurrent(session)) {
+          if (importID && cloudKitCode(error) === "EXISTS" && accountSessionCurrent(session)) {
             let existing = null;
             try { existing = await fetchCurrentRecordAfterCreateConflict(record.recordName); }
             catch { /* Keep the original create conflict if the confirming read also fails. */ }
@@ -13152,6 +13153,13 @@
       state.skipNextListTransition = true;
       renderAll();
       if (importing) {
+        if (createOnly && folderPath === "" && saved.recordChangeTag && !state.demo) {
+          const { rememberNewImport } = await import("./filing-eligibility.mjs");
+          if (accountSessionCurrent(session)) rememberNewImport(localStorage, {
+            accountId: draftAccountKey(), noteId: saved.recordName, revision: saved.recordChangeTag,
+            folder: folderPath, created: true
+          });
+        }
         if (importID) {
           return {
             created: true,

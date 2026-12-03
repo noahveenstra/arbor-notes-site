@@ -2407,10 +2407,10 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
     checkSession();
     const record = { recordName: name, recordType: type, fields };
     if (base) record.recordChangeTag = base.revision;
-    let failure;
+    let failure, reply;
     try {
       const result = await client.modifyRecords([{ operationType: opened ? "update" : "create", record }], richDocumentZone, true);
-      const reply = result?.records?.[0];
+      reply = result?.records?.[0];
       if (reply?.serverErrorCode) throw Object.assign(new Error("iCloud rejected the rich note save."), { code: reply.serverErrorCode });
     } catch (error) {
       failure = error;
@@ -2418,7 +2418,8 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
     const saved = await read(id);
     if (saved && sameBytes(saved.body, body)) {
       checkSession();
-      return saved;
+      const writtenHere = !failure && reply?.recordName === name && reply.recordType === type && reply.recordChangeTag === saved.revision;
+      return { ...saved, writtenHere, createdHere: !opened && writtenHere };
     }
     if (opened && saved && saved.revision !== base.revision) {
       throw changedError(saved);

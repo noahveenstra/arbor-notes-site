@@ -32,7 +32,7 @@ const NOTE_VERSION_DATABASE = "arbor-web-note-versions";
 export const UNDO_HISTORY_DATABASE = "arbor-web-undo-history";
 export const ACCOUNT_RECORD_NAME_KEY = "arbor.web.account-id";
 export const ACCOUNT_LOCAL_STORAGE_KEYS = ["arbor.web.open-tabs.v1", "arbor.web.account.v1"];
-export const ACCOUNT_LOCAL_STORAGE_PREFIXES = ["arbor.web.note-history.v1::", "arbor.web.note-revisions.v1::", "arbor.web.shortcut-preferences.v1.", "arbor.web.arbors-beta.v1.", "arbor.web.appearance-sync-cache.v1."];
+export const ACCOUNT_LOCAL_STORAGE_PREFIXES = ["arbor.web.auto-filing-import.v1.", "arbor.web.note-history.v1::", "arbor.web.note-revisions.v1::", "arbor.web.shortcut-preferences.v1.", "arbor.web.arbors-beta.v1.", "arbor.web.appearance-sync-cache.v1."];
 
 export const DRAFT_NAME_PREFIXES = [
   "arbor.web.draft",

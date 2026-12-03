@@ -421,9 +421,9 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
             ? row.historyWriter + ":" + row.historySequence : undefined,
           filingReceipt() { return clean() ? row.filingReceipt : null; },
           undoRevision(moveId) { return clean() && row.filingMove === moveId ? row.revision : null; },
-          async relocate({ revision, from, to, moveId, undo, allowed, validate }) {
+          async relocate({ revision, from, to, moveId, undo, approvedRevision, allowed, validate }) {
             const ready = () => clean() && allowed() && row.revision === revision && row.folder === from &&
-              (undo ? row.filingMove === moveId : row.filingReceipt?.revision === revision);
+              (undo ? row.filingMove === moveId : row.filingReceipt?.revision === revision || approvedRevision === revision && typeof validate === "function");
             if (locationFlight || flight || !ready()) return false;
             locationFlight = (async () => {
               const saved = await store.moveFolder(id, revision, from, to, ready, validate);

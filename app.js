@@ -13472,6 +13472,37 @@
     }
   }
 
+  async function importRichMarkdown(file, source, target) {
+    // The filename supplies the title. Only use an authored heading as that
+    // title when it matches exactly and exporting reproduces the input bytes.
+    const title = file.name.replace(/\.(md|markdown)$/i, "");
+    if (!usesRichComposition() || state.demo || !source.startsWith("# " + title + "\n")) return null;
+    const [{ importLegacyBody }, { portableMarkdown }, privateNotes] = await Promise.all([
+      import("./rich-document/import-markdown.mjs"), import("./rich-document/writer.mjs"), import("./private-rich-notes.mjs")
+    ]);
+    const bytes = importLegacyBody(new TextEncoder().encode(source));
+    if (!bytes || portableMarkdown(bytes).markdown !== source) return null;
+    const library = await prepareRichLibrary(), store = await privateNotes.openPrivateRichNotes();
+    if (!library?.current() || !manifestImportDestinationCurrent(target)) throw new Error("The selected import destination changed.");
+    const owner = browserLibraryOwner();
+    const hash = await fingerprint(JSON.stringify([target.folder,file.name,source]));
+    const key = "arbor.web.rich-import.v1." + encodeURIComponent(owner) + "." + hash;
+    if (!manifestImportDestinationCurrent(target) || browserLibraryOwner() !== owner) throw Error("The import account changed.");
+    const id = localStorage.getItem(key) || crypto.randomUUID();
+    localStorage.setItem(key,id);
+    const saved = await store.create(id,bytes,target.folder);
+    if (saved.createdHere && saved.folder !== target.folder) throw Error("iCloud returned a different import destination.");
+    const name = "rich-note-" + id;
+    if (!accountSessionCurrent(target.session)) return { name };
+    const { rememberNewImport } = await import("./filing-eligibility.mjs");
+    if (!accountSessionCurrent(target.session)) return { name };
+    const receipt = { accountId:browserLibraryOwner(), noteId:name, revision:saved.revision, folder:target.folder, created:saved.createdHere === true };
+    rememberNewImport(localStorage, receipt);
+    if (localStorage.getItem(key) === id) localStorage.removeItem(key);
+    try { await library.discover(true); } catch { /* The create is already acknowledged. */ }
+    return { name, adopted:!receipt.created, eligible:receipt.created && !receipt.folder };
+  }
+
   async function importMarkdownFiles(files, target, report = showToast) {
     if (!files.length || !target || !accountSessionCurrent(target.session)) return;
     const session = target.session;
@@ -13479,7 +13510,7 @@
     const button = $("import-markdown");
     if (button.disabled) return;
     button.disabled = true;
-    let imported = 0;
+    let imported = 0, alreadyPresent = 0;
     const createdIds = [];
     try {
       for (const file of files) {
@@ -13487,15 +13518,19 @@
         const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
         const body = decoder.decode(await file.arrayBuffer());
         if (!accountSessionCurrent(session)) return;
-        if (!await createNote(body, false, file.name.replace(/\.(md|markdown)$/i, ""), { importFolder: destination, createdIds })) {
+        const rich = await importRichMarkdown(file, body, target);
+        if (rich?.eligible) createdIds.push(rich.name);
+        if (!rich && !await createNote(body, false, file.name.replace(/\.(md|markdown)$/i, ""), { importFolder: destination, createdIds })) {
           if (!accountSessionCurrent(session)) return;
           throw new Error($("toast").textContent || "The note could not be created.");
         }
-        imported++;
+        if (rich?.adopted) alreadyPresent++;
+        else imported++;
       }
-      if (accountSessionCurrent(session)) report("Imported " + imported + (imported === 1 ? " note." : " notes."));
+      if (accountSessionCurrent(session)) report("Imported " + imported + (imported === 1 ? " note." : " notes.") +
+        (alreadyPresent ? " " + alreadyPresent + " already saved." : ""));
     } catch (error) {
-      if (accountSessionCurrent(session)) report("Imported " + imported + " of " + files.length + ". Could not import " + files[imported].name + ": " + readableError(error), true);
+      if (accountSessionCurrent(session)) report("Imported " + imported + " of " + files.length + ". Could not import " + files[imported + alreadyPresent].name + ": " + readableError(error), true);
     } finally {
       button.disabled = false;
     }

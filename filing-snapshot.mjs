@@ -33,7 +33,14 @@ async function scan(readPage, current) {
 }
 
 async function readText(record, native, fetchAsset, imported) {
-  const project = text => markdownFilingText(imported && !native ? text.replace(/^[^\n]*\r?\n\r?\n/u, "") : text);
+  const project = text => {
+    // Web Markdown may repeat the import filename as a synthetic title.
+    // A different browser has no local import receipt, so recognize the envelope too.
+    const header = /^([^\n]*)\r?\n\r?\n/u.exec(text);
+    const stem = (value(record,"relativePath") || "").split("/").pop().replace(/\.md$/iu,"");
+    const envelope = !native && header && (imported || header[1].trim().toLowerCase() === stem.toLowerCase());
+    return markdownFilingText(envelope ? text.slice(header[0].length) : text);
+  };
   const raw = value(record, native ? "text" : "body");
   const asset = value(record, native ? "text_ckAsset" : "bodyAsset");
   if (native ? (!raw && asset) : value(record, "bodyStorageRaw") === "asset") {

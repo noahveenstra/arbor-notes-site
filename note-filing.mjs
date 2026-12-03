@@ -77,7 +77,7 @@ export async function applyFiling(plan, allowed) {
   const title = plan.title;
   if (context.isRich(id)) {
     const ok = await context.richLibrary.withFilingHandle(id.slice(10), handle => handle.relocate({
-      revision: receipt.revision, from: "", to: folder.path, moveId, allowed: current, validate }));
+      revision: receipt.revision, approvedRevision: receipt.origin === "import" ? receipt.revision : undefined, from: "", to: folder.path, moveId, allowed: current, validate }));
     if (!ok) return null;
     return { title, path: folder.path, async undo() {
       if (!context.current() || !await context.privateNote(source.record, true)) return false;

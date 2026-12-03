@@ -1,6 +1,11 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.14";
+export const WEB_VERSION = "0.1.15";
 export const releaseNotes = [
+  {
+    version: "0.1.15", date: "2026-12-03",
+    Improved: ["Markdown imports that preserve their title and formatting exactly can now open as rich-text notes. If Arbor files a new import, its summary shows the destination and offers Undo."],
+    Fixed: ["Retrying a rich-text import after a lost iCloud response can recover the saved note without creating or filing a second copy."]
+  },
   {
     version: "0.1.14", date: "2026-12-03",
     Improved: ["The bottom-left sidebar now shows Archive above storage usage, with your profile at the bottom. All three icons share the same size."]

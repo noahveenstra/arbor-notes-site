@@ -77,8 +77,8 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 .settings-link { height: 32px; padding-left: 12px; color: var(--secondary-label); font: 500 15px/1.2 var(--font-sans); }
 .settings-avatar {
   display: inline-grid;
-  inline-size: 2rem;
-  block-size: 2rem;
+  inline-size: var(--account-icon-size);
+  block-size: var(--account-icon-size);
   flex: none;
   place-items: center;
   overflow: hidden;
@@ -1774,21 +1774,25 @@ html[data-theme="light"] .sidebar-brand img { filter: none; }
   color: var(--label); text-decoration: underline;
 }
 
-#sidebar .sidebar-bottom { --account-control-size: calc(32px / var(--app-scale)); align-items: flex-start; gap: 0; }
+#sidebar .sidebar-bottom {
+  --account-control-size: calc(32px / var(--app-scale));
+  --account-icon-size: min(1.875rem, var(--account-control-size));
+  align-items: flex-start;
+  gap: 0;
+}
 @media (any-pointer: coarse) {
   #sidebar .sidebar-bottom { --account-control-size: calc(44px / var(--app-scale)); }
-  #archive-notes-button svg { align-self: end; margin-bottom: .3rem; }
 }
 #sidebar .sidebar-bottom > :is(button, #storage-meter) {
   position: relative; display: grid; place-items: center; flex: none;
   width: var(--account-control-size); min-width: 0; height: var(--account-control-size); margin: 0; padding: 0;
 }
 #sidebar .archive-notes svg, #settings-avatar-fallback {
-  display: block; width: 20px; height: 20px; fill: none; stroke: currentColor;
+  display: block; width: var(--account-icon-size); height: var(--account-icon-size); fill: none; stroke: currentColor;
   stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
 }
 #sidebar .archive-notes::after, #settings-avatar-fallback[hidden] { display: none; }
-#storage-meter svg { position: absolute; width: min(2.65rem, 100%); height: min(2.65rem, 100%); fill: none; stroke-width: 2.8; transform: rotate(-90deg); }
+#storage-meter svg { position: absolute; width: var(--account-icon-size); height: var(--account-icon-size); fill: none; stroke-width: 2.8; transform: rotate(-90deg); }
 #storage-meter .storage-track { stroke: var(--secondary-label); opacity: .55; }
 #storage-meter .storage-progress { stroke: var(--label); stroke-dasharray: 0 100; }
 #storage-meter span { color: var(--label); font: 600 .75rem/1 var(--font-sans); font-variant-numeric: tabular-nums; }

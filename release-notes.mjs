@@ -1,6 +1,10 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.13";
+export const WEB_VERSION = "0.1.14";
 export const releaseNotes = [
+  {
+    version: "0.1.14", date: "2026-12-03",
+    Improved: ["The bottom-left sidebar now shows Archive above storage usage, with your profile at the bottom. All three icons share the same size."]
+  },
   {
     version: "0.1.13", date: "2026-12-03",
     Improved: ["Photo and video cards fit their previews. Select a PDF’s filename to open it, with file type and size underneath.",

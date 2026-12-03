@@ -153,7 +153,7 @@ export async function openArborShare(container, input, { accept, fetchImpl = fet
     pointer && cached.pointer === pointer;
   const snapshot = reuse ? previous.snapshot : await readCollaborationCheckpoint(database, { ...access, root }, { fetchImpl });
   onCheckpoint?.(pointer);
-  return { ...access, snapshot };
+  return { ...access, snapshot, checkpoint: pointer };
 }
 
 export async function readCollaborationCheckpoint(database, { noteID: rootRecordName, zoneID, root: verifiedRoot }, { fetchImpl = fetch } = {}) {

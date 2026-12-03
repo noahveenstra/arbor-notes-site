@@ -1,0 +1,301 @@
+import { attachmentStaging } from "./staging.mjs";
+import { displayName, family, previewType } from "./original.mjs";
+import { readEditorDocument } from "../shared-note-document.mjs";
+
+export function bindSharedAttachments({ body, share, account, store, live, current, notice }) {
+  const shelf = document.getElementById("shared-attachment-files");
+  const picker = document.getElementById("note-attachment-picker");
+  const attach = document.getElementById("note-attach-button");
+  const events = new AbortController();
+  const signal = events.signal;
+  const active = () => !signal.aborted && current();
+  const editable = share.permission === "READ_WRITE";
+  const sessionKey = JSON.stringify(["shared", share.zoneID.ownerRecordName, share.noteID]);
+  const stage = attachmentStaging(account, sessionKey, active);
+  const entries = new Map();
+  const pending = new Map();
+  const uploads = new Set();
+  let cursor, refreshing, placement, lastRemoved, removalIsLatest = false, layoutGeneration = 0, writingLocal = 0;
+  function listen(target, name, callback, capture = false) {
+    target.addEventListener(name, callback, { signal, capture });
+  }
+  function button(label, action) {
+    const control = document.createElement("button");
+    control.type = "button";
+    control.textContent = label;
+    listen(control, "click", () => Promise.resolve().then(action).catch(() => {
+      if (active()) notice("Couldn’t complete the attachment action. Check access and try again.");
+    }));
+    return control;
+  }
+  function dispose(entry) {
+    entry.node.remove();
+    if (entry.url) URL.revokeObjectURL(entry.url);
+  }
+  let indexHost;
+  function renderIndex(host) {
+    if (!active()) return false;
+    indexHost = host;
+    host.replaceChildren();
+    if (!entries.size) return false;
+    for (const { row } of entries.values()) {
+      const item = document.createElement("div");
+      item.className = "about-note-attachment";
+      item.textContent = displayName(row.data.name);
+      host.append(item);
+    }
+    return true;
+  }
+  function updateShelf() {
+    shelf.hidden = !shelf.childElementCount;
+    if (indexHost?.isConnected && !renderIndex(indexHost)) indexHost.textContent = "No Attachments";
+  }
+  async function layout() {
+    const generation = ++layoutGeneration;
+    for (const entry of entries.values()) {
+      if (!["image", "video"].includes(family(entry.row.data.type))) continue;
+      const position = entry.row.data.anchor && await live.resolve(entry.row.data.anchor).catch(() => null);
+      if (!active() || generation !== layoutGeneration) return;
+      const node = position && readEditorDocument(body).locate(position.head)[0];
+      let line = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+      line = line?.closest("p,li,h1,h2,h3,h4,h5,h6,blockquote,pre");
+      const target = line && body.contains(line) ? line : body.lastElementChild;
+      if (target && target !== entry.node && !entry.node.contains(target) && entry.node.parentElement !== target) target.append(entry.node);
+    }
+    updateShelf();
+  }
+  function draw(entry) {
+    const { row, node } = entry;
+    node.replaceChildren();
+    if (entry.url) {
+      const kind = family(entry.type);
+      if (kind !== "file") {
+        const media = document.createElement(kind === "image" ? "img" : kind);
+        if (kind === "image") media.alt = displayName(row.data.name);
+        else { media.controls = true; media.preload = "metadata"; }
+        media.src = entry.url;
+        node.append(media);
+      }
+    }
+    const name = document.createElement("span");
+    name.textContent = displayName(row.data.name);
+    node.append(name);
+    if (entry.url) {
+      const open = async (event, pdf) => {
+        event.preventDefault();
+        const tab = pdf ? window.open("about:blank", "_blank") : null;
+        if (tab) tab.opener = null;
+        try {
+          await store.canOpen(row.id, row.tag);
+          if (!active() || entries.get(row.id) !== entry) throw new Error("Attachment closed.");
+          if (pdf && tab) tab.location.replace(entry.url);
+          else {
+            const download = document.createElement("a");
+            download.href = entry.url; download.download = name.textContent;
+            document.body.append(download); download.click(); download.remove();
+          }
+        } catch {
+          tab?.close();
+          if (active()) notice("This file couldn’t be opened. Check your access and try again.");
+        }
+      };
+      function addLink(label, pdf) {
+        const link = document.createElement("a");
+        link.href = "#"; link.textContent = label;
+        link.setAttribute("aria-label", (pdf ? "Open " : "Download ") + name.textContent);
+        listen(link, "click", event => open(event, pdf));
+        node.append(link);
+      }
+      if (entry.type === "application/pdf") addLink("Open PDF", true);
+      addLink("Download", false);
+    } else if (entry.failed) node.append(button("Retry download", () => load(entry)));
+    if (editable) node.append(button("Remove", async () => {
+      const changed = await store.setRemoved(row.id, row.tag, true);
+      if (!active()) return;
+      lastRemoved = changed; removalIsLatest = true;
+      apply(changed);
+    }));
+  }
+  let loading = 0;
+  function drain() {
+    for (const entry of entries.values()) {
+      if (!active() || loading >= 3) return;
+      if (!entry.url && !entry.loading && !entry.failed) void load(entry);
+    }
+  }
+  async function load(entry) {
+    if (entry.loading || !active()) return;
+    loading++; entry.loading = true; entry.failed = false;
+    try {
+      const file = await store.read(entry.row.id, signal);
+      const type = await previewType(file);
+      if (!active() || entries.get(entry.row.id) !== entry) return;
+      entry.type = type;
+      entry.url = URL.createObjectURL(file.slice(0, file.size, type));
+    } catch { entry.failed = true; }
+    finally {
+      loading--; entry.loading = false;
+      if (active() && entries.get(entry.row.id) === entry) draw(entry);
+      drain();
+    }
+  }
+  async function undoRemoval() {
+    const row = lastRemoved;
+    if (!row) return;
+    const changed = await store.setRemoved(row.id, row.tag, false);
+    if (active()) apply(changed);
+  }
+  const undo = button("Undo removal", undoRemoval);
+  function apply(row) {
+    const old = entries.get(row.id);
+    if (old && row.tag && row.tag === old.row.tag) return;
+    if (old) { dispose(old); entries.delete(row.id); }
+    if (row.id === lastRemoved?.id) {
+      if (row.data?.removed && row.tag === lastRemoved.tag && row.modifiedBy === account) shelf.append(undo);
+      else { lastRemoved = null; undo.remove(); }
+    }
+    if (!row.deleted && !row.data.removed) {
+      const node = document.createElement("span");
+      node.contentEditable = "false"; node.dataset.sharedAttachment = row.id;
+      node.className = "note-attachment-item";
+      const entry = { row, node };
+      entries.set(row.id, entry); shelf.append(node); draw(entry);
+      drain();
+    }
+    updateShelf(); void layout();
+  }
+  async function refreshChanges() {
+    let more;
+    do {
+      let page;
+      try { page = await store.changes(cursor); }
+      catch (error) {
+        if (!cursor || !["CHANGE_TOKEN_EXPIRED", "SYNC_TOKEN_EXPIRED"].includes(error.code)) throw error;
+        cursor = undefined;
+        for (const entry of entries.values()) dispose(entry);
+        entries.clear(); lastRemoved = null; undo.remove(); updateShelf();
+        more = true;
+        continue;
+      }
+      if (!active()) return;
+      for (const row of page.rows) apply(row);
+      cursor = page.cursor;
+      more = page.more;
+    } while (more && active());
+    await layout();
+  }
+  function refresh() {
+    if (active()) refreshing ||= refreshChanges().then(() => {
+      if (active() && refreshError.isConnected) { refreshError.remove(); updateShelf(); }
+    }).catch(() => {
+      if (active() && !refreshError.isConnected) { shelf.append(refreshError); updateShelf(); }
+    }).finally(() => { refreshing = null; });
+    return refreshing;
+  }
+  const refreshError = button("Retry loading attachments", refresh);
+  async function upload(id) {
+    if (!active() || uploads.has(id)) return;
+    uploads.add(id);
+    try {
+      await navigator.locks.request("arbor.sharedAttachment." + JSON.stringify([account, sessionKey, id]), { signal }, async () => {
+        const staged = await stage.read(id);
+        if (!staged || !active()) return;
+        const node = pending.get(id) || document.createElement("div");
+        pending.set(id, node);
+        node.textContent = displayName(staged.file.name) + " · Uploading…";
+        shelf.append(node); updateShelf();
+        const row = await store.save(id, staged.file, staged.file.type, staged.anchor, signal);
+        if (!active()) return;
+        await stage.confirmed(id);
+        if (active()) { pending.delete(id); node.remove(); apply(row); }
+      });
+    } catch {
+      if (active() && pending.has(id)) {
+        const node = pending.get(id);
+        node.replaceChildren("Upload pending ", button("Retry", () => upload(id)));
+      }
+    } finally { uploads.delete(id); }
+  }
+  async function ingest(files, selection) {
+    writingLocal++;
+    try {
+      const anchor = selection && await live.anchor(selection);
+      for (const file of files) {
+        if (!active()) return;
+        const id = crypto.randomUUID();
+        await stage.add(id, file, await previewType(file), anchor);
+        if (active()) void upload(id);
+      }
+    } catch { if (active()) notice("Couldn’t save the attachment in this browser. Try adding the file again."); }
+    finally { writingLocal--; }
+  }
+  if (editable) {
+    attach.hidden = false;
+    const selection = () => readEditorDocument(body).selection();
+    listen(attach, "pointerdown", () => { placement = selection(); });
+    listen(attach, "click", () => picker.click());
+    listen(picker, "change", () => {
+      void ingest([...picker.files], placement); picker.value = ""; placement = null;
+    });
+    listen(body, "paste", event => {
+      if (!event.clipboardData?.files.length) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      void ingest([...event.clipboardData.files], selection());
+    }, true);
+    listen(body, "dragover", event => { if (event.dataTransfer?.types.includes("Files")) event.preventDefault(); });
+    listen(body, "drop", event => {
+      if (!event.dataTransfer?.files.length) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      const caret = document.caretPositionFromPoint?.(event.clientX, event.clientY);
+      const range = caret ? null : document.caretRangeFromPoint?.(event.clientX, event.clientY);
+      const node = caret?.offsetNode || range?.startContainer;
+      let position = selection();
+      if (node && body.contains(node)) {
+        const offset = readEditorDocument(body).at(node, caret?.offset ?? range.startOffset);
+        position = { anchor: offset, head: offset, anchorAffinity: -1, headAffinity: -1 };
+      }
+      void ingest([...event.dataTransfer.files], position);
+    }, true);
+    const resume = () => stage.pendingIDs().then(ids => { if (active()) ids.forEach(id => void upload(id)); }).catch(() => {});
+    listen(window, "online", resume); void resume();
+  }
+  return {
+    refresh, renderIndex,
+    async publication() {
+      if (writingLocal || pending.size || uploads.size) throw new Error("Wait for pending attachments before publishing.");
+      const selected = new Map();
+      let token, more;
+      do {
+        const page = await store.changes(token);
+        for (const row of page.rows) {
+          if (row.deleted || row.data.removed) selected.delete(row.id);
+          else selected.set(row.id, row);
+        }
+        token = page.cursor; more = page.more;
+      } while (more && active());
+      if (!active()) throw new Error("The shared note changed.");
+      const files = [];
+      for (const { id, data } of selected.values()) {
+        const position = data.anchor && await live.resolve(data.anchor);
+        files.push({ id, name: data.name, size: data.size, digest: data.digest, type: data.type, offset: position?.head || 0 });
+      }
+      return { files, async read(id) {
+        await store.canOpen(id, selected.get(id).tag);
+        return store.read(id, signal);
+      } };
+    },
+    textChanged() { removalIsLatest = false; },
+    undoIfLatest() {
+      if (!editable || !removalIsLatest || !lastRemoved || !active()) return false;
+      void undoRemoval().catch(() => { if (active()) notice("Couldn’t undo the attachment removal. Check access and try again."); });
+      return true;
+    },
+    canLeave: () => writingLocal === 0,
+    close() {
+      events.abort();
+      for (const entry of entries.values()) dispose(entry);
+      entries.clear(); pending.clear(); shelf.replaceChildren(); shelf.hidden = true;
+      picker.value = ""; attach.hidden = true;
+    },
+  };
+}

@@ -4,8 +4,8 @@ import { originalDigest } from "./original.mjs";
 // Private Web candidate. Release verification owns the signed schema and zone
 // check. Shared notes must establish their own participant-authorized transport.
 export const attachmentZone = Object.freeze({ zoneName: "ArborAttachmentOriginals-v1" });
-const recordType = "ArborAttachmentAssetV1";
-const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
+export const recordType = "ArborAttachmentAssetV1";
+export const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 
 export function privateOriginals(client, account, note, current, fetchOriginal = fetch) {
   if (!account || !uuid.test(note)) throw new Error("Invalid private attachment scope.");
@@ -33,17 +33,8 @@ export function privateOriginals(client, account, note, current, fetchOriginal =
     }
     return { data, asset };
   }
-  async function readOriginal({ data, asset }, signal) {
-    check();
-    const response = await fetchOriginal(cloudKitAssetURL(asset.downloadURL), { signal, cache: "no-store", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer" });
-    if (!response.ok) throw new Error("The original could not be downloaded.");
-    const blob = await response.blob();
-    check();
-    if (blob.size !== data.size || await originalDigest(blob, check) !== data.digest) throw new Error("The original failed its integrity check.");
-    return new File([blob], data.name, { type: data.type });
-  }
   async function read(id, signal) {
-    return readOriginal(await lookup(id), signal);
+    return readVerifiedOriginal(await lookup(id), signal, check, fetchOriginal);
   }
   async function save(id, file, type, signal) {
     const name = nameFor(id);
@@ -55,19 +46,13 @@ export function privateOriginals(client, account, note, current, fetchOriginal =
     await client.ensureRecordZone(attachmentZone);
     try {
       const existing = await lookup(id);
-      if (matches(existing)) { await readOriginal(existing, signal); return; }
+      if (matches(existing)) { await readVerifiedOriginal(existing, signal, check, fetchOriginal); return; }
       throw new Error("The original with this identity has different contents.");
     } catch (error) {
       if (!["UNKNOWN_ITEM", "RECORD_NOT_FOUND", "NOT_FOUND"].includes(error.code)) throw error;
     }
     check();
-    const response = await client.requestAssetUploads([{ recordName: name, recordType, fieldName: "asset" }], attachmentZone);
-    const token = response.tokens?.[0];
-    if (response.tokens?.length !== 1 || token?.recordName !== name || token.fieldName !== "asset") throw new Error("Unexpected attachment upload token.");
-    check();
-    const asset = await client.uploadAssetData(cloudKitAssetURL(token.url).href, file);
-    if (!asset.receipt || asset.size !== file.size) throw new Error("The attachment upload is incomplete.");
-    check();
+    const asset = await uploadOriginal(client, attachmentZone, name, file, check);
     const record = { recordName: name, recordType, fields: { metadata: { type: "STRING", isEncrypted: true, value: JSON.stringify(data) }, asset: { type: "ASSET", value: asset } } };
     let failure;
     try {
@@ -79,7 +64,7 @@ export function privateOriginals(client, account, note, current, fetchOriginal =
     // A lost receipt may already have committed. Never overwrite an original.
     try {
       const confirmed = await lookup(id);
-      if (matches(confirmed)) { await readOriginal(confirmed, signal); return; }
+      if (matches(confirmed)) { await readVerifiedOriginal(confirmed, signal, check, fetchOriginal); return; }
     }
     catch (error) { throw failure || error; }
     throw new Error("iCloud did not confirm this original.");
@@ -91,4 +76,25 @@ export function privateOriginals(client, account, note, current, fetchOriginal =
     cloudKitAssetURL(asset.downloadURL);
   }
   return { read, save, confirmAvailable };
+}
+
+export async function readVerifiedOriginal({ data, asset }, signal, check, fetchOriginal = fetch) {
+  check();
+  const response = await fetchOriginal(cloudKitAssetURL(asset.downloadURL), { signal, cache: "no-store", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer" });
+  if (!response.ok) throw new Error("The original could not be downloaded.");
+  const blob = await response.blob();
+  check();
+  if (blob.size !== data.size || await originalDigest(blob, check) !== data.digest) throw new Error("The original failed its integrity check.");
+  return new File([blob], data.name, { type: data.type });
+}
+
+export async function uploadOriginal(client, zoneID, name, file, check) {
+  const response = await client.requestAssetUploads([{ recordName: name, recordType, fieldName: "asset" }], zoneID);
+  const token = response.tokens?.[0];
+  if (response.tokens?.length !== 1 || token?.recordName !== name || token.fieldName !== "asset") throw new Error("Unexpected attachment upload token.");
+  check();
+  const asset = await client.uploadAssetData(cloudKitAssetURL(token.url).href, file);
+  if (!asset.receipt || asset.size !== file.size) throw new Error("The attachment upload is incomplete.");
+  check();
+  return asset;
 }

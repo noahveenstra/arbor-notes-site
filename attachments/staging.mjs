@@ -54,7 +54,7 @@ export function attachmentStaging(account, note, current) {
       });
     } finally { db.close(); }
   }
-  async function add(id, file, type) {
+  async function add(id, file, type, anchor = null) {
     const key = [account, note, id], db = await connect();
     let started = false;
     try {
@@ -64,7 +64,7 @@ export function attachmentStaging(account, note, current) {
         const bytes = await file.slice(offset, offset + chunkSize).arrayBuffer();
         await run(db, "pieces", "readwrite", tx => tx.objectStore("pieces").add(bytes, [...key, offset]));
       }
-      await run(db, "originals", "readwrite", tx => tx.objectStore("originals").put({ name: file.name, type, size: file.size }, key));
+      await run(db, "originals", "readwrite", tx => tx.objectStore("originals").put({ name: file.name, type, size: file.size, anchor }, key));
     } catch (error) {
       if (started && current()) await remove(db, key);
       throw error;
@@ -75,7 +75,7 @@ export function attachmentStaging(account, note, current) {
     try {
       const meta = await run(db, "originals", "readonly", tx => tx.objectStore("originals").get(key));
       if (!meta || meta.incomplete) return;
-      if (knownFile) return { file: knownFile };
+      if (knownFile) return { file: knownFile, anchor: meta.anchor };
       const parts = [];
       for (let offset = 0; offset < meta.size; offset += chunkSize) {
         const bytes = await run(db, "pieces", "readonly", tx => tx.objectStore("pieces").get([...key, offset]));
@@ -83,7 +83,7 @@ export function attachmentStaging(account, note, current) {
         parts.push(new Blob([bytes]));
       }
       check();
-      return { file: new File(parts, meta.name, { type: meta.type }) };
+      return { file: new File(parts, meta.name, { type: meta.type }), anchor: meta.anchor };
     } finally { db.close(); }
   }
   async function confirmed(id) {
@@ -108,5 +108,13 @@ export function attachmentStaging(account, note, current) {
       await confirmed(id);
     });
   }
-  return { add, read, retain, confirmed, recoverIncomplete };
+  async function pendingIDs() {
+    const db = await connect();
+    try {
+      const keys = await run(db, ["originals"], "readonly", tx =>
+        tx.objectStore("originals").getAllKeys(IDBKeyRange.bound([account, note], [account, note, []])));
+      return keys.map(key => key[2]);
+    } finally { db.close(); }
+  }
+  return { add, read, retain, confirmed, recoverIncomplete, pendingIDs };
 }

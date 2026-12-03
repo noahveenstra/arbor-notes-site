@@ -1,6 +1,11 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.9";
+export const WEB_VERSION = "0.1.10";
 export const releaseNotes = [
+  {
+    version: "0.1.10", date: "2026-12-03",
+    New: ["Attach files to shared notes with the paperclip, paste, or drag and drop. Editors can add and remove files, and viewers can open and download them.",
+      "Publishing a view-only snapshot includes copies of its files. Publish again to update what readers see."]
+  },
   {
     version: "0.1.9", date: "2026-12-03",
     New: ["In a private rich-text note, use the paperclip, paste a file, or drag it into the editor. Photos and videos appear inline. Audio and other files appear below the title."]

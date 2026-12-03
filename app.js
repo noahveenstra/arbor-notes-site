@@ -3890,6 +3890,7 @@
 
   function renderAboutAttachments(note) {
     const host = $("about-attachments");
+    if (sharedPage && sharedNoteDialog?.renderAttachmentIndex(host)) return;
     if (note.rich && richAttachments?.renderIndex(host)) return;
     const attachments = note.rich ? Array.from($("note-body")?.querySelectorAll("[data-attachment-id]") || [],
       node => ({ name: node.textContent })) : attachmentMetadata(note.record);

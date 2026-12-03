@@ -35,6 +35,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
   let cacheOnLeave;
   let body;
   let binding;
+  let attachments;
   let flushOnLeave;
   let opening;
   let retryOpen;
@@ -100,6 +101,8 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
       retry.hidden = true;
       return;
     }
+    attachments?.close();
+    attachments = null;
     closeLive?.();
     profiles.clear();
     closeLive = canCloseLive = null;
@@ -219,9 +222,10 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
       element: body,
       title,
       cursors,
-      session: live, onTitle,
+      session: live, onTitle, undoAttachment: () => attachments?.undoIfLatest(),
       editable,
       onLocalChange() {
+        attachments?.textChanged();
         dirty = true;
         schedule(editSyncDelay);
       },
@@ -236,10 +240,25 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
       editor.close();
       live.close();
     };
-    canCloseLive = editor.canClose;
+    canCloseLive = () => editor.canClose() && (!attachments || attachments.canLeave());
     binding = editor;
     const owner = owned?.owner;
     const invite = input.value;
+    const verifyAccess = () => owner ? owner.findRoot(share.noteID) : inspectArborShare(account.container, invite);
+    if (window.ARBOR_CLOUDKIT_CONFIG?.sharedNoteAttachments === true) {
+      const [{ sharedAttachments }, { bindSharedAttachments }] = await Promise.all([
+        import("./attachments/shared.mjs"), import("./attachments/shared-editor.mjs"),
+      ]);
+      if (!isCurrent()) return false;
+      // Guard requests even if they wait behind an earlier account's request.
+      const assetClient = new CloudKitEncryptedWebServices({
+        containerIdentifier, environment: "production", databaseScope: client.databaseScope, apiToken: account.apiToken,
+        authTokenStore: account.transport.authTokenStore,
+        fetchImpl: (url, init) => account.transport.fetchForSession(url, init, isCurrent),
+      });
+      const store = sharedAttachments({ client: assetClient, share, account: account.accountID, current: isCurrent, verifyAccess });
+      attachments = bindSharedAttachments({ body, share, account: account.accountID, store, live, current: isCurrent, notice: setPageStatus });
+    }
     cacheOnLeave = live.saveCheckpoint;
     flushOnLeave = editable ? () => queueDelivery(account, share, owner, invite) : null;
 
@@ -292,6 +311,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
         storageError = false;
         editor.resumeStorage();
         if (!dirty) setPageStatus(editable ? "" : "View only");
+        void attachments?.refresh();
         await syncPresence();
       } catch (error) {
         if (!isCurrent()) return;
@@ -510,6 +530,17 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
         if (result.publishedView || result.snapshot.bodyDelta.length || !result.snapshot.bodyMarkdown) paintSharedNoteBody(body, result.snapshot.bodyDelta);
         else body.innerHTML = markdownHTML(result.snapshot.bodyMarkdown, false);
         if (result.publishedView) {
+          if (result.snapshot.publishedFiles?.length) {
+            const [{ publishedAttachments }, { bindSharedAttachments }] = await Promise.all([
+              import("./attachments/published.mjs"), import("./attachments/shared-editor.mjs"),
+            ]);
+            if (!isCurrent()) return;
+            const store = publishedAttachments({ database: session.container.sharedCloudDatabase, share: result, current: isCurrent,
+              verifyAccess: () => inspectArborShare(session.container, input.value) });
+            attachments = bindSharedAttachments({ body, share: result, account: session.accountID, store,
+              live: { resolve: async position => position }, current: isCurrent, notice: setPageStatus });
+            void attachments.refresh();
+          }
           setStatus("View only · Latest published snapshot");
         } else {
           setStatus(result.permission === "READ_WRITE" ? "Editing is temporarily unavailable. Showing a saved copy." : "View only · Saved snapshot");
@@ -614,11 +645,12 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
     dialogStatus.textContent = "Publishing a view-only snapshot…";
     try {
       const snapshot = await context.snapshot();
+      const publication = await attachments?.publication();
       if (attempt !== request || owned !== context) return;
       context.viewPrepared = await context.viewer.prepare(context.prepared.noteID, {
         title: snapshot.title, bodyPlainText: snapshot.bodyPlainText,
         bodyMarkdown: snapshot.bodyPlainText, bodyDelta: snapshot.bodyDelta,
-      });
+      }, publication);
       if (attempt !== request || owned !== context) return;
       viewLinkButton.hidden = false;
       dialogStatus.textContent = "Snapshot published. Open iCloud to copy its view-only link.";
@@ -689,6 +721,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
       if (!dialog.open) dialog.showModal();
     },
     hasPage: () => page,
+    renderAttachmentIndex: host => attachments?.renderIndex(host),
     change: () => (opening || binding)?.change(),
     undoRedo: direction => opening ? document.execCommand(direction) : binding?.undoRedo(direction),
     canLeave: allowClose,

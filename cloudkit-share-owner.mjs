@@ -108,13 +108,14 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
     return { ...prepared, snapshot };
   }
 
-  async function prepare(noteID, source) {
+  async function prepare(noteID, source, publication) {
     ownerAccess(noteID);
     const previous = await findRoot(noteID);
     if (previous && !publishedView) return previous;
     if (previous && !previous.root.recordChangeTag) throw new Error("iCloud could not confirm the published version.");
     const snapshot = await makeSnapshot(noteID, source);
     checkCurrent();
+    if (publishedView && publication?.files.length) snapshot.publishedFiles = publication.files;
     const data = new Blob([JSON.stringify(snapshot)]);
     if (data.size > maxOwnerSnapshotSize) throw new Error("This note is too large to start sharing on Web.");
     await client.ensureRecordZone(zoneID);
@@ -142,16 +143,38 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
         schemaVersion: encrypted("INT64", 1),
         currentSnapshotRecordName: encrypted("STRING", snapID),
       } } };
+    const checkpoint = { recordType: snapshotType, recordName: snapID, fields: {
+      payloadAsset: { type: "ASSET", value: asset },
+      revision: encrypted("BYTES", snapshot.stateVector),
+      createdAt: encrypted("TIMESTAMP", now),
+    } };
+    let attachCheckpoint = { operationType: "create", record: { ...checkpoint, parent: { recordName: noteID, action: "NONE" } } };
+    if (publishedView && publication?.files.length) {
+      const { copyPublishedFiles, discardPublishedFiles } = await import("./attachments/published.mjs");
+      const staged = await client.modifyRecords([{ operationType: "create", record: checkpoint }], zoneID, true);
+      const saved = staged.records?.[0];
+      if (saved?.recordName !== snapID || saved.serverErrorCode) throw new Error("Couldn’t stage the published snapshot.");
+      const tag = saved.recordChangeTag || (await client.lookupRecord(snapID, [], zoneID)).recordChangeTag;
+      if (!tag) throw new Error("Couldn’t verify the staged checkpoint.");
+      try {
+        await copyPublishedFiles({ client, zoneID, snapshot: snapID, publication, check: checkCurrent });
+      } catch (error) {
+        // No root mutation has been sent: this generation was never shared.
+        checkCurrent();
+        await discardPublishedFiles(client, zoneID, snapID, publication.files, checkCurrent).catch(() => {});
+        checkCurrent();
+        await client.modifyRecords([{ operationType: "delete", record: { recordName: snapID } }], zoneID).catch(() => {});
+        throw error;
+      }
+      checkCurrent();
+      attachCheckpoint = { operationType: "update", record: { recordType: snapshotType, recordName: snapID,
+        recordChangeTag: tag, parent: { recordName: noteID, action: "NONE" } } };
+    }
+    const priorSnapshot = previous && publishedView
+      ? await readCollaborationCheckpoint(privateDatabase, previous).catch(() => null) : null;
+    checkCurrent();
     const response = await client.modifyRecords([
-      rootOperation,
-      { operationType: "create", record: { recordType: snapshotType, recordName: snapID,
-        parent: { recordName: noteID, action: "NONE" },
-        fields: {
-          payloadAsset: { type: "ASSET", value: asset },
-          revision: encrypted("BYTES", snapshot.stateVector),
-          createdAt: encrypted("TIMESTAMP", now),
-        },
-      } },
+      rootOperation, attachCheckpoint,
       ...(previous ? [{ operationType: "delete", record: {
         recordName: previous.root.fields.currentSnapshotRecordName.value,
       } }] : []),
@@ -170,6 +193,10 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
     const confirmed = await findRoot(noteID);
     if (!confirmed || confirmed.root.fields.currentSnapshotRecordName.value !== snapID) {
       throw new Error("iCloud did not confirm the shared checkpoint for this note.");
+    }
+    if (priorSnapshot?.publishedFiles?.length) {
+      const { discardPublishedFiles } = await import("./attachments/published.mjs");
+      await discardPublishedFiles(client, zoneID, previous.root.fields.currentSnapshotRecordName.value, priorSnapshot.publishedFiles, checkCurrent).catch(() => {});
     }
     return confirmed;
   }

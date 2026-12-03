@@ -53,11 +53,16 @@ export function readEditorDocument(root) {
       if (node.parentElement.dataset.checklist === "true") attrs.checked = !!node.querySelector("input")?.checked;
     }
     if (!node.textContent && block.test(tag)) places.push({ node, start: length, end: length });
+    let previous;
     for (const [i, child] of Array.from(node.childNodes).entries()) {
-      if (i && (block.test(child.nodeName) || block.test(node.childNodes[i - 1].nodeName))) insert("\n");
+      if (child.hasAttribute?.("data-shared-attachment")) { offsets.push(length); continue; }
+      if (previous && (block.test(child.nodeName) || block.test(previous.nodeName))) insert("\n");
+      previous = child;
       offsets[i] = length;
       if (child.nodeName === "BR") {
-        if (child.nextSibling) insert("\n", attrs);
+        let next = child.nextSibling;
+        while (next?.hasAttribute?.("data-shared-attachment")) next = next.nextSibling;
+        if (next) insert("\n", attrs);
       } else if (child.nodeName !== "INPUT") walk(child, attrs);
       offsets.push(length);
     }
@@ -75,7 +80,7 @@ export function readEditorDocument(root) {
     return [place.node, index + Number(place.marker >= 0 && index >= place.marker)];
   }
   return {
-    delta, locate,
+    delta, locate, at,
     selection() {
       const s = root.ownerDocument.getSelection();
       if (!root.contains(s.anchorNode) || !root.contains(s.focusNode)) return null;

@@ -38,7 +38,7 @@ export function editsFor(delta, selection, before = selection) {
   return jobs;
 }
 
-export function bindSharedNoteEditor({ element, title, cursors, session, editable, onLocalChange, onStorageError, onTitle }) {
+export function bindSharedNoteEditor({ element, title, cursors, session, editable, onLocalChange, onStorageError, onTitle, undoAttachment }) {
   let documentValue;
   let beforeInputSelection;
   let titleValue;
@@ -171,6 +171,7 @@ export function bindSharedNoteEditor({ element, title, cursors, session, editabl
 
   function undoRedo(method) {
     if (!editable || composing) return;
+    if (method === "undo" && undoAttachment?.()) return;
     pending.push({ method, baseline: { doc: documentValue, title: titleValue }, args: [readEditorDocument(element).selection()] });
     void drain();
   }

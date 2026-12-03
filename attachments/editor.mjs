@@ -1,3 +1,4 @@
+import { attachmentCard, updateTransfer } from "./card.mjs";
 import { attachmentIdentity as identity } from "./references.mjs";
 import { displayName, family, previewType, transferProblem, retryDelay } from "./original.mjs";
 import { attachmentStaging } from "./staging.mjs";
@@ -32,13 +33,7 @@ export function attachmentEditor({ account, note, current, originals, root, pick
   function renderEntry(entry, target, compact = false) {
     // Keep a playing element and keyboard focus while its upload finishes.
     function updateStatus() {
-      target.querySelector(".attachment-transfer")?.remove();
-      if (!entry.status && !entry.failed) return;
-      const transfer = document.createElement("small");
-      transfer.className = "attachment-transfer";
-      transfer.textContent = entry.status;
-      if (entry.failed) transfer.append(" ", button("Retry", () => queue(entry)));
-      target.append(transfer);
+      updateTransfer(target, entry.status, entry.failed && button("Retry", () => queue(entry)));
     }
     const { ref, url, mime } = entry;
     if (target.dataset.original === (url || "") && target.dataset.label === ref.label) {
@@ -47,38 +42,23 @@ export function attachmentEditor({ account, note, current, originals, root, pick
     }
     target.dataset.original = url || "";
     target.dataset.label = ref.label;
-    target.replaceChildren();
-    const label = document.createElement("span");
-    label.className = "attachment-name";
-    label.textContent = ref.label;
-    target.append(label);
+    const { title, actions } = attachmentCard(target, { label: ref.label, type: mime, size: entry.file?.size, url, compact });
     if (url) {
-      if (!compact && /^(image|audio|video)\//u.test(mime)) {
-        const kind = family(mime);
-        const media = document.createElement(kind === "image" ? "img" : kind);
-        if (kind === "image") media.alt = ref.label;
-        else { media.controls = true; media.preload = "metadata"; }
-        media.src = url;
-        target.prepend(media);
-      }
       if (mime === "application/pdf") {
-        const open = document.createElement("a");
-        open.href = url;
-        open.target = "_blank";
-        open.rel = "noopener noreferrer";
-        open.textContent = "Open PDF";
-        open.setAttribute("aria-label", "Open " + ref.label);
-        target.append(open);
+        title.href = url;
+        title.target = "_blank";
+        title.rel = "noopener noreferrer";
+        title.setAttribute("aria-label", "Open " + ref.label);
       }
       const link = document.createElement("a");
       link.href = url;
       link.download = displayName(entry.file.name);
       link.textContent = "Download";
       link.setAttribute("aria-label", "Download " + ref.label);
-      target.append(link);
+      actions.append(link);
     }
     updateStatus();
-    if (!compact) target.append(button("Remove", () => {
+    if (!compact) actions.append(button("Remove", () => {
       if (active(entry)) change(doc => ({ ...doc, blocks: doc.blocks.filter(block => block.attachmentId !== ref.attachmentId) }), "Remove attachment");
     }));
   }

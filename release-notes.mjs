@@ -1,6 +1,11 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.12";
+export const WEB_VERSION = "0.1.13";
 export const releaseNotes = [
+  {
+    version: "0.1.13", date: "2026-12-03",
+    Improved: ["Photo and video cards fit their previews. Select a PDF’s filename to open it, with file type and size underneath.",
+      "Archive and your profile sit closer together at the bottom left of the sidebar. The storage ring shows the percentage used in its center."]
+  },
   {
     version: "0.1.12", date: "2026-12-03",
     Improved: ["Files appear in rounded cards at their place in the note. If iCloud can’t confirm an upload, the card keeps the browser copy available for retry.",

@@ -1,3 +1,4 @@
+import { attachmentCard, updateTransfer } from "./card.mjs";
 import { attachmentStaging } from "./staging.mjs";
 import { displayName, family, previewType, transferProblem, retryDelay } from "./original.mjs";
 import { readEditorDocument } from "../shared-note-document.mjs";
@@ -31,6 +32,11 @@ export function bindSharedAttachments({ body, share, account, store, live, curre
   function dispose(entry) {
     entry.node.remove();
     if (entry.url) URL.revokeObjectURL(entry.url);
+  }
+  function disposePending(node) {
+    clearTimeout(node.retryTimer);
+    if (node.previewURL) URL.revokeObjectURL(node.previewURL);
+    node.remove();
   }
   let indexHost;
   function renderIndex(host) {
@@ -66,21 +72,8 @@ export function bindSharedAttachments({ body, share, account, store, live, curre
   }
   function draw(entry) {
     const { row, node } = entry;
-    node.replaceChildren();
-    if (entry.url) {
-      const kind = family(entry.type);
-      if (kind !== "file") {
-        const media = document.createElement(kind === "image" ? "img" : kind);
-        if (kind === "image") media.alt = displayName(row.data.name);
-        else { media.controls = true; media.preload = "metadata"; }
-        media.src = entry.url;
-        node.append(media);
-      }
-    }
-    const name = document.createElement("span");
-    name.className = "attachment-name";
-    name.textContent = displayName(row.data.name);
-    node.append(name);
+    const label = displayName(row.data.name);
+    const { title, actions } = attachmentCard(node, { label, type: entry.type || row.data.type, size: row.data.size, url: entry.url });
     if (entry.url) {
       const open = async (event, pdf) => {
         event.preventDefault();
@@ -92,7 +85,7 @@ export function bindSharedAttachments({ body, share, account, store, live, curre
           if (pdf && tab) tab.location.replace(entry.url);
           else {
             const download = document.createElement("a");
-            download.href = entry.url; download.download = name.textContent;
+            download.href = entry.url; download.download = label;
             document.body.append(download); download.click(); download.remove();
           }
         } catch {
@@ -100,17 +93,19 @@ export function bindSharedAttachments({ body, share, account, store, live, curre
           if (active()) notice("This file couldn’t be opened. Check your access and try again.");
         }
       };
-      function addLink(label, pdf) {
-        const link = document.createElement("a");
-        link.href = "#"; link.textContent = label;
-        link.setAttribute("aria-label", (pdf ? "Open " : "Download ") + name.textContent);
-        listen(link, "click", event => open(event, pdf));
-        node.append(link);
+      const download = document.createElement("a");
+      download.textContent = "Download";
+      download.href = "#";
+      download.setAttribute("aria-label", "Download " + label);
+      listen(download, "click", event => open(event, false));
+      actions.append(download);
+      if (entry.type === "application/pdf") {
+        title.href = "#";
+        title.setAttribute("aria-label", "Open " + label);
+        listen(title, "click", event => open(event, true));
       }
-      if (entry.type === "application/pdf") addLink("Open PDF", true);
-      addLink("Download", false);
-    } else if (entry.failed) node.append(button("Retry download", () => load(entry)));
-    if (editable) node.append(button("Remove", async () => {
+    } else if (entry.failed) actions.append(button("Retry download", () => load(entry)));
+    if (editable) actions.append(button("Remove", async () => {
       const changed = await store.setRemoved(row.id, row.tag, true);
       if (!active()) return;
       lastRemoved = changed; removalIsLatest = true;
@@ -206,18 +201,26 @@ export function bindSharedAttachments({ body, share, account, store, live, curre
         pending.set(id, node);
         node.className = "note-attachment-item";
         node.contentEditable = "false"; node.dataset.sharedAttachment = id; node.attachmentAnchor = staged.anchor;
-        node.dataset.name = displayName(staged.file.name);
-        node.textContent = node.dataset.name + " · Uploading…";
+        if (!node.firstChild) {
+          if (family(staged.file.type) !== "file") node.previewURL = URL.createObjectURL(staged.file);
+          attachmentCard(node, { label: displayName(staged.file.name), type: staged.file.type, size: staged.file.size, url: node.previewURL });
+        }
+        updateTransfer(node, "Uploading…");
         shelf.append(node); await layout();
         const row = await store.save(id, staged.file, staged.file.type, staged.anchor, signal);
         if (!active()) return;
         await stage.confirmed(id);
-        if (active()) { pending.delete(id); node.remove(); apply(row); window.dispatchEvent(new Event("arbor-storage-changed")); }
+        if (active()) {
+          pending.delete(id);
+          disposePending(node);
+          apply(row);
+          window.dispatchEvent(new Event("arbor-storage-changed"));
+        }
       });
     } catch (error) {
       if (active() && pending.has(id)) {
         const node = pending.get(id);
-        node.replaceChildren((node.dataset.name || "Attachment") + " · " + transferProblem(error) + " ", button("Retry", () => upload(id)));
+        updateTransfer(node, transferProblem(error), button("Retry", () => upload(id)));
         const delay = retryDelay(error, node.attempts || 0);
         if (delay) {
           node.attempts = (node.attempts || 0) + 1;
@@ -304,7 +307,11 @@ export function bindSharedAttachments({ body, share, account, store, live, curre
     close() {
       events.abort();
       for (const entry of entries.values()) dispose(entry);
-      entries.clear(); for (const node of pending.values()) { clearTimeout(node.retryTimer); node.remove(); } pending.clear(); shelf.replaceChildren(); shelf.hidden = true;
+      entries.clear();
+      for (const node of pending.values()) disposePending(node);
+      pending.clear();
+      shelf.replaceChildren();
+      shelf.hidden = true;
       picker.value = ""; attach.hidden = true;
     },
   };

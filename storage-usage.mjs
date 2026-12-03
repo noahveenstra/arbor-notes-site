@@ -1,3 +1,5 @@
+import { formatBytes } from "./format-bytes.mjs";
+
 // Keep only byte counts and change tokens for this signed-in session. Asset
 // descriptors contain sizes, so opening the library never fetches file bytes.
 const freeAllowance = 1_000_000_000;
@@ -86,13 +88,6 @@ export function accountStorage(privateClient, sharedClient, owner, current) {
   };
 }
 
-function formatBytes(bytes) {
-  const units = ["B", "KB", "MB", "GB"];
-  let unit = 0;
-  while (bytes >= 1000 && unit < units.length - 1) { bytes /= 1000; unit++; }
-  return new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(bytes) + " " + units[unit];
-}
-
 export function renderStorage(meter, usage, plan) {
   const capped = plan === "Free";
   const percent = usage && usage.total * 100 / freeAllowance;
@@ -101,8 +96,8 @@ export function renderStorage(meter, usage, plan) {
   const label = !usage ? "Note and attachment storage usage unavailable" :
     (capped ? value + "% of note and attachment storage used · " + amount + " of 1 GB" : amount + " used · Canopy") +
     " · Notes: " + formatBytes(usage.notes) + " · Attachments: " + formatBytes(usage.attachments);
-  meter.querySelector("span").textContent = value;
-  meter.querySelector("circle").style.strokeDasharray = Math.min(capped ? percent || 0 : 0, 100) + " 100";
+  meter.querySelector("span").textContent = usage && capped ? value + "%" : value;
+  meter.querySelector(".storage-progress").style.strokeDasharray = Math.min(capped ? percent || 0 : 0, 100) + " 100";
   meter.title = label;
   meter.setAttribute("aria-label", label);
 }

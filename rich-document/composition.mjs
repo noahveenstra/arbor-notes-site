@@ -13,7 +13,7 @@ function preview(document) {
     if (block.runs) lines.push(block.runs.map(run => run.text).join(""));
     else if (block.blocks) block.blocks.forEach(visit);
     else if (block.items) block.items.forEach(item => item.blocks.forEach(visit));
-    else lines.push(block.label || block.text || "");
+    else if (!block.attachmentId?.startsWith("web-asset-v1:")) lines.push(block.label || block.text || "");
   }
   document.blocks.forEach(visit);
   return lines.join("\n").trim();
@@ -36,7 +36,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
   function summary(row, doc) {
     const name = "rich-note-" + row.id;
     const text = preview(doc);
-    return { rich: true, recordName: name, revision: row.revision, title: text.split("\n")[0]?.slice(0, 180) || "Untitled",
+    return { rich: true, shared: row.shared, recordName: name, revision: row.revision, title: text.split("\n")[0]?.slice(0, 180) || "Untitled",
       hasLocation: row.hasLocation, preview: text.slice(0, 240), editorBody: text, folderPath: row.folder || "", createdAt: new Date(row.created), modifiedAt: new Date(row.modified) };
   }
   function remember(row, doc) {
@@ -202,7 +202,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
         if (newFolder !== undefined) {
           if (row) throw new Error("A rich note already uses this ID.");
           const time = Date.now();
-          row = { id, folder: newFolder, created: time, modified: time, base: empty, revision: null, draft: empty };
+          row = { id, shared: false, folder: newFolder, created: time, modified: time, base: empty, revision: null, draft: empty };
           persist(row);
         } else if (!row) {
           const note = remote.get("rich-note-" + id);
@@ -228,6 +228,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           const fresh = await store.read(id);
           check();
           if (!fresh) throw new Error("The rich note was removed from iCloud. Its cached copy is retained.");
+          row.shared = fresh.shared;
           loaded = decodeDocument(fresh.body);
           row.base = row.draft = decoder.decode(fresh.body);
           if (fresh.path != null) row.folder = fresh.folder;
@@ -293,7 +294,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           const previous = row.draft;
           const draft = decoder.decode(merged);
           if (draft !== previous) checkpointHistory();
-          const next = { ...row, base: decoder.decode(fresh.body), revision: fresh.revision, draft,
+          const next = { ...row, shared: fresh.shared, base: decoder.decode(fresh.body), revision: fresh.revision, draft,
             modified: Math.max(row.modified, fresh.authoredAt ?? row.modified) };
           delete next.filingReceipt;
           delete next.filingMove;
@@ -346,7 +347,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
               continue;
             }
             check();
-            const acknowledged = { ...row, revision: confirmed.revision, base: decoder.decode(confirmed.body) };
+            const acknowledged = { ...row, shared: confirmed.shared, revision: confirmed.revision, base: decoder.decode(confirmed.body) };
             if (row.revision === null && newFolder !== undefined) {
               const receipt = newUnfiledReceipt({ accountId: owner, noteId: "rich-note-" + id,
                 revision: confirmed.revision, origin, folder: row.folder, created: confirmed.createdHere });
@@ -401,7 +402,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           const document = decodeDocument(fresh.body);
           const bytes = decoder.decode(fresh.body);
           if (bytes !== row.draft) checkpointHistory();
-          const next = { ...row, base: bytes, draft: bytes, revision: fresh.revision, modified: hint.modifiedAt.getTime() };
+          const next = { ...row, shared: fresh.shared, base: bytes, draft: bytes, revision: fresh.revision, modified: hint.modifiedAt.getTime() };
           delete next.filingReceipt;
           delete next.filingMove;
           if (fresh.path != null) next.folder = fresh.folder;
@@ -413,7 +414,9 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           changed();
         }
         const handle = {
-          id, document: loaded, currentBody: () => row.draft, captureHistory,
+          id, document: loaded,
+          attachmentPrivate: () => (remote.get("rich-note-" + id)?.shared ?? row.shared) === false,
+          currentBody: () => row.draft, captureHistory,
           pendingHistoryRevision: () => row.historyWriter && (row.sending || row.draft !== row.base)
             ? row.historyWriter + ":" + row.historySequence : undefined,
           filingReceipt() { return clean() ? row.filingReceipt : null; },

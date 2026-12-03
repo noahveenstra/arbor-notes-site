@@ -1,0 +1,94 @@
+import { cloudKitAssetURL } from "../cloudkit-share-reader.mjs";
+import { originalDigest } from "./original.mjs";
+
+// Private Web candidate. Release verification owns the signed schema and zone
+// check. Shared notes must establish their own participant-authorized transport.
+export const attachmentZone = Object.freeze({ zoneName: "ArborAttachmentOriginals-v1" });
+const recordType = "ArborAttachmentAssetV1";
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
+
+export function privateOriginals(client, account, note, current, fetchOriginal = fetch) {
+  if (!account || !uuid.test(note)) throw new Error("Invalid private attachment scope.");
+  const check = () => { if (!current()) throw new Error("The attachment session changed."); };
+  function nameFor(id) {
+    if (!uuid.test(id)) throw new Error("Invalid attachment identity.");
+    return "original-" + note + "-" + id;
+  }
+  async function lookup(id) {
+    check();
+    const name = nameFor(id);
+    const record = await client.lookupRecord(name, undefined, attachmentZone);
+    check();
+    const zone = record?.zoneID;
+    const owner = zone?.ownerRecordName || zone?.ownerName;
+    if (record?.recordName !== name || record.recordType !== recordType || !record.recordChangeTag || record.parent || record.share || record.shareInfo ||
+        (zone && zone.zoneName !== attachmentZone.zoneName) || (owner && owner !== account && owner !== "_defaultOwner")) {
+      throw new Error("The attachment belongs to a different note or account.");
+    }
+    const data = JSON.parse(record.fields?.metadata?.value || "null");
+    const asset = record.fields?.asset?.value;
+    if (data?.version !== 1 || data.note !== note || data.id !== id || typeof data.name !== "string" ||
+        !Number.isSafeInteger(data.size) || data.size < 0 || !/^[a-f0-9]{64}$/u.test(data.digest) || asset?.size !== data.size) {
+      throw new Error("The attachment metadata is incomplete.");
+    }
+    return { data, asset };
+  }
+  async function readOriginal({ data, asset }, signal) {
+    check();
+    const response = await fetchOriginal(cloudKitAssetURL(asset.downloadURL), { signal, cache: "no-store", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer" });
+    if (!response.ok) throw new Error("The original could not be downloaded.");
+    const blob = await response.blob();
+    check();
+    if (blob.size !== data.size || await originalDigest(blob, check) !== data.digest) throw new Error("The original failed its integrity check.");
+    return new File([blob], data.name, { type: data.type });
+  }
+  async function read(id, signal) {
+    return readOriginal(await lookup(id), signal);
+  }
+  async function save(id, file, type, signal) {
+    const name = nameFor(id);
+    check();
+    const digest = await originalDigest(file, check);
+    const data = { version: 1, note, id, name: file.name, type, size: file.size, digest };
+    const matches = existing => existing.data.digest === digest && existing.data.size === file.size &&
+      existing.data.name === file.name && existing.data.type === type;
+    await client.ensureRecordZone(attachmentZone);
+    try {
+      const existing = await lookup(id);
+      if (matches(existing)) { await readOriginal(existing, signal); return; }
+      throw new Error("The original with this identity has different contents.");
+    } catch (error) {
+      if (!["UNKNOWN_ITEM", "RECORD_NOT_FOUND", "NOT_FOUND"].includes(error.code)) throw error;
+    }
+    check();
+    const response = await client.requestAssetUploads([{ recordName: name, recordType, fieldName: "asset" }], attachmentZone);
+    const token = response.tokens?.[0];
+    if (response.tokens?.length !== 1 || token?.recordName !== name || token.fieldName !== "asset") throw new Error("Unexpected attachment upload token.");
+    check();
+    const asset = await client.uploadAssetData(cloudKitAssetURL(token.url).href, file);
+    if (!asset.receipt || asset.size !== file.size) throw new Error("The attachment upload is incomplete.");
+    check();
+    const record = { recordName: name, recordType, fields: { metadata: { type: "STRING", isEncrypted: true, value: JSON.stringify(data) }, asset: { type: "ASSET", value: asset } } };
+    let failure;
+    try {
+      const saved = await client.modifyRecords([{ operationType: "create", record }], attachmentZone, true);
+      const rejected = saved.records?.[0]?.serverErrorCode;
+      if (rejected) throw Object.assign(new Error("iCloud could not create the attachment."), { code: rejected });
+    } catch (error) { failure = error; }
+    check();
+    // A lost receipt may already have committed. Never overwrite an original.
+    try {
+      const confirmed = await lookup(id);
+      if (matches(confirmed)) { await readOriginal(confirmed, signal); return; }
+    }
+    catch (error) { throw failure || error; }
+    throw new Error("iCloud did not confirm this original.");
+  }
+  // Each completed upload was downloaded and verified before its staging
+  // entry was cleared. Pinning another version only requires its record.
+  async function confirmAvailable(id) {
+    const { asset } = await lookup(id);
+    cloudKitAssetURL(asset.downloadURL);
+  }
+  return { read, save, confirmAvailable };
+}

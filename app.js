@@ -22,6 +22,7 @@
   const { lexicalSearchNotes: searchLexically, createLexicalIndex } = window.ArborSearchLogic;
   const lexicalIndex = createLexicalIndex();
   const launchLibrary = window.ArborLaunchLibrary;
+  let attachmentModule, richAttachments;
   let richLibrary, richReady, richOwner, activeRichNote, readRichDocument, richInputProblem;
   const config = window.ARBOR_CLOUDKIT_CONFIG || { demoMode: false };
   const previewMode = new URLSearchParams(window.location.search).get("preview");
@@ -3889,6 +3890,7 @@
 
   function renderAboutAttachments(note) {
     const host = $("about-attachments");
+    if (note.rich && richAttachments?.renderIndex(host)) return;
     const attachments = note.rich ? Array.from($("note-body")?.querySelectorAll("[data-attachment-id]") || [],
       node => ({ name: node.textContent })) : attachmentMetadata(note.record);
     host.replaceChildren();
@@ -4580,7 +4582,12 @@
           fetchImpl: transport.fetch
         });
         context.transport = transport;
-        context.sync = context.createSync(client, () => context.current() && state.arborCloudKitTransport === transport);
+        const current = () => context.current() && state.arborCloudKitTransport === transport;
+        context.sync = context.createSync(client, current, async (name, ids) => {
+          if (config.attachmentPreview !== true || !name.startsWith("rich-note-")) throw new Error("Private attachment history is unavailable.");
+          const module = await import("./private-rich-notes.mjs");
+          await module.retainVersionOriginals(context.scope, name.slice("rich-note-".length), ids, current);
+        });
       }
       const rows = await context.sync(rich ? "rich-v1" : state.nativeSchema ? "native" : "web", noteId, context.store.acknowledged(entry));
       if (!context.current()) return;
@@ -4652,12 +4659,22 @@
       if (!current() || !(await captureActiveNoteVersion())) throw new Error("The current text couldn’t be preserved. Open History and try again.");
       const context = await getNoteVersionContext();
       if (!current() || !context?.current()) throw new Error("The note changed. Open History again to restore a version.");
+      let restoredFiles;
+      if (handle) {
+        const { versionOriginals } = await import("./attachments/references.mjs");
+        const ids = versionOriginals([version]);
+        if (ids.length) {
+          if (!richAttachments) throw new Error("This browser cannot restore the original attachments.");
+          restoredFiles = await richAttachments.prepareRestore(ids, current);
+        }
+      }
+      if (!current() || !context.current()) throw new Error("The note changed. Open History again to restore a version.");
       const previous = noteVersionFromDocument(before, "original", Date.now() - 1, "");
       const entry = await context.store.capture(noteId, previous, null, handle?.pendingHistoryRevision());
       if (!current() || !context.current()) throw new Error("The note changed. Open History again to restore a version.");
       updateNoteVersionView(noteId, entry);
       if (handle) {
-        state.editor.replaceRichDocument(handle.restore(before.body, version.body, "restore"));
+        state.editor.replaceRichDocument(handle.restore(before.body, version.body, "restore"), restoredFiles);
         recordUndoAction({ kind: "rich-editor", target: noteId, before: before.body, after: handle.currentBody(),
           label: "Restore note version", groupKey: "" });
         renderAboutPanel();
@@ -5544,6 +5561,11 @@
       const library = await prepareRichLibrary();
       if (!library?.current() || owner !== browserLibraryOwner()) throw new Error("The private rich-note store is unavailable.");
       if (request !== noteOpenRequest) return false;
+      if (config.attachmentPreview === true && !attachmentModule) {
+        try { attachmentModule = await import("./attachments/editor.mjs"); }
+        catch { if (request === noteOpenRequest) showToast("Attachment controls couldn’t load. You can still edit this note.", true); }
+      }
+      if (!library.current() || request !== noteOpenRequest) return false;
       const handle = await library.open(id, folder, options?.creationOrigin);
       if (!library.current() || request !== noteOpenRequest || (richInputProblem && !persistRichInput())) { handle.close(); return false; }
       selectNote(null);
@@ -5581,6 +5603,7 @@
   function persistRichInput(historyOptions) {
     try {
       const change = activeRichNote.edit(readRichDocument());
+      if (change) richAttachments?.edited();
       if (change && activeRichNote === firstFilingHandle && currentAutoFilingPreference().enabled) {
         const handle = activeRichNote;
         void filingControlsReady().then(ui => { if (activeRichNote === handle) ui.edited(handle); }).catch(() => {});
@@ -7270,7 +7293,36 @@
     if (state.editor) { state.editor.destroy(); state.editor = null; }
     const container = $("rich-editor"); container.replaceChildren();
     const body = createNoteBody();
-    if (richDocument) readRichDocument = richLibrary.editableDocument(body, richDocument, safeMarkdownHref, typedCaretText);
+    const handle = activeRichNote;
+    const owner = browserLibraryOwner();
+    const current = () => richLibrary?.current() && activeRichNote === handle && handle.attachmentPrivate() && browserLibraryOwner() === owner;
+    let attachments;
+    if (richDocument && handle?.attachmentPrivate() && attachmentModule && config.attachmentPreview === true) {
+      attachments = richAttachments = attachmentModule.attachmentEditor({
+        account: owner, note: handle.id, current, root: body, shelf: $("note-attachment-files"),
+        picker: $("note-attachment-picker"), attach: $("note-attach-button"),
+        async originals(entryCurrent) {
+          const module = await import("./private-rich-notes.mjs");
+          if (!current()) throw new Error("The open note changed.");
+          await handle.sync();
+          return module.openPrivateAttachmentOriginals(handle.id, entryCurrent);
+        },
+        change(transform, label) {
+          if (!current() || !state.editor?.canPaintRich()) throw new Error("Finish your current edit and try again.");
+          const next = transform(readRichDocument());
+          const change = handle.edit(next);
+          if (change) {
+            state.editor.replaceRichDocument(next);
+            recordUndoAction({ kind: "rich-editor", target: "rich-note-" + handle.id, ...change, label, groupKey: "" });
+            renderAboutPanel();
+          }
+        },
+        notice: message => showToast(message, true)
+      });
+    }
+    const render = doc => richLibrary.editableDocument(body, doc, safeMarkdownHref, typedCaretText);
+    const bindDocument = (doc, restored) => attachments ? attachments.bind(doc, render, restored) : render(doc);
+    if (richDocument) readRichDocument = bindDocument(richDocument);
     else renderEditableMarkdown(body, value);
     if (!richDocument) syncDuplicateTitleHeading(body, $("note-title") && $("note-title").value);
     const markdownTyping = trackMarkdownTyping(body);
@@ -7377,14 +7429,14 @@
     state.editor = {
       getMarkdown: function () { return bodyMarkdown(body); },
       canPaintRich: () => richDocument && !composing && !richInputProblem && body.isConnected,
-      replaceRichDocument: function (document) {
+      replaceRichDocument: function (document, restoredFiles) {
         const selection = body.contains(body.ownerDocument.activeElement) && captureEditorSelection(body);
         const before = selection && body.textContent;
         const scrollTop = body.scrollTop;
         markdownTyping.reset();
         closeCorrectionPopover(false);
         cancelAutomaticSpellingContextRequests();
-        readRichDocument = richLibrary.editableDocument(body, document, safeMarkdownHref, typedCaretText);
+        readRichDocument = bindDocument(document, restoredFiles);
         if (selection) {
           if (before === body.textContent) restoreEditorSelection(body, selection);
           else restoreEditorTextSelection(body, richLibrary.remapTextSelection(selection, before, body.textContent));
@@ -7410,6 +7462,8 @@
         scheduleCascadeProofreading(body, 1000);
       },
       destroy: function () {
+        attachments?.close();
+        if (richAttachments === attachments) richAttachments = null;
         markdownTyping.destroy();
         body.removeEventListener("input", onInput);
         body.removeEventListener("click", onCorrectionClick);

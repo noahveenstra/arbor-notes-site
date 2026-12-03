@@ -42,3 +42,8 @@ DEFINE SCHEMA
     RECORD TYPE ArborMetadataState (
         payloadJSON ENCRYPTED STRING
     );
+
+    RECORD TYPE ArborAttachmentAssetV1 (
+        metadata ENCRYPTED STRING,
+        asset ASSET
+    );

@@ -1,3 +1,5 @@
+import { versionOriginals } from "./attachments/references.mjs";
+
 export const NOTE_VERSION_DATABASE = "arbor-web-note-versions";
 const MAX_VERSIONS = 40;
 const ZONE = { zoneName: "ArborNoteVersionsV1" };
@@ -237,7 +239,7 @@ function conflicting(error) {
   return ["SERVER_RECORD_CHANGED", "RECORD_CHANGED", "CONFLICT", "EXISTS", "RECORD_ALREADY_EXISTS", "DUPLICATE_RECORD"].includes(error?.code);
 }
 
-export function createNoteVersionSync(client, isCurrent) {
+export function createNoteVersionSync(client, isCurrent, retainOriginals) {
   let ready;
   function requireCurrent() {
     if (!isCurrent()) throw new Error("The note history account changed.");
@@ -272,7 +274,11 @@ export function createNoteVersionSync(client, isCurrent) {
       // A second browser can replace the parts between these two reads.
       throw Object.assign(new Error("The iCloud note history changed during this read."), { code: "SERVER_RECORD_CHANGED" });
     }
-    return { manifest, parts, rows: await decodeRows(payload.encoding, data) };
+    const rows = await decodeRows(payload.encoding, data);
+    if (payload.retainedOriginals !== undefined && JSON.stringify(payload.retainedOriginals) !== JSON.stringify(versionOriginals(rows))) {
+      throw new Error("The attachment inventory does not match the saved versions.");
+    }
+    return { manifest, parts, rows, retainedOriginals: payload.retainedOriginals };
   }
 
   return async function sync(scopeId, noteId, rows) {
@@ -286,11 +292,22 @@ export function createNoteVersionSync(client, isCurrent) {
         const remote = await read(name);
         if (remote.removed) return null;
         const merged = mergeNoteVersions(remote.rows, rows);
-        if (JSON.stringify(merged) === JSON.stringify(remote.rows)) return remote.rows;
+        const retainedOriginals = versionOriginals(merged);
+        if (JSON.stringify(merged) === JSON.stringify(remote.rows) && (!retainedOriginals.length || remote.retainedOriginals)) return remote.rows;
+        if (retainedOriginals.length) {
+          const previous = new Set(remote.retainedOriginals || []);
+          const added = retainedOriginals.filter(id => !previous.has(id));
+          if (added.length) {
+            if (!retainOriginals) throw new Error("This browser cannot sync history containing new attachment originals.");
+            await retainOriginals(noteId, added);
+            requireCurrent();
+          }
+        }
         const { encoding, data } = await encodeRows(merged);
         const pieces = data.match(new RegExp(encoding === "gzip" ? `.{1,${PART_LENGTH}}` : `[\\s\\S]{1,${PART_LENGTH / 4}}`, "gu"));
         if (pieces.length > MAX_PARTS) throw new RangeError(SIZE_ERROR);
-        const envelope = JSON.stringify({ format: "arbor-note-versions", version: 1, encoding, count: pieces.length, digest: await digest(data) });
+        const envelope = JSON.stringify({ format: "arbor-note-versions", version: 1, encoding, count: pieces.length, digest: await digest(data),
+          ...(retainedOriginals.length && { retainedOriginals }) });
         const operations = [writeOperation(name, envelope, remote.manifest)];
         pieces.forEach((piece, index) => operations.push(writeOperation(name + "-" + index, piece, remote.parts[index])));
         for (const part of remote.parts.slice(pieces.length)) {

@@ -17,7 +17,7 @@ const containers = /^(P|DIV|H[1-6]|PRE|BLOCKQUOTE|UL|OL)$/;
 export function editableDocument(body, document, safeHref, textOf) {
   renderBody(body, document, safeHref);
   const original = new WeakMap();
-  const attachmentIds = new Set(Array.from(body.querySelectorAll("[data-attachment-id]"), node => node.dataset.attachmentId));
+  const attachmentLabels = new Map(Array.from(body.querySelectorAll("[data-attachment-id]"), node => [node.dataset.attachmentId, node.textContent]));
   Array.from(body.children).forEach((node, index) => {
     node.querySelectorAll('input[type="checkbox"]').forEach(input => {
       input.disabled = false;
@@ -82,8 +82,8 @@ export function editableDocument(body, document, safeHref, textOf) {
     // Live checkbox state is a property, not an attribute compared by isEqualNode.
     if (saved && !node.querySelector('input') && node.isEqualNode(saved.view)) return [saved.block];
     if (node.hasAttribute("data-attachment-id")) {
-      if (!attachmentIds.has(node.dataset.attachmentId)) throw new Error("This attachment is unavailable in the note.");
-      return [{ type: "attachment", attachmentId: node.dataset.attachmentId, label: node.textContent }];
+      if (!attachmentLabels.has(node.dataset.attachmentId)) throw new Error("This attachment is unavailable in the note.");
+      return [{ type: "attachment", attachmentId: node.dataset.attachmentId, label: attachmentLabels.get(node.dataset.attachmentId) }];
     }
     if (node.tagName === "BLOCKQUOTE") return [{ type: "quote", blocks: children(node.childNodes) }];
     if (node.tagName === "PRE") {

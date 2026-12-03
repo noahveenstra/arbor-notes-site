@@ -331,6 +331,8 @@
           <button class="back-button back-to-list" id="back-to-list-button" type="button" aria-label="Back to notes">‹</button>
           <button class="arbors-beta-return" id="arbors-beta-return" type="button" hidden>Return to Arbor</button>
           <div class="editor-date" id="modified-at" tabindex="0" aria-label="Note dates" title="Hover to show creation date"></div>
+          <input id="note-attachment-picker" type="file" multiple hidden>
+          <button class="note-actions-button" id="note-attach-button" type="button" aria-label="Attach files" title="Attach files" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 13.5 15.5 6a2.1 2.1 0 0 1 3 3l-8.3 8.3a3.7 3.7 0 0 1-5.2-5.2l9-9"/></svg></button>
           <button class="note-actions-button" id="note-actions-button" type="button" aria-label="About this note" title="About this note" aria-controls="about-note-panel" aria-expanded="false"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.75" y="2.75" width="14.5" height="14.5" rx="2.25"></rect><rect x="12" y="4.5" width="3.4" height="11" rx="1.2" fill="currentColor" stroke="none"></rect></svg></button>
         </header>
         <div class="editor-scroll">
@@ -342,6 +344,7 @@
             </div>
             <textarea class="note-title" id="note-title" rows="1" maxlength="180" aria-label="Note title" placeholder="Untitled"></textarea>
             <div id="rich-editor"></div>
+            <div id="note-attachment-files" role="group" aria-label="Attached files" hidden></div>
             <div class="filing-actions" id="editor-filing-result" aria-live="polite" hidden></div>
             <div id="shared-note-cursors" class="shared-note-cursors" aria-hidden="true"></div>
             <div id="shared-page-feedback" hidden>

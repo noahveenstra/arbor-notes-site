@@ -1731,3 +1731,16 @@ html[data-theme="light"] .sidebar-brand img { filter: none; }
   color: var(--secondary-label);
   font-size: 12px;
 }
+
+#note-attach-button { right: 3.25rem; }
+#note-attach-button[hidden], #note-attachment-files[hidden] { display: none; }
+.note-page:has(#note-attachment-files:not([hidden])) { position: relative; }
+#note-attachment-files { position: absolute; display: grid; gap: var(--space-2); }
+.attachment-title-anchor:not([data-files-first])::after,
+.attachment-title-anchor[data-files-first]::before { display: block; height: var(--attachment-space); content: ""; }
+.note-attachment-item { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); font: 400 var(--text-body-size)/1.4 var(--font-sans); }
+.note-attachment-item > :is(img, video) { display: block; flex-basis: 100%; width: 100%; max-height: 24rem; object-fit: contain; object-position: left; }
+.note-attachment-item audio { max-width: 100%; }
+.note-attachment-item span { overflow-wrap: anywhere; }
+.note-attachment-item :is(small, button, a) { color: var(--secondary-label); font: inherit; }
+.note-attachment-item button { background: var(--surface-control); border: 0; border-radius: var(--radius-xs); cursor: pointer; }

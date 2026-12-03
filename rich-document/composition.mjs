@@ -21,7 +21,7 @@ function preview(document) {
 
 // Discovery keeps the searchable text projection in memory. Opened bodies and unsent edits
 // use the account-scoped journal with the existing sign-out purge prefix.
-export function compositionLibrary({ owner, current, notice, changed, mergeText, preferLocalEdit, canReconcile, paintReconciled }) {
+export function compositionLibrary({ owner, current, notice, changed, mergeText, preferLocalEdit, canReconcile, paintReconciled, historyAuthor, writeHistory, historyError }) {
   const prefix = "arbor.web.draft.rich-v1." + encodeURIComponent(owner) + ".";
   const notes = new Map();
   const handles = new Map();
@@ -45,7 +45,29 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
   }
   function persist(row) {
     check();
-    localStorage.setItem(prefix + row.id, JSON.stringify(row));
+    // The draft, base and submission retain their existing on-disk format.
+    // A pending history event often references one of those exact strings.
+    const packed = row.historyQueue?.length ? JSON.stringify(row, (name, value) => {
+      if (name === "body" && typeof value === "string") {
+        for (const key of ["base", "draft", "sending"]) if (row[key] === value) return { journalBody: key };
+      }
+      return value;
+    }) : JSON.stringify(row);
+    localStorage.setItem(prefix + row.id, packed);
+  }
+  function readJournal(key) {
+    const row = JSON.parse(localStorage.getItem(key));
+    for (const event of row?.historyQueue || []) {
+      for (const version of [event.stage, event.version]) {
+        const field = version?.body?.journalBody;
+        if (field === undefined) continue;
+        if (!["base", "draft", "sending"].includes(field) || typeof row[field] !== "string") {
+          throw new Error("The rich-note history journal is incomplete.");
+        }
+        version.body = row[field];
+      }
+    }
+    return row;
   }
   function loadIndex() {
     check();
@@ -89,7 +111,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
       await navigator.locks.request(key, { ifAvailable: true }, lock => {
         check();
         if (!lock || remote.get(name) !== null) return;
-        const row = JSON.parse(localStorage.getItem(key));
+        const row = readJournal(key);
         if (row && !row.removed && !row.sending && row.base === row.draft) persist({ ...row, removed: true });
       });
     }
@@ -176,7 +198,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
       finished = navigator.locks.request(prefix + id, { ifAvailable: true }, async lock => {
         if (!lock) throw new Error("This rich note is already open in another tab.");
         check();
-        let row = JSON.parse(localStorage.getItem(prefix + id));
+        let row = readJournal(prefix + id);
         if (newFolder !== undefined) {
           if (row) throw new Error("A rich note already uses this ID.");
           const time = Date.now();
@@ -217,6 +239,43 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
         check();
         remember(row, loaded);
         let timer, flight, locationFlight, closing = false, deferredMerge = false;
+        // Commit each editing boundary to the same journal as its document. The
+        // queue survives a closed tab between the local edit and the IndexedDB write.
+        let historyTimer, historyFlight;
+        function checkpointHistory() {
+          clearTimeout(historyTimer);
+          if (!row.historyBurst || !current()) return;
+          const event = { version: { ...row.historyBurst, format: "arbor.rich-text", title: "", body: row.draft },
+            revision: row.draft === row.base && !row.sending ? null : row.historyWriter + ":" + row.historySequence };
+          const next = { ...row, historyQueue: [...(row.historyQueue || []), event] };
+          if (event.revision) next.historyPending = true;
+          delete next.historyBurst;
+          persist(next);
+          row = next;
+        }
+        function deliverHistory() {
+          if (!row.historyQueue?.length || !current()) return Promise.resolve(true);
+          if (!historyFlight) historyFlight = (async () => {
+            while (row.historyQueue?.length && current()) {
+              await writeHistory(id, row.historyQueue[0]);
+              check();
+              const next = { ...row, historyQueue: row.historyQueue.slice(1) };
+              if (!next.historyQueue.length) delete next.historyQueue;
+              persist(next);
+              row = next;
+            }
+            return true;
+          })().catch(() => {
+            if (current()) historyError?.(id);
+            return false;
+          }).finally(() => { historyFlight = null; });
+          return historyFlight;
+        }
+        function captureHistory() {
+          try { checkpointHistory(); }
+          catch (error) { if (current()) notice(error.message); return Promise.resolve(false); }
+          return deliverHistory();
+        }
         function reconcile(fresh, orderInsertions, submitted, submittedAt) {
           if (!row.base || !fresh || fresh.id !== id || fresh.revision === row.revision) return false;
           const submittedBytes = encoder.encode(submitted);
@@ -233,6 +292,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           if (!merged) return false;
           const previous = row.draft;
           const draft = decoder.decode(merged);
+          if (draft !== previous) checkpointHistory();
           const next = { ...row, base: decoder.decode(fresh.body), revision: fresh.revision, draft,
             modified: Math.max(row.modified, fresh.authoredAt ?? row.modified) };
           delete next.filingReceipt;
@@ -240,6 +300,11 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           if (fresh.path != null) next.folder = fresh.folder;
           delete next.sending;
           delete next.sendingAt;
+          delete next.sendingSequence;
+          if (draft !== previous) {
+            delete next.historyWriter;
+            delete next.historySequence;
+          }
           persist(next);
           row = next;
           const document = decodeDocument(merged);
@@ -259,7 +324,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
             const replay = Boolean(row.sending);
             const submitted = row.sending || row.draft;
             if (!row.sending) {
-              const next = { ...row, sending: submitted, sendingAt: row.modified };
+              const next = { ...row, sending: submitted, sendingAt: row.modified, sendingSequence: row.historySequence };
               persist(next);
               row = next;
             }
@@ -295,14 +360,23 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
             if (confirmed.path != null) acknowledged.folder = confirmed.folder;
             delete acknowledged.sending;
             delete acknowledged.sendingAt;
+            delete acknowledged.sendingSequence;
+            if (row.sendingSequence && row.historyWriter && (row.historyQueue?.length || row.historyPending)) {
+              acknowledged.historyQueue = [...(row.historyQueue || []), { keep: row.historyWriter + ":" + row.sendingSequence }];
+              if (row.sendingSequence === row.historySequence) delete acknowledged.historyPending;
+            }
             delete acknowledged.removed;
             persist(acknowledged);
             row = acknowledged;
+            const indexEntry = notes.get("rich-note-" + id);
+            if (indexEntry) notes.set(indexEntry.recordName, { ...indexEntry, revision: row.revision });
+            void deliverHistory();
             remote.set("rich-note-" + id, summary({ ...row, modified: confirmed.modified ?? row.modified }, decodeDocument(confirmed.body)));
           }
         }
         function sync() {
           clearTimeout(timer);
+          void deliverHistory();
           if (locationFlight) return locationFlight.catch(() => {}).then(sync);
           if (!flight) flight = drain().catch(error => {
             if (current()) notice(error.message);
@@ -326,6 +400,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           if (locationFlight || !fresh || fresh.revision !== hint.revision || !eligible() || hint !== remote.get(name)) return;
           const document = decodeDocument(fresh.body);
           const bytes = decoder.decode(fresh.body);
+          if (bytes !== row.draft) checkpointHistory();
           const next = { ...row, base: bytes, draft: bytes, revision: fresh.revision, modified: hint.modifiedAt.getTime() };
           delete next.filingReceipt;
           delete next.filingMove;
@@ -338,7 +413,9 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           changed();
         }
         const handle = {
-          id, document: loaded,
+          id, document: loaded, currentBody: () => row.draft, captureHistory,
+          pendingHistoryRevision: () => row.historyWriter && (row.sending || row.draft !== row.base)
+            ? row.historyWriter + ":" + row.historySequence : undefined,
           filingReceipt() { return clean() ? row.filingReceipt : null; },
           undoRevision(moveId) { return clean() && row.filingMove === moveId ? row.revision : null; },
           async relocate({ revision, from, to, moveId, undo, allowed, validate }) {
@@ -369,29 +446,47 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
             row = { ...row, removed: true };
             persist(row);
           },
-          edit(doc) {
+          edit(doc, kind = "edit") {
             check();
             if (closing) throw new Error("The rich note is closing.");
             const draft = decoder.decode(encodeDocument(doc));
             const before = row.draft;
             if (before === draft) return;
             const next = { ...row, draft, modified: Date.now() };
+            if (writeHistory) {
+              const author = historyAuthor();
+              next.historyWriter ||= crypto.randomUUID();
+              next.historySequence = (row.historySequence || 0) + 1;
+              if (row.revision && !row.historySequence) {
+                const stage = { id: crypto.randomUUID(), kind: "original", author: "", format: "arbor.rich-text", title: "",
+                  body: row.base, editedAt: Math.min(row.modified, next.modified - 1) };
+                next.historyQueue = [...(row.historyQueue || []), { stage }];
+              }
+              const burst = row.historyBurst || { id: crypto.randomUUID() };
+              next.historyBurst = { ...burst, author, editedAt: next.modified, kind };
+            }
             persist(next);
             row = next;
+            if (writeHistory) {
+              void deliverHistory();
+              clearTimeout(historyTimer);
+              if (kind === "restore") void captureHistory();
+              else historyTimer = setTimeout(captureHistory, 30_000);
+            }
             remember(row, doc);
             changed("rich-note-" + id);
             clearTimeout(timer);
             timer = setTimeout(sync, 350);
             return { before, after: draft };
           },
-          restore(expected, desired) {
+          restore(expected, desired, kind = "edit") {
             check();
             const desiredBytes = encoder.encode(desired);
             const restored = row.draft === expected ? desiredBytes :
               mergeDisjointRichEdits(encoder.encode(expected), desiredBytes, encoder.encode(row.draft), mergeText);
             if (!restored) throw new Error("This passage has changed since your edit.");
             const document = decodeDocument(restored);
-            handle.edit(document);
+            handle.edit(document, kind);
             return document;
           },
           refresh(canPaint, paint) {
@@ -405,14 +500,17 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           close() {
             if (!closing) {
               closing = true;
-              if (current() && !row.revision && !row.sending && row.base === empty && row.draft === empty) {
-                localStorage.removeItem(prefix + id);
-              }
-              sync().finally(release);
+              Promise.all([captureHistory(), sync()]).then(deliverHistory).finally(() => {
+                if (current() && !row.revision && !row.sending && row.base === empty && row.draft === empty) {
+                  localStorage.removeItem(prefix + id);
+                }
+                release();
+              });
             }
             return finished;
           }
         };
+        if (row.historyBurst || row.historyQueue?.length) void captureHistory();
         handles.set(id, handle);
         resolve(handle);
         await lifetime;
@@ -448,7 +546,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
         const active = handles.get(id);
         if (active) { await active.sync(); continue; }
         const row = JSON.parse(localStorage.getItem(prefix + id));
-        if (row && (row.sending || row.base !== row.draft)) {
+        if (row && (row.sending || row.base !== row.draft || row.historyQueue?.length || row.historyBurst)) {
           if (replays.has(id)) continue;
           const replay = open(id).then(handle => handle.close());
           replays.set(id, replay);

@@ -10,17 +10,17 @@ const SIZE_ERROR = "This note’s history is too large to sync. Its versions are
 const encoder = new TextEncoder();
 
 export function sameVersionDocument(left, right) {
-  return left?.title === right?.title && left?.body === right?.body;
+  return left?.title === right?.title && left?.body === right?.body && left?.format === right?.format;
 }
 
 function normalizeVersion(row) {
   if (!row || typeof row.id !== "string" || !row.id || row.id.length > 80 ||
-      typeof row.title !== "string" || typeof row.body !== "string" ||
+      (row.format !== undefined && row.format !== "arbor.rich-text") || typeof row.title !== "string" || typeof row.body !== "string" ||
       !Number.isFinite(row.editedAt) || Math.abs(row.editedAt) > 8.64e15 || !["original", "edit", "restore"].includes(row.kind)) {
     throw new TypeError("The note version format is invalid.");
   }
   return {
-    id: row.id, title: row.title, body: row.body, editedAt: row.editedAt,
+    id: row.id, title: row.title, body: row.body, ...(row.format && { format: row.format }), editedAt: row.editedAt,
     kind: row.kind, author: String(row.author || "").slice(0, 80)
   };
 }
@@ -112,12 +112,15 @@ export function createNoteVersionStore({ scope, isCurrent, indexedDB, memoryOnly
     read: noteId => note(noteId),
     forgetDeleted: noteId => note(noteId, () => ({ scope, noteId, rows: [], deleted: true })),
     acknowledged: entry => acknowledgedRows(entry.rows, entry.draftRevisions),
+    stageOriginal: (noteId, original) => note(noteId, entry => entry.rows.length || entry.baseline ? entry :
+      { ...entry, baseline: normalizeVersion(original) }),
     capture: (noteId, version, original, draftRevision) => note(noteId, entry => {
-      const rows = captureNoteVersion(entry.rows, version, original);
+      const { baseline, ...history } = entry;
+      const rows = captureNoteVersion(entry.rows, version, original || baseline);
       if (rows === entry.rows) return entry;
       const draftRevisions = { ...entry.draftRevisions };
       if (draftRevision) draftRevisions[version.id] = draftRevision;
-      return { ...entry, rows, draftRevisions: retainDraftRevisions(draftRevisions, rows), pendingScope: scope };
+      return { ...history, rows, draftRevisions: retainDraftRevisions(draftRevisions, rows), pendingScope: scope };
     }),
     discard: (noteId, revision) => note(noteId, entry => {
       if (!revision) return entry;
@@ -126,11 +129,11 @@ export function createNoteVersionStore({ scope, isCurrent, indexedDB, memoryOnly
       return { ...entry, rows, draftRevisions: retainDraftRevisions(entry.draftRevisions, rows),
         pendingScope: rows.length ? entry.pendingScope : undefined };
     }),
-    keep: (noteId, revision) => note(noteId, entry => {
+    keep: (noteId, revision, through = false) => note(noteId, entry => {
       const draftRevisions = { ...entry.draftRevisions };
       let changed = false;
       for (const id of Object.keys(draftRevisions)) {
-        if (draftRevisions[id] === revision) {
+        if (draftRevisions[id] === revision || (through && isDiscardedRevision(draftRevisions[id], revision))) {
           delete draftRevisions[id];
           changed = true;
         }

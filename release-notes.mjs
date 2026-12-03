@@ -1,6 +1,10 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.6";
+export const WEB_VERSION = "0.1.7";
 export const releaseNotes = [
+  {
+    version: "0.1.7", date: "2026-12-03",
+    New: ["Open About this Note → Information → History to restore an earlier version of a private rich-text note. Versions preserve formatting, lists, and attachment references. You can undo a restore."]
+  },
   {
     version: "0.1.6", date: "2026-12-03",
     Fixed: ["When two browsers insert different text at the same position in a private rich-text note, Arbor can keep both insertions and the text you continued typing while the note saved.",

@@ -3631,7 +3631,7 @@
     else $("archive-notes-button").removeAttribute("aria-current");
     $("new-note-button").hidden = state.showingArchive || state.preferences.tabsEnabled;
     $("empty-new-note-button").hidden = state.showingArchive;
-    $("note-actions-button").hidden = !state.selectedRecordName;
+    $("note-actions-button").hidden = !historyNoteId();
     if (!layoutMotionReadyScheduled) {
       layoutMotionReadyScheduled = true;
       window.requestAnimationFrame(function () { frame.classList.add("is-motion-ready"); });
@@ -3810,12 +3810,12 @@
     });
   }
 
-  function syncNoteFontChoices(prefix, kind, font) {
+  function syncNoteFontChoices(prefix, kind, font, disabled = false) {
     const isAveria = Object.hasOwn(AVERIA_FONT_VARIANTS, font);
-    syncFontChoices($(prefix + "-" + kind + "-font"), isAveria ? "averia" : font);
+    syncFontChoices($(prefix + "-" + kind + "-font"), isAveria ? "averia" : font, disabled);
     const variants = $(prefix + "-" + kind + "-font-variants");
     variants.hidden = !isAveria;
-    if (isAveria) syncFontChoices(variants, kind === "header" ? boldHeaderFont(font) : font);
+    if (isAveria) syncFontChoices(variants, kind === "header" ? boldHeaderFont(font) : font, disabled);
   }
 
   function wireNoteFontControls() {
@@ -3889,7 +3889,8 @@
 
   function renderAboutAttachments(note) {
     const host = $("about-attachments");
-    const attachments = attachmentMetadata(note.record);
+    const attachments = note.rich ? Array.from($("note-body")?.querySelectorAll("[data-attachment-id]") || [],
+      node => ({ name: node.textContent })) : attachmentMetadata(note.record);
     host.replaceChildren();
     if (!attachments?.length) {
       const empty = document.createElement("div");
@@ -3917,15 +3918,23 @@
     host.appendChild(list);
   }
 
+  function historyNoteId() {
+    return activeRichNote ? "rich-note-" + activeRichNote.id : state.selectedRecordName;
+  }
+
+  function historyDocument() {
+    return activeRichNote ? { format: "arbor.rich-text", title: "", body: activeRichNote.currentBody() } : editorDraftParts();
+  }
+
   function renderAboutHistory(recordName) {
     const host = $("about-history");
     if (!host || $("about-note-panel").getAttribute("aria-hidden") !== "false" || $("about-information").hidden) return;
-    const noteId = recordName || state.selectedRecordName;
+    const noteId = recordName || historyNoteId();
     loadVisibleNoteVersions(noteId);
     const view = noteVersionView?.noteId === noteId ? noteVersionView : null;
     const rows = view?.entry?.rows || [];
     const expanded = Boolean(view?.expanded);
-    const latest = state.editor && state.selectedRecordName === noteId ? editorDraftParts() : null;
+    const latest = state.editor && historyNoteId() === noteId ? historyDocument() : null;
     const currentId = latest && rows.find(row => sameSyncDocument(latest, row))?.id;
     const render = [noteId, view?.entry, view?.status, view?.loading, state.noteRevisions, currentId, Boolean(latest), expanded];
     if (noteVersionRender?.every((value, index) => value === render[index])) return;
@@ -3972,7 +3981,7 @@
       if (!activity) {
         entry.type = "button";
         entry.dataset.versionId = revision.id;
-        entry.disabled = !latest || sameSyncDocument(latest, revision);
+        entry.disabled = !latest || latest.format !== revision.format || sameSyncDocument(latest, revision);
         if (revision.id === currentId) entry.setAttribute("aria-current", "true");
         entry.onclick = () => openNoteVersionConfirmation(noteId, revision);
       }
@@ -3994,7 +4003,7 @@
   function renderAboutPanel() {
     const panel = $("about-note-panel");
     if (!panel) return;
-    const note = state.notes.find(function (item) { return item.recordName === state.selectedRecordName; });
+    const note = activeRichNote ? richLibrary.notes.get(historyNoteId()) : state.notes.find(item => item.recordName === state.selectedRecordName);
     if (!note) {
       toggleAboutPanel(false, { immediate: true });
       return;
@@ -4019,9 +4028,9 @@
       || (location ? "Location unavailable" : "No Location");
     const header = noteFontValue(note.record, "header");
     const body = noteFontValue(note.record, "body");
-    syncNoteFontChoices("about", "header", header);
-    syncNoteFontChoices("about", "body", body);
-    const differsFromDefault = boldHeaderFont(header) !== boldHeaderFont(state.appearance.headerFont) || body !== state.appearance.bodyFont;
+    syncNoteFontChoices("about", "header", header, Boolean(note.rich));
+    syncNoteFontChoices("about", "body", body, Boolean(note.rich));
+    const differsFromDefault = !note.rich && (boldHeaderFont(header) !== boldHeaderFont(state.appearance.headerFont) || body !== state.appearance.bodyFont);
     $("about-style-actions").hidden = !differsFromDefault;
     $("about-make-default").hidden = !differsFromDefault;
     $("about-style-undo").hidden = !differsFromDefault;
@@ -4127,7 +4136,7 @@
   function toggleAboutPanel(forceOpen, { immediate = false, focus = false } = {}) {
     const panel = $("about-note-panel");
     const open = forceOpen ?? !frame.classList.contains("has-about-note");
-    if (!panel || (open && !state.selectedRecordName)) return;
+    if (!panel || (open && !historyNoteId())) return;
     const toggle = $("note-actions-button");
     window.clearTimeout(state.aboutCloseTimer);
     frame.classList.toggle("has-about-note", open);
@@ -4417,7 +4426,7 @@
 
   function noteVersionFromDocument(documentValue, kind, editedAt, author) {
     return {
-      id: crypto.randomUUID(), title: documentValue.title, body: documentValue.body,
+      id: crypto.randomUUID(), title: documentValue.title, body: documentValue.body, ...(documentValue.format && { format: documentValue.format }),
       kind, editedAt, author
     };
   }
@@ -4452,7 +4461,7 @@
   }
 
   function updateNoteVersionView(noteId, entry, status = "") {
-    if (noteVersionView?.noteId !== noteId || state.selectedRecordName !== noteId) return;
+    if (noteVersionView?.noteId !== noteId || historyNoteId() !== noteId) return;
     if (entry) noteVersionView.entry = entry;
     noteVersionView.status = status;
     noteVersionView.loading = false;
@@ -4463,7 +4472,7 @@
     window.clearTimeout(noteVersionTimer);
     noteVersionTimer = undefined;
     const burst = noteVersionBurst;
-    if (!burst) return Promise.resolve(true);
+    if (!burst) return activeRichNote?.captureHistory() ?? Promise.resolve(true);
     noteVersionBurst = null;
     if (noteMetadata.isPermanentlyDeletedNote(state.records.get(burst.noteId))) return Promise.resolve(true);
     if (sameSyncDocument(burst.before, burst.version)) return Promise.resolve(true);
@@ -4520,7 +4529,7 @@
   }
 
   function canSyncNoteVersions() {
-    return Boolean(!state.demo && state.database && state.nativeZoneExists && state.arborCloudKitTransport?.hasToken()
+    return Boolean(!state.demo && state.database && state.arborCloudKitTransport?.hasToken()
       && !state.accountCacheSuspended && !browserOffline());
   }
 
@@ -4533,7 +4542,7 @@
         const context = await getNoteVersionContext();
         if (!context?.current() || !canSyncNoteVersions()) return;
         const pending = await context.store.pending();
-        const visible = $("about-note-panel").classList.contains("is-open") ? state.selectedRecordName : null;
+        const visible = $("about-note-panel").classList.contains("is-open") ? historyNoteId() : null;
         for (const noteId of new Set(visible ? [visible, ...pending] : pending)) {
           if (!context.current()) return;
           await syncNoteVersionHistory(context, noteId);
@@ -4543,7 +4552,9 @@
   }
 
   function syncNoteVersionHistory(context, noteId) {
-    if (!context.current() || !canSyncNoteVersions() || !state.records.has(noteId)) return;
+    const rich = richLibrary?.current() && richLibrary.notes.get(noteId);
+    if (!context.current() || !canSyncNoteVersions() ||
+        !(rich ? rich.revision : state.nativeZoneExists && state.records.has(noteId))) return;
     if (noteMetadata.isPermanentlyDeletedNote(state.records.get(noteId))) {
       return context.store.forgetDeleted(noteId);
     }
@@ -4571,7 +4582,7 @@
         context.transport = transport;
         context.sync = context.createSync(client, () => context.current() && state.arborCloudKitTransport === transport);
       }
-      const rows = await context.sync(state.nativeSchema ? "native" : "web", noteId, context.store.acknowledged(entry));
+      const rows = await context.sync(rich ? "rich-v1" : state.nativeSchema ? "native" : "web", noteId, context.store.acknowledged(entry));
       if (!context.current()) return;
       if (rows === null || noteMetadata.isPermanentlyDeletedNote(state.records.get(noteId))) {
         const removed = await context.store.forgetDeleted(noteId);
@@ -4611,12 +4622,13 @@
 
   function openNoteVersionConfirmation(noteId, version) {
     if (sharedPage) { showToast("This version belongs to the private note before sharing."); return; }
-    if (state.selectedRecordName !== noteId || !state.editor || $("note-title").readOnly) return;
+    if (historyNoteId() !== noteId || !state.editor ||
+        (activeRichNote ? !state.editor.canPaintRich() || version.format !== "arbor.rich-text" : $("note-title").readOnly || version.format)) return;
     if (state.recoveredEditNames.has(noteId)) {
       showToast("Review the unsynced edit before restoring a version.", true);
       return;
     }
-    const before = editorDraftParts();
+    const before = historyDocument();
     if (sameSyncDocument(before, version)) return;
     const dialog = $("note-version-restore");
     noteVersionConfirmation = { noteId, version, before, scope: state.noteHistoryAccountKey };
@@ -4630,21 +4642,30 @@
     const button = $("note-version-restore-submit");
     if (!confirmation || button.disabled) return;
     const { noteId, version, before, scope } = confirmation;
-    const current = () => confirmation === noteVersionConfirmation && state.selectedRecordName === noteId &&
+    const handle = activeRichNote;
+    const current = () => confirmation === noteVersionConfirmation && historyNoteId() === noteId &&
+      handle === activeRichNote && (!handle || state.editor?.canPaintRich()) &&
       state.noteHistoryAccountKey === scope && state.editor && !state.recoveredEditNames.has(noteId) &&
-      sameSyncDocument(before, editorDraftParts());
+      sameSyncDocument(before, historyDocument());
     button.disabled = true;
     try {
       if (!current() || !(await captureActiveNoteVersion())) throw new Error("The current text couldn’t be preserved. Open History and try again.");
       const context = await getNoteVersionContext();
       if (!current() || !context?.current()) throw new Error("The note changed. Open History again to restore a version.");
       const previous = noteVersionFromDocument(before, "original", Date.now() - 1, "");
-      const entry = await context.store.capture(noteId, previous);
+      const entry = await context.store.capture(noteId, previous, null, handle?.pendingHistoryRevision());
       if (!current() || !context.current()) throw new Error("The note changed. Open History again to restore a version.");
       updateNoteVersionView(noteId, entry);
-      const snapshot = captureEditorHistorySnapshot();
-      if (!replaceActiveEditorDocument(noteId, version)) return;
-      scheduleSave(true, { label: "Restore note version", groupKey: null, before: snapshot, versionKind: "restore" });
+      if (handle) {
+        state.editor.replaceRichDocument(handle.restore(before.body, version.body, "restore"));
+        recordUndoAction({ kind: "rich-editor", target: noteId, before: before.body, after: handle.currentBody(),
+          label: "Restore note version", groupKey: "" });
+        renderAboutPanel();
+      } else {
+        const snapshot = captureEditorHistorySnapshot();
+        if (!replaceActiveEditorDocument(noteId, version)) return;
+        scheduleSave(true, { label: "Restore note version", groupKey: null, before: snapshot, versionKind: "restore" });
+      }
       $("note-version-restore").close();
       showToast("Note version restored.");
     } catch (error) {
@@ -5477,6 +5498,20 @@
     const ready = import("./rich-document/composition.mjs").then(adapter => {
       if (!current()) return;
       richLibrary = adapter.compositionLibrary({ owner, current,
+        historyAuthor: accountDisplayName,
+        historyError: id => updateNoteVersionView("rich-note-" + id, null, "History couldn’t be saved here. Arbor will retry."),
+        async writeHistory(id, event) {
+          const context = await getNoteVersionContext();
+          if (!current() || !context?.current() || context.scope !== owner) throw new Error("The note history account changed.");
+          const name = "rich-note-" + id;
+          if (event.stage) { await context.store.stageOriginal(name, event.stage); return; }
+          const entry = event.keep ? await context.store.keep(name, event.keep, true) :
+            await context.store.capture(name, event.version, null, event.revision);
+          if (context.current()) {
+            updateNoteVersionView(name, entry);
+            if (entry.pendingScope) queueNoteVersionSync(0);
+          }
+        },
         mergeText: window.ArborNoteSync.mergeText,
         preferLocalEdit: window.ArborNoteSync.preferLocalEdit,
         canReconcile: id => activeRichNote?.id !== id || state.editor?.canPaintRich?.(),
@@ -5488,6 +5523,7 @@
           if (activeRichNote && !richLibrary.notes.has("rich-note-" + activeRichNote.id)) selectNote(null);
           refreshLexicalIndex(name);
           renderNotes();
+          if (activeRichNote && !$("about-note-panel").hidden) renderAboutPanel();
         } });
       refreshLexicalIndex();
       renderNotes();
@@ -5512,6 +5548,7 @@
       if (!library.current() || request !== noteOpenRequest || (richInputProblem && !persistRichInput())) { handle.close(); return false; }
       selectNote(null);
       activeRichNote = handle;
+      $("note-actions-button").hidden = false;
       if (folder === "") {
         firstFilingHandle = handle;
         filingUI?.start(handle);
@@ -16290,7 +16327,7 @@
     });
     $("about-share-button").addEventListener("click", function () { void openOwnedSharing(); });
     $("about-history-more").addEventListener("click", function () {
-      if (noteVersionView?.noteId !== state.selectedRecordName) return;
+      if (!noteVersionView || noteVersionView.noteId !== historyNoteId()) return;
       noteVersionView.expanded = !noteVersionView.expanded;
       renderAboutHistory();
     });

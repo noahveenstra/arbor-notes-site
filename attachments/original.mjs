@@ -42,3 +42,22 @@ export async function previewType(blob) {
 export function family(mime) {
   return /^(image|audio|video)\//u.exec(mime)?.[1] || "file";
 }
+
+export function transferProblem(error) {
+  const code = /^[A-Z][A-Z_]{1,48}$/u.test(error?.code) ? error.code : "";
+  if (code === "QUOTA_EXCEEDED") return "Saved in this browser. iCloud storage is full.";
+  if (code === "AUTHENTICATION_REQUIRED" || code === "NOT_AUTHENTICATED") return "Saved in this browser. Sign in to iCloud to upload.";
+  if (code === "PERMISSION_DENIED" || code === "ACCESS_DENIED") return "Saved in this browser. iCloud denied write access.";
+  if (["BAD_REQUEST", "INVALID_ARGUMENTS", "UNKNOWN_FIELD", "UNKNOWN_RECORD_TYPE"].includes(code)) {
+    return "Saved in this browser. iCloud rejected the attachment request (" + code + ").";
+  }
+  if (!navigator.onLine || code === "NETWORK_ERROR") return "Saved in this browser. Couldn’t reach iCloud.";
+  return "Saved in this browser. iCloud upload unconfirmed" + (code ? " (" + code + ")." : ".");
+}
+
+export function retryDelay(error, attempt) {
+  if (attempt >= 3 || !navigator.onLine) return null;
+  const transient = ["NETWORK_ERROR", "TRY_AGAIN_LATER", "SERVICE_UNAVAILABLE", "REQUEST_RATE_LIMITED", "ZONE_BUSY"];
+  if (!transient.includes(error?.code) && !(error instanceof TypeError) && !(error?.httpStatus >= 500)) return null;
+  return Math.max(2000 * 4 ** attempt, (error?.retryAfter || 0) * 1000);
+}

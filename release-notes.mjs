@@ -1,6 +1,11 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.11";
+export const WEB_VERSION = "0.1.12";
 export const releaseNotes = [
+  {
+    version: "0.1.12", date: "2026-12-03",
+    Improved: ["Files appear in rounded cards at their place in the note. If iCloud can’t confirm an upload, the card keeps the browser copy available for retry.",
+      "The bottom of the sidebar groups storage usage, Archive and your profile. The Free storage meter includes saved note contents and attachment originals."]
+  },
   {
     version: "0.1.11", date: "2026-12-03",
     Fixed: ["The paperclip stays beside the About this Note button when the panel is open, including on narrow screens."]

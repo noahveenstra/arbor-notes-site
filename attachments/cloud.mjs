@@ -91,7 +91,11 @@ export async function readVerifiedOriginal({ data, asset }, signal, check, fetch
 export async function uploadOriginal(client, zoneID, name, file, check) {
   const response = await client.requestAssetUploads([{ recordName: name, recordType, fieldName: "asset" }], zoneID);
   const token = response.tokens?.[0];
-  if (response.tokens?.length !== 1 || token?.recordName !== name || token.fieldName !== "asset") throw new Error("Unexpected attachment upload token.");
+  // Apple's JS client pairs tokens by position. A single reply can contain
+  // just the URL. Reject conflicting identifiers when the service echoes them.
+  if (response.tokens?.length !== 1 || !token?.url ||
+      (token.recordName != null && token.recordName !== name) ||
+      (token.fieldName != null && token.fieldName !== "asset")) throw new Error("Unexpected attachment upload token.");
   check();
   const asset = await client.uploadAssetData(cloudKitAssetURL(token.url).href, file);
   if (!asset.receipt || asset.size !== file.size) throw new Error("The attachment upload is incomplete.");

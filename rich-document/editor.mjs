@@ -104,5 +104,11 @@ export function editableDocument(body, document, safeHref, textOf) {
     if (/^H[1-6]$/.test(node.tagName)) return [{ type: "heading", level: Number(node.tagName[1]), runs: runsFrom(node.childNodes) }];
     return children(node.childNodes);
   }
-  return () => ({ format: "arbor.rich-text", version: 1, blocks: children(body.childNodes) });
+  const read = () => ({ format: "arbor.rich-text", version: 1, blocks: children(body.childNodes) });
+  read.afterBlock = node => {
+    const nodes = Array.from(body.childNodes);
+    const index = nodes.indexOf(node);
+    return index < 0 ? null : children(nodes.slice(0, index + 1)).length;
+  };
+  return read;
 }

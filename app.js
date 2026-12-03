@@ -713,7 +713,9 @@
     if ($("note-workspace") && $("empty-state") && $("rich-editor")) selectNote(null);
   }
 
+  let stopStorageMeter;
   function resetSignedOutAccount() {
+    stopStorageMeter?.();
     pendingSharedInvite = null;
     stopAppearanceSync();
     filingUI?.reset();
@@ -2652,9 +2654,6 @@
   function updateArborName() {
     const accountName = $("settings-display-name");
     if (accountName && document.activeElement !== accountName) accountName.value = settingsAccountName();
-    const words = accountDisplayName().split(/\s+/u).filter(Boolean);
-    $("settings-avatar-initials").textContent = words.slice(0, 2)
-      .map(word => Array.from(word)[0].toLocaleUpperCase()).join("") || "S";
     renderAccountGreeting();
   }
 
@@ -7300,7 +7299,7 @@
     let attachments;
     if (richDocument && handle?.attachmentPrivate() && attachmentModule && config.attachmentPreview === true) {
       attachments = richAttachments = attachmentModule.attachmentEditor({
-        account: owner, note: handle.id, current, root: body, shelf: $("note-attachment-files"),
+        account: owner, note: handle.id, current, root: body,
         picker: $("note-attachment-picker"), attach: $("note-attach-button"),
         async originals(entryCurrent) {
           const module = await import("./private-rich-notes.mjs");
@@ -10768,6 +10767,43 @@
       const transport = state.arborCloudKitTransport;
       const isCurrent = () => accountSessionCurrent(session) && state.connectionUserID === userID &&
         state.arborCloudKitTransport === transport && Boolean(browserLibraryOwner());
+      stopStorageMeter?.();
+      void import("./storage-usage.mjs").then(({ accountStorage, renderStorage }) => {
+        if (!isCurrent()) return;
+        const client = scope => new window.ArborCloudKitWebServices.CloudKitEncryptedWebServices({
+          containerIdentifier: config.containerIdentifier, environment: config.environment, apiToken: config.apiToken,
+          databaseScope: scope,
+          authTokenStore: {
+            getToken: key => isCurrent() ? transport.authTokenStore.getToken(key) : null,
+            putToken: (...args) => { if (isCurrent()) transport.authTokenStore.putToken(...args); }
+          },
+          fetchImpl: (url, init) => transport.fetchForSession(url, init, isCurrent)
+        });
+        const read = accountStorage(client("private"), client("shared"), userID, isCurrent);
+        const meter = $("storage-meter");
+        // All current Web accounts use the Free plan.
+        const plan = "Free";
+        let busy = false, timer;
+        const events = new AbortController();
+        async function refresh() {
+          if (!isCurrent() || events.signal.aborted) return;
+          if (!busy && !document.hidden) {
+            busy = true;
+            try { const usage = await read(); if (isCurrent() && !events.signal.aborted) renderStorage(meter, usage, plan); }
+            catch { if (isCurrent()) renderStorage(meter, null, plan); }
+            finally { busy = false; }
+          }
+        }
+        function schedule() { clearTimeout(timer); timer = setTimeout(refresh, 700); }
+        for (const event of ["focus", "online", "arbor-storage-changed"]) window.addEventListener(event, schedule, {signal: events.signal});
+        document.addEventListener("visibilitychange", schedule, {signal: events.signal});
+        const interval = setInterval(refresh, 60000);
+        stopStorageMeter = () => {
+          events.abort(); clearInterval(interval); clearTimeout(timer); renderStorage(meter, null, plan);
+          stopStorageMeter = null;
+        };
+        schedule();
+      });
       Promise.all([prepareRichLibrary(), import("./private-rich-notes.mjs")]).then(async ([library, module]) => {
         if (!library?.current() || !isCurrent()) return;
         module.bindPrivateRichNotes({ config, transport, isCurrent, accountID: userID });
@@ -15620,7 +15656,7 @@
   function showSidebarProfilePhoto(url) {
     const photo = $("settings-avatar-photo");
     photo.hidden = !url;
-    $("settings-avatar-initials").hidden = Boolean(url);
+    $("settings-avatar-fallback").toggleAttribute("hidden", Boolean(url));
     if (url) photo.src = url;
     else photo.removeAttribute("src");
   }
@@ -16993,7 +17029,10 @@
         recordPreferenceChange(before, "Resize panes");
       });
     });
-    $("settings-open").addEventListener("click", openSettings);
+    $("settings-open").addEventListener("click", () => {
+      openSettings();
+      if (state.user && !state.demo) $("settings-tab-account").click();
+    });
     $("settings-close").addEventListener("click", closeSettings);
     const shortcutHelpOpen = $("shortcut-help-open");
     if (shortcutHelpOpen) shortcutHelpOpen.addEventListener("click", openShortcutHelp);

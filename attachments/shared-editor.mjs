@@ -1,5 +1,5 @@
 import { attachmentStaging } from "./staging.mjs";
-import { displayName, family, previewType } from "./original.mjs";
+import { displayName, family, previewType, transferProblem, retryDelay } from "./original.mjs";
 import { readEditorDocument } from "../shared-note-document.mjs";
 
 export function bindSharedAttachments({ body, share, account, store, live, current, notice }) {
@@ -52,15 +52,15 @@ export function bindSharedAttachments({ body, share, account, store, live, curre
   }
   async function layout() {
     const generation = ++layoutGeneration;
-    for (const entry of entries.values()) {
-      if (!["image", "video"].includes(family(entry.row.data.type))) continue;
-      const position = entry.row.data.anchor && await live.resolve(entry.row.data.anchor).catch(() => null);
+    const cards = [...Array.from(entries.values(), entry => [entry.node, entry.row.data.anchor]),
+      ...Array.from(pending.values(), node => [node, node.attachmentAnchor])];
+    for (const [card, anchor] of cards) {
+      const position = anchor && await live.resolve(anchor).catch(() => null);
       if (!active() || generation !== layoutGeneration) return;
       const node = position && readEditorDocument(body).locate(position.head)[0];
-      let line = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-      line = line?.closest("p,li,h1,h2,h3,h4,h5,h6,blockquote,pre");
-      const target = line && body.contains(line) ? line : body.lastElementChild;
-      if (target && target !== entry.node && !entry.node.contains(target) && entry.node.parentElement !== target) target.append(entry.node);
+      const line = (node?.nodeType === Node.TEXT_NODE ? node.parentElement : node)?.closest?.("p,li,h1,h2,h3,h4,h5,h6,blockquote,pre");
+      const target = line && body.contains(line) ? line : body;
+      if (card.parentElement !== target) target.append(card);
     }
     updateShelf();
   }
@@ -78,6 +78,7 @@ export function bindSharedAttachments({ body, share, account, store, live, curre
       }
     }
     const name = document.createElement("span");
+    name.className = "attachment-name";
     name.textContent = displayName(row.data.name);
     node.append(name);
     if (entry.url) {
@@ -201,18 +202,27 @@ export function bindSharedAttachments({ body, share, account, store, live, curre
         const staged = await stage.read(id);
         if (!staged || !active()) return;
         const node = pending.get(id) || document.createElement("div");
+        clearTimeout(node.retryTimer);
         pending.set(id, node);
-        node.textContent = displayName(staged.file.name) + " · Uploading…";
-        shelf.append(node); updateShelf();
+        node.className = "note-attachment-item";
+        node.contentEditable = "false"; node.dataset.sharedAttachment = id; node.attachmentAnchor = staged.anchor;
+        node.dataset.name = displayName(staged.file.name);
+        node.textContent = node.dataset.name + " · Uploading…";
+        shelf.append(node); await layout();
         const row = await store.save(id, staged.file, staged.file.type, staged.anchor, signal);
         if (!active()) return;
         await stage.confirmed(id);
-        if (active()) { pending.delete(id); node.remove(); apply(row); }
+        if (active()) { pending.delete(id); node.remove(); apply(row); window.dispatchEvent(new Event("arbor-storage-changed")); }
       });
-    } catch {
+    } catch (error) {
       if (active() && pending.has(id)) {
         const node = pending.get(id);
-        node.replaceChildren("Upload pending ", button("Retry", () => upload(id)));
+        node.replaceChildren((node.dataset.name || "Attachment") + " · " + transferProblem(error) + " ", button("Retry", () => upload(id)));
+        const delay = retryDelay(error, node.attempts || 0);
+        if (delay) {
+          node.attempts = (node.attempts || 0) + 1;
+          node.retryTimer = setTimeout(() => upload(id), delay);
+        }
       }
     } finally { uploads.delete(id); }
   }
@@ -294,7 +304,7 @@ export function bindSharedAttachments({ body, share, account, store, live, curre
     close() {
       events.abort();
       for (const entry of entries.values()) dispose(entry);
-      entries.clear(); pending.clear(); shelf.replaceChildren(); shelf.hidden = true;
+      entries.clear(); for (const node of pending.values()) { clearTimeout(node.retryTimer); node.remove(); } pending.clear(); shelf.replaceChildren(); shelf.hidden = true;
       picker.value = ""; attach.hidden = true;
     },
   };

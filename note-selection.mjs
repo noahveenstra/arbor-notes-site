@@ -56,6 +56,7 @@ export function createNoteSelection() {
     manuallySelected = new Set(Array.from(manuallySelected).filter(function (id) { return inScope.has(id); }));
     rangeSelected = new Set(Array.from(rangeSelected).filter(function (id) { return inScope.has(id); }));
     if (!inScope.has(anchor)) anchor = "";
+    if (!selected.size) exit();
     return false;
   }
 
@@ -72,6 +73,7 @@ export function createNoteSelection() {
     manuallySelected = new Set(scopeIds);
     rangeSelected.clear();
     anchor = scopeIds[0] || "";
+    if (!selected.size) exit();
     return snapshot();
   }
 
@@ -115,6 +117,7 @@ export function createNoteSelection() {
       rangeSelected.delete(target);
     }
     anchor = target;
+    if (!selected.size) exit();
     return snapshot();
   }
 
@@ -124,6 +127,7 @@ export function createNoteSelection() {
     manuallySelected = new Set(next);
     rangeSelected.clear();
     anchor = "";
+    if (!selected.size) exit();
     return snapshot();
   }
 

@@ -295,32 +295,31 @@
         <div class="list-heading-row">
           <h1 id="list-heading">All Notes</h1>
           <span class="demo-badge" id="demo-badge" hidden>Sample data · resets on reload</span>
-          <button class="list-sort-trigger" id="note-sort-trigger" type="button" aria-haspopup="menu" aria-controls="note-sort-menu" aria-expanded="false" aria-label="Sort notes: Date Created" title="Sort notes">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 20V4m0 0-5 5m5-5 5 5M17 4v16m0 0 5-5m-5 5-5-5"/></svg>
-          </button>
+          <div class="list-sort-control">
+            <button class="list-sort-trigger" id="note-sort-trigger" type="button" aria-haspopup="menu" aria-controls="note-sort-menu" aria-expanded="false" aria-label="Sort notes: Date Created" title="Sort notes">
+              <svg viewBox="0 0 21 20" aria-hidden="true"><path d="M7 6V15M10 12L7 15L4 12M14 14L14 5M11 8.5L14 5L17 8.5"/></svg>
+            </button>
+            <div class="list-sort-menu" id="note-sort-menu" role="menu" aria-label="Sort notes" hidden>
+              <button type="button" role="menuitemradio" aria-checked="false" data-sort-order="created-newest"><span>Date Created</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4 10 4 4 8-8"/></svg></button>
+              <button type="button" role="menuitemradio" aria-checked="false" data-sort-order="created-oldest"><span>Date Created: Oldest First</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4 10 4 4 8-8"/></svg></button>
+              <div class="list-sort-divider" role="separator"></div>
+              <button type="button" role="menuitemradio" aria-checked="false" data-sort-order="modified-newest"><span>Date Modified: Newest First</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4 10 4 4 8-8"/></svg></button>
+              <button type="button" role="menuitemradio" aria-checked="false" data-sort-order="modified-oldest"><span>Date Modified: Oldest First</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4 10 4 4 8-8"/></svg></button>
+              <div class="list-sort-divider" role="separator"></div>
+              <button type="button" role="menuitemradio" aria-checked="false" data-sort-order="title-ascending"><span>Title: A → Z</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4 10 4 4 8-8"/></svg></button>
+              <button type="button" role="menuitemradio" aria-checked="false" data-sort-order="title-descending"><span>Title: Z → A</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4 10 4 4 8-8"/></svg></button>
+              <div class="list-sort-divider" role="separator"></div>
+              <button type="button" role="menuitemradio" aria-checked="false" data-sort-order="manual"><span>Manual Order</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4 10 4 4 8-8"/></svg></button>
+            </div>
+          </div>
           <span class="note-count list-total" id="note-count">0</span>
           <button class="list-create-note-button" id="new-note-button" type="button" aria-label="New note" data-shortcut-tooltip data-tooltip-label="New note" data-tooltip-shortcut-id="new-note">
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v14M3 10h14"></path></svg>
           </button>
         </div>
-        <div class="list-sort-menu" id="note-sort-menu" role="menu" aria-label="Sort notes" hidden>
-          <button type="button" role="menuitemradio" aria-checked="false" data-sort-order="created-newest"><span>Date Created</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4 10 4 4 8-8"/></svg></button>
-          <button type="button" role="menuitemradio" aria-checked="false" data-sort-order="created-oldest"><span>Date Created: Oldest First</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4 10 4 4 8-8"/></svg></button>
-          <button type="button" role="menuitemradio" aria-checked="false" data-sort-order="modified-newest"><span>Date Modified: Newest First</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4 10 4 4 8-8"/></svg></button>
-          <button type="button" role="menuitemradio" aria-checked="false" data-sort-order="modified-oldest"><span>Date Modified: Oldest First</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4 10 4 4 8-8"/></svg></button>
-          <button type="button" role="menuitemradio" aria-checked="false" data-sort-order="title-ascending"><span>Title: A → Z</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4 10 4 4 8-8"/></svg></button>
-          <button type="button" role="menuitemradio" aria-checked="false" data-sort-order="title-descending"><span>Title: Z → A</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4 10 4 4 8-8"/></svg></button>
-          <button type="button" role="menuitemradio" aria-checked="false" data-sort-order="manual"><span>Manual Order</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4 10 4 4 8-8"/></svg></button>
-        </div>
       </header>
       <p class="sr-only" id="note-selection-result" role="status" aria-live="polite"></p>
       <div id="folder-proposals" class="folder-proposals" aria-label="Folder suggestions" hidden></div>
-      <div class="note-selection-actions" id="note-selection-actions" role="toolbar" aria-label="Actions for selected notes" hidden>
-        <button id="note-selection-action-move" type="button">Move to Folder</button>
-        <button id="note-selection-action-new-folder" type="button">New Folder with Selection</button>
-        <button id="note-selection-action-archive" type="button">Move to Archive</button>
-        <button id="note-selection-action-select-all" type="button">Select All</button>
-      </div>
       <div class="note-list" id="note-list" role="group" aria-label="Notes"></div>
       <div class="list-message list-empty" id="list-message" role="status" aria-live="polite" hidden><span id="list-message-text"></span><button class="list-message-retry" id="list-message-retry" type="button" hidden>Try again</button></div>
     </section>
@@ -356,9 +355,9 @@
       </div>
       <div class="editor-empty" id="empty-state">
         <div class="editor-empty-stack">
-          <p class="editor-greeting" id="editor-greeting" hidden></p>
-          <span id="empty-state-copy">Choose a note to read it.</span>
-          <button id="empty-new-note-button" type="button" hidden>New note</button>
+          <h1 class="editor-greeting" id="editor-greeting" hidden></h1>
+          <p class="editor-empty-prompt" id="empty-state-copy">What’s on your mind today?</p>
+          <button id="empty-new-note-button" type="button" aria-label="New note" hidden>New Note <span aria-hidden="true">+</span></button>
         </div>
       </div>
 

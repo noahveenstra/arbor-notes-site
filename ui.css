@@ -105,11 +105,14 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 .list-header { position: relative; flex: 0 0 auto; padding: 25px 22px 8px; }
 .list-heading-row { display: flex; align-items: center; gap: 10px; }
 .list-heading-row h1 { flex: 1; min-width: 0; margin: 0; overflow: hidden; color: var(--label); font: 700 27px/1.35 var(--font-sans); letter-spacing: -0.035em; text-overflow: ellipsis; white-space: nowrap; }
-.list-sort-trigger { display: grid; width: 36px; height: 36px; flex: 0 0 auto; place-items: center; padding: 0; border: 0; border-radius: 8px; color: var(--secondary-label); background: transparent; cursor: pointer; }
-.list-sort-trigger:hover, .list-sort-trigger:focus-visible, .list-sort-trigger[aria-expanded="true"] { color: var(--label); background: var(--surface-control); }
+.list-sort-control { position: relative; z-index: 4; display: grid; width: 36px; height: 36px; flex: 0 0 auto; place-items: center; }
+.list-sort-trigger { display: grid; width: 36px; height: 36px; place-items: center; padding: 0; border: 0; border-radius: 8px; color: var(--secondary-label); background: transparent; cursor: pointer; }
+.list-sort-trigger:hover, .list-sort-trigger:focus-visible { color: var(--label); background: var(--surface-control); }
+.list-sort-trigger[aria-expanded="true"] { background: url("icons/sort-arrows-active.svg") center / 21px 20px no-repeat; }
 .list-sort-trigger:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-.list-sort-trigger svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.list-sort-menu { position: absolute; z-index: 12; top: calc(100% - 4px); right: 50px; display: grid; width: min(300px, calc(100vw - 28px)); gap: 3px; padding: 8px; border: 1px solid var(--separator); border-radius: 12px; background: var(--surface-elevated); box-shadow: 0 18px 48px #0008; }
+.list-sort-trigger[aria-expanded="true"] svg { visibility: hidden; }
+.list-sort-trigger svg { width: 21px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.list-sort-menu { position: absolute; z-index: 12; top: calc(100% + 8px); right: 0; display: grid; width: min(300px, calc(100vw - 28px)); gap: 2px; padding: 8px; border: 1px solid var(--separator); border-radius: 12px; background: var(--surface-elevated); box-shadow: 0 18px 48px #0008; }
 .list-sort-menu[hidden] { display: none; }
 .list-sort-menu button { display: flex; min-width: 0; min-height: 40px; align-items: center; justify-content: space-between; gap: 14px; padding: 0 10px; border: 0; border-radius: 7px; color: var(--secondary-label); background: transparent; text-align: left; font: 500 13px/1.25 var(--font-sans); cursor: pointer; }
 .list-sort-menu button:hover, .list-sort-menu button:focus-visible { background: var(--surface-control); outline: none; }
@@ -118,13 +121,7 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 .list-sort-menu button:not(.is-active) { color: var(--label); opacity: .75; }
 .list-sort-menu button svg { width: 18px; height: 18px; flex: 0 0 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; visibility: hidden; }
 .list-sort-menu button.is-active svg { visibility: visible; }
-.list-sort-menu button[data-sort-order="modified-newest"], .list-sort-menu button[data-sort-order="title-ascending"], .list-sort-menu button[data-sort-order="manual"] { margin-top: 7px; border-top: 1px solid var(--separator); border-radius: 0; padding-top: 7px; }
-.note-selection-actions { display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 14px 8px; }
-.note-selection-actions[hidden] { display: none; }
-.note-selection-actions button { min-height: 44px; padding: 0 12px; border: 1px solid var(--separator); border-radius: 8px; color: var(--label); background: var(--surface-control); font: 600 12px/1 var(--font-sans); cursor: pointer; }
-.note-selection-actions button:hover:not(:disabled) { background: var(--fill-selection); }
-.note-selection-actions button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.note-selection-actions button:disabled { opacity: .48; cursor: default; }
+.list-sort-divider { height: 1px; margin: 5px 8px; background: var(--separator); }
 .context-menu-item:disabled { opacity: .48; }
 .note-selection-confirm form { display: grid; gap: 14px; padding: 26px; }
 .note-selection-confirm h2 { margin: 0; font: 700 20px/1.3 var(--font-sans); }
@@ -176,7 +173,12 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 .note-row.is-selected:hover { background: var(--fill-selection); }
 .note-row[draggable="true"] { cursor: default; }
 .note-row.is-dragging { opacity: .42; }
-.note-row-title { display: block; overflow: hidden; margin-bottom: 5px; color: var(--label); font-size: 16px; font-weight: 700; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+.note-row-title { display: flex; min-width: 0; align-items: center; gap: 0; overflow: hidden; margin-bottom: 5px; color: var(--label); font-size: 16px; font-weight: 700; line-height: 1.3; white-space: nowrap; }
+.note-row-title.is-pinned { gap: 5px; }
+.note-row-pin-icon { display: inline-grid; width: 12px; height: 12px; flex: 0 0 12px; place-items: center; color: var(--system-blue); }
+.note-row-pin-icon[hidden] { display: none; }
+.note-row-pin-icon svg { display: block; width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.note-row-title-text { display: block; min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .note-row-date { white-space: nowrap; }
 .list-empty { margin: auto; padding: 26px; color: var(--muted); text-align: center; }
 .list-empty strong { display: block; margin-bottom: 7px; color: var(--ink); font-size: 16px; }
@@ -206,9 +208,14 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 
 .editor-panel { position: relative; display: flex; min-width: 0; height: 100%; flex-direction: column; margin: 0 0 0 0; overflow: hidden; border: 0; border-radius: 17px 17px 17px 17px; background: var(--paper); }
 .editor-empty { display: grid; height: 100%; place-items: center; color: var(--tertiary-label); font-size: 14px; }
-.editor-empty-stack { display: grid; justify-items: center; gap: 8px; max-width: 28rem; padding: 0 24px; text-align: center; }
-.editor-greeting { margin: 0; color: var(--tertiary-label); font-family: var(--font-mono); font-size: 13px; font-weight: 500; letter-spacing: -0.02em; line-height: 1.2; }
+.editor-empty-stack { display: grid; width: min(100%, 54rem); justify-items: center; gap: 16px; padding: 0 24px; text-align: center; }
+.editor-greeting { margin: 0; color: var(--label); font: 600 clamp(30px, 3.2vw, 46px)/1.12 var(--font-sans); letter-spacing: -0.035em; }
 .editor-greeting[hidden] { display: none; }
+.editor-empty-prompt { max-width: 100%; margin: 0; color: var(--secondary-label); font: 400 clamp(20px, 2.25vw, 32px)/1.28 var(--font-sans); letter-spacing: -0.025em; }
+#empty-new-note-button { display: inline-flex; min-height: 48px; align-items: center; justify-content: center; gap: 10px; margin-top: 5px; padding: 0 20px; border: 0; border-radius: 12px; color: #fff; background: var(--system-blue); box-shadow: 0 6px 18px color-mix(in srgb, var(--system-blue) 25%, transparent); font: 600 15px/1 var(--font-sans); cursor: pointer; transition: filter var(--motion-fade-duration) ease, transform var(--motion-fade-duration) ease; }
+#empty-new-note-button:hover { filter: brightness(1.08); transform: translateY(-1px); }
+#empty-new-note-button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
+#empty-new-note-button span { font-size: 20px; font-weight: 400; line-height: .8; }
 .editor-view { display: flex; height: 100%; min-height: 0; flex-direction: column; }
 .editor-empty { height: auto; min-height: 0; flex: 1 1 0; }
 .note-workspace.editor-view { min-height: 0; height: auto; flex: 1 1 0; }
@@ -234,12 +241,12 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 .note-tab-new { position: absolute; z-index: 3; top: 50%; right: var(--space-4); display: grid; width: 2.25rem; height: 2.25rem; place-items: center; padding: 0; transform: translateY(-50%); border: 0; border-radius: var(--radius-xl); color: var(--secondary-label); background: var(--list); cursor: default; }
 .note-tab-new:hover, .note-tab-new:focus-visible { color: var(--label); background: var(--surface-control); outline: none; }
 .note-tab-new svg { width: 1.125rem; height: 1.125rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
-.editor-date { transform: translateY(12px); color: var(--secondary-label); font-size: 14px; font-weight: 550; line-height: 1.4; text-align: center; cursor: default; }
+.editor-date { color: var(--secondary-label); font-size: 14px; font-weight: 550; line-height: 1.4; text-align: center; cursor: default; }
 .editor-date .editor-date-created { display: none; }
 .editor-sync-status { position: absolute; top: calc(100% + 2px); left: 50%; transform: translateX(-50%); font-size: 0.75rem; font-weight: 400; white-space: nowrap; }
 .editor-date:hover .editor-date-modified, .editor-date:focus-visible .editor-date-modified { display: none; }
 .editor-date:hover .editor-date-created, .editor-date:focus-visible .editor-date-created { display: inline; color: var(--secondary-label); }
-.editor-header > .note-location { position: absolute; top: 50%; left: 30px; width: min(42%, var(--note-body-width)); max-width: calc(100% - 200px); margin: 0; transform: translateY(-50%); }
+.editor-header > .note-location { position: absolute; top: 50%; left: 30px; width: min(42%, var(--note-body-width)); max-width: calc(50% - 130px); margin: 0; transform: translateY(-50%); }
 .note-header-actions { position: absolute; top: 50%; right: 16px; display: flex; gap: .25rem; transform: translateY(-50%); transition: right var(--about-drawer-motion); }
 .note-actions-button { display: grid; width: var(--about-toggle-size); height: var(--about-toggle-size); place-items: center; padding: 0; border: 0; border-radius: 8px; color: var(--secondary-label); background: transparent; cursor: pointer; }
 .note-actions-button:hover, .note-actions-button[aria-expanded="true"] { color: var(--label); background: var(--surface-control); }
@@ -257,6 +264,7 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 .note-location-current { min-width: 0; overflow: hidden; color: var(--label); font-weight: 600; text-overflow: ellipsis; }
 .note-location-separator { flex: 0 0 auto; color: var(--tertiary-label); }
 .arbor-shortcut-tooltip { position: fixed; z-index: 10000; max-width: min(280px, calc(100vw - 24px)); padding: 7px 9px; transform: translate(-50%, -100%); border: 1px solid var(--separator); border-radius: 7px; color: var(--label); background: var(--surface-editor); box-shadow: 0 8px 24px #0005; font: 500 12px/1.25 var(--font-sans); white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity 90ms ease; }
+.arbor-shortcut-tooltip.is-below { transform: translateX(-50%); }
 .arbor-shortcut-tooltip.is-visible { opacity: 1; }
 @media (pointer: coarse) { .arbor-shortcut-tooltip { display: none; } }
 .note-body { width: min(var(--note-body-width), 100%); min-height: 520px; margin: 0 auto; color: var(--label); font-size: var(--note-body-size); line-height: 1.42; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -803,7 +811,7 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 #note-pane.has-open-tabs .note-tab-strip { min-height: calc(3.25rem + var(--space-3)); margin-bottom: 16px; padding-top: var(--space-3); background: var(--list); }
 #note-pane.has-open-tabs .editor-header { margin: 0 var(--space-4); border-radius: var(--radius-xl) var(--radius-xl) 0 0; background: var(--paper); }
 #note-pane.has-open-tabs .editor-scroll { margin: 0 var(--space-4) var(--space-4); border-radius: 0 0 var(--radius-xl) var(--radius-xl); background: var(--paper); }
-#modified-at { display: block; max-width: calc(100% - 360px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transform: translateY(12px); }
+#modified-at { display: block; max-width: calc(50% - 90px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #back-to-list-button { display: none !important; }
 .draft-banner {
   display: flex;
@@ -846,12 +854,15 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 #rich-editor .editor-loading-excerpt { margin: 0; color: var(--label); font-size: 15px; overflow-wrap: anywhere; }
 #rich-editor .note-body { width: min(var(--note-body-width), 100%); margin: 0 auto; }
 #empty-state { min-height: 0; border: 0; border-radius: 0; background: transparent; }
-#note-list .note-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 2px; align-items: baseline; margin: 3px 0; padding: 11px 92px 10px 15px; border: 1px solid transparent; border-radius: 11px; }
+#note-list .note-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 2px; align-items: baseline; margin: 3px 0; padding: 11px 15px 10px; border: 1px solid transparent; border-radius: 11px; }
 #note-list .note-row:hover { background: var(--surface-control); box-shadow: none; }
 #note-list .note-row.is-selected, #note-list .note-row.is-selected:hover { border-color: transparent; background: var(--surface-editor); box-shadow: none; }
 #note-list .note-row.is-manual-drop-before, #note-list .note-row.is-manual-drop-before:hover { box-shadow: inset 0 2px var(--system-blue); }
 #note-list .note-row.is-manual-drop-after, #note-list .note-row.is-manual-drop-after:hover { box-shadow: inset 0 -2px var(--system-blue); }
 #note-list .note-row-title { margin-bottom: 2px; font-size: 14px; font-weight: 650; line-height: 1.35; }
+#note-list .note-row:is(:hover, :focus-within) .note-row-title { padding-right: 88px; }
+#note-list.is-note-selecting .note-row-title { padding-right: 44px; }
+#note-list.is-note-selecting .note-row:is(:hover, :focus-within) .note-row-title { padding-right: 88px; }
 #note-list .note-row-folder { min-width: 0; gap: 5px; margin: 0; font: 500 12px/1.25 var(--font-sans); }
 #note-list .note-row-folder svg { width: 13px; height: 11px; stroke-width: 1.25; stroke-linejoin: round; }
 .note-row-folder-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -863,14 +874,14 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
   #note-pane.has-open-tabs .editor-scroll { margin: 0 var(--space-2) var(--space-2); }
   #note-workspace .editor-header { min-height: calc(44px / var(--app-scale)); flex-basis: calc(44px / var(--app-scale)); padding: 6px 10px; }
   #back-to-list-button { display: inline-flex !important; align-items: center; justify-content: center; gap: 3px; min-width: calc(44px / var(--app-scale)); min-height: calc(44px / var(--app-scale)); padding: 0 8px; font-size: 14px; font-weight: 600; line-height: 1; }
-  .editor-header > .note-location { left: calc(58px / var(--app-scale)); width: calc(100% - 150px); max-width: none; }
-  #modified-at { max-width: calc(100% - 250px); transform: none; }
-  .note-header-actions { right: 12px; }
+  .editor-header > .note-location { left: calc(58px / var(--app-scale)); width: auto; max-width: calc(50% - 92px / var(--app-scale)); }
+  #modified-at { max-width: calc(50% - 85px / var(--app-scale)); }
+  .note-header-actions { right: calc(12px / var(--app-scale)); }
   #note-workspace .editor-scroll { padding: 8px 22px 30px; }
   #note-title, #rich-editor .note-body { width: 100%; }
 }
 @media (hover: none), (pointer: coarse) {
-  #note-list .note-row { padding-right: calc(15px + 92px / var(--app-scale)); }
+  #note-list .note-row-title { padding-right: calc(92px / var(--app-scale)); }
   .note-row-more-actions { right: calc(8px + 44px / var(--app-scale)); width: calc(44px / var(--app-scale)); height: calc(44px / var(--app-scale)); min-width: calc(44px / var(--app-scale)); min-height: calc(44px / var(--app-scale)); opacity: 1; pointer-events: auto; font-size: 22px; }
   .note-row-select { right: 4px; width: calc(44px / var(--app-scale)); height: calc(44px / var(--app-scale)); min-width: calc(44px / var(--app-scale)); min-height: calc(44px / var(--app-scale)); opacity: 1; pointer-events: auto; }
   #note-attach-button { min-width: 44px; min-height: 44px; }
@@ -1258,7 +1269,6 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
   }
   .folders-heading #new-folder-button { min-width: calc(var(--hit-touch) / var(--app-scale)); }
   .folder-row-container > .folder-row-more-actions { width: calc(44px / var(--app-scale)); min-width: calc(44px / var(--app-scale)); height: calc(44px / var(--app-scale)); min-height: calc(44px / var(--app-scale)); opacity: 1; pointer-events: auto; font-size: 22px; }
-  .note-selection-actions button { min-height: calc(44px / var(--app-scale)); }
   .all-notes, .all-notes-link, .folder-row, .settings-link, .sidebar-brand, .sidebar-collapse-button, .icon-button, .folders-heading button {
     min-height: var(--hit-touch);
     height: auto;
@@ -1364,6 +1374,7 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
   .app-frame.is-sidebar-collapsed .folders-heading button span { display: none; }
   .app-frame.is-sidebar-collapsed .folder-row.is-nested { width: 100%; margin-left: 0; }
   .app-frame.is-sidebar-collapsed .folder-row { padding-left: 0 !important; }
+  .app-frame.is-sidebar-collapsed #sidebar .folder-row-more-actions { display: none; }
   .app-frame.is-sidebar-collapsed .sidebar-brand img { transition: opacity var(--motion-fade-duration) ease; }
   .app-frame.is-sidebar-collapsed .sidebar-collapse-button {
     position: absolute;

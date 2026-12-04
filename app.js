@@ -2926,12 +2926,18 @@
   }
 
   function renderAccountGreeting() {
-    const text = displayNameTools ? displayNameTools.greetingText(accountDisplayName(), new Date()) : "";
+    const now = new Date();
+    const hour = now.getHours();
+    const phrase = displayNameTools?.greetingPhrase(hour) || (hour >= 5 && hour < 12 ? "Good morning" : hour >= 12 && hour < 17 ? "Good afternoon" : "Good evening");
+    const timeOfDay = phrase.replace(/^Good\s+/i, "");
+    const greeting = timeOfDay.charAt(0).toUpperCase() + timeOfDay.slice(1);
+    const emoji = hour >= 5 && hour < 12 ? "☕" : hour >= 12 && hour < 17 ? "☀️" : "🌙";
+    const name = accountDisplayName();
     const loading = Boolean(state.loadingRecords && !state.selectedRecordName);
     const emptyGreeting = $("editor-greeting");
     if (emptyGreeting) {
-      emptyGreeting.textContent = text;
-      emptyGreeting.hidden = loading || !text;
+      emptyGreeting.textContent = greeting + (name ? ", " + name : "") + "! " + emoji;
+      emptyGreeting.hidden = loading;
     }
   }
 
@@ -3155,7 +3161,7 @@
   }
 
   function noteDragContext(event) {
-    if (!Array.from(event.dataTransfer?.types || []).includes("text/arbor-note")) return null;
+    if (!noteRowDrag && !Array.from(event.dataTransfer?.types || []).includes("text/arbor-note")) return null;
     const recordName = noteRowDrag?.recordName || event.dataTransfer.getData("text/arbor-note");
     if (!recordName) return null;
     let draggedNames = noteRowDrag?.recordNames || [];
@@ -3692,8 +3698,7 @@
       let moving = [note.recordName];
       const selected = selection.active && selection.selectedIds.includes(note.recordName);
       if (selected) {
-        moving = orderedVisibleNotes().filter(item => selection.selectedIds.includes(item.recordName))
-          .map(item => item.recordName);
+        moving = selection.selectedIds.slice();
         event.dataTransfer.setData("text/arbor-note-selection", JSON.stringify(moving));
       }
       noteRowDrag = { recordName: note.recordName, recordNames: moving, selected: selected };
@@ -3769,6 +3774,15 @@
     const title = document.createElement("span");
     title.className = "note-card-title note-row-title";
     title.title = "Double-click to rename";
+    const pin = document.createElement("span");
+    pin.className = "note-row-pin-icon";
+    pin.setAttribute("aria-hidden", "true");
+    pin.innerHTML = '<svg viewBox="0 0 24 24"><path d="M8 7V4a4 4 0 0 1 8 0v3l2 2v2h-5v7l-1 2-1-2v-7H6V9z"/></svg>';
+    pin.hidden = !notePinVisibleInFolder(note, notePinIndex.get(note.recordName));
+    const titleText = document.createElement("span");
+    titleText.className = "note-row-title-text";
+    titleText.textContent = note.title || "Untitled";
+    title.append(pin, titleText);
     const preview = document.createElement("span");
     preview.className = "note-card-preview";
     const date = document.createElement("span");
@@ -3824,7 +3838,12 @@
 
   function updateNoteCard(card, note, dateField) {
     const title = card.querySelector(".note-row-title");
-    if (title.textContent !== note.title) title.textContent = note.title;
+    const titleText = title.querySelector(".note-row-title-text");
+    const titleValue = note.title || "Untitled";
+    if (titleText.textContent !== titleValue) titleText.textContent = titleValue;
+    const pinned = notePinVisibleInFolder(note, notePinIndex.get(note.recordName));
+    title.classList.toggle("is-pinned", pinned);
+    title.querySelector(".note-row-pin-icon").hidden = !pinned;
     card.setAttribute("aria-label", note.title || "Untitled");
     renderNotePreview(card.querySelector(".note-row-excerpt"), note);
     const date = card.querySelector(".note-row-date");
@@ -4203,18 +4222,7 @@
     state.noteSelectionSelectedIDs = new Set(selection.selectedIds);
     updateMoveFolderControl();
     const list = $("note-list");
-    const actionBar = $("note-selection-actions");
-    actionBar.hidden = !selection.active || Boolean(state.searchPage);
     list.classList.toggle("is-note-selecting", selection.active);
-    const canMutate = Boolean(state.database && !state.accountCacheSuspended && !state.showingArchive);
-    for (const id of ["note-selection-action-move", "note-selection-action-new-folder", "note-selection-action-archive"]) {
-      const button = $(id);
-      button.hidden = Boolean(state.showingArchive);
-      button.disabled = state.noteSelectionBusy || !selection.selectedIds.length || !canMutate;
-    }
-    const selectAll = $("note-selection-action-select-all");
-    selectAll.hidden = !scope.ids.length || selection.selectedIds.length === scope.ids.length;
-    selectAll.disabled = state.noteSelectionBusy || !scope.ids.length;
     if (!selection.active) state.noteSelectionResult = "";
     renderNoteSelectionResult();
   }
@@ -4783,7 +4791,7 @@
         emptyStateCopy.textContent = state.libraryLoadSlow
           ? (state.libraryLoadSlowMessage || (state.notes.length ? "Still checking iCloud for updates…" : "Still loading your notes from iCloud…"))
           : (state.notes.length ? "Refreshing your notes…" : "Loading your notes…");
-      } else emptyStateCopy.textContent = "Choose a note to read it.";
+      } else emptyStateCopy.textContent = "What’s on your mind today?";
     }
     const showingAllNotes = !frame.classList.contains("is-arbors-open") && !state.showingArchive && !state.showingUnfiled && state.selectedFolder === "";
     const unfiled = $("unfiled-notes-button");
@@ -17816,6 +17824,27 @@
     if (tooltip) tooltip.remove();
   }
 
+  function positionShortcutTooltip(button, tooltip) {
+    if (!button?.isConnected || !tooltip?.isConnected) return;
+    const rect = button.getBoundingClientRect();
+    const tipRect = tooltip.getBoundingClientRect();
+    const margin = 8;
+    const half = tipRect.width / 2;
+    const center = Math.min(Math.max(rect.left + rect.width / 2, margin + half), window.innerWidth - margin - half);
+    const aboveSpace = rect.top - margin;
+    const belowTop = rect.bottom + margin;
+    const belowSpace = window.innerHeight - rect.bottom - margin;
+    const aboveFits = aboveSpace >= tipRect.height + margin;
+    const belowFits = belowTop + tipRect.height <= window.innerHeight - margin;
+    const placeBelow = !aboveFits && (belowFits || belowSpace > aboveSpace);
+    const top = placeBelow
+      ? Math.min(belowTop, window.innerHeight - tipRect.height - margin)
+      : Math.max(tipRect.height + margin, rect.top - margin);
+    tooltip.classList.toggle("is-below", placeBelow);
+    tooltip.style.left = center + "px";
+    tooltip.style.top = top + "px";
+  }
+
   function showShortcutTooltip(button) {
     if (!button?.isConnected) return;
     const details = shortcutTooltipDetails(button);
@@ -17826,11 +17855,8 @@
     tooltip.className = "arbor-shortcut-tooltip";
     tooltip.setAttribute("role", "tooltip");
     tooltip.textContent = details.label + (details.shortcut ? "  " + details.shortcut : "");
-    document.body.appendChild(tooltip);
-    const rect = button.getBoundingClientRect();
-    const center = Math.min(Math.max(rect.left + rect.width / 2, 12), window.innerWidth - 12);
-    tooltip.style.left = center + "px";
-    tooltip.style.top = Math.max(8, rect.top - 8) + "px";
+    document.documentElement.appendChild(tooltip);
+    positionShortcutTooltip(button, tooltip);
     tooltip.classList.add("is-visible");
     button.setAttribute("aria-describedby", tooltip.id);
     shortcutTooltipButton = button;
@@ -17864,6 +17890,9 @@
       if (event.key === "Escape" && shortcutTooltipButton) hideShortcutTooltip();
     }, true);
     window.addEventListener("scroll", hideShortcutTooltip, true);
+    window.addEventListener("resize", function () {
+      if (shortcutTooltipButton) positionShortcutTooltip(shortcutTooltipButton, $("arbor-shortcut-tooltip"));
+    });
   }
 
   function shortcutPlatformIsApple() {
@@ -18863,22 +18892,6 @@
     $("new-folder-button").addEventListener("click", function (event) {
       createFolder(undefined, { fromKeyboard: event.detail === 0 });
     });
-    $("note-selection-action-move").addEventListener("click", function () {
-      openSelectedMovePicker(this);
-    });
-    $("note-selection-action-new-folder").addEventListener("click", function () {
-      if (!state.noteSelectionBusy) createFolderWithSelectedNotes();
-    });
-    $("note-selection-action-archive").addEventListener("click", function () {
-      if (!state.noteSelectionBusy) confirmDeleteSelectedNotes();
-    });
-    $("note-selection-action-select-all").addEventListener("click", function () {
-      if (state.noteSelectionBusy) return;
-      noteSelection.selectAll();
-      announceNoteSelection(true);
-      renderNoteSelectionControls(orderedVisibleNotes());
-      applyListCursor();
-    });
     $("context-select-note").addEventListener("click", function () {
       const name = state.actionMenuRecordName;
       closeNoteActions(true);
@@ -18907,7 +18920,8 @@
     // Sync can shrink the list and scroll a pressed row away from a stationary mouse.
     $("note-list").addEventListener("pointerdown", function (event) {
       const row = event.target.closest(".note-row");
-      if (row && !event.target.closest(".note-row-select, .note-row-more-actions") && event.pointerType === "mouse" && event.button === 0 && event.isTrusted) {
+      // Pointer capture on a draggable note can intercept the native drag gesture.
+      if (row && !row.draggable && !event.target.closest(".note-row-select, .note-row-more-actions") && event.pointerType === "mouse" && event.button === 0 && event.isTrusted) {
         row.setPointerCapture(event.pointerId);
       }
     });

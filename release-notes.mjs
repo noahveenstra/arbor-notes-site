@@ -1,6 +1,13 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.19";
+export const WEB_VERSION = "0.1.20";
 export const releaseNotes = [
+  {
+    version: "0.1.20", date: "2026-12-04",
+    New: ["Start with a time-of-day greeting and capture a thought with the New Note + button.",
+      "Pinned notes show a pin in the list, and dragging a selected note moves the full selection to a folder."],
+    Improved: ["Note selection actions now stay in the ⋯ menu and clear when the last note is deselected. Sorting, editor header alignment, and heading tooltips have been refined.",
+      "The collapsed sidebar hides folder menus, and note titles keep their full preview width until hover reveals actions."]
+  },
   {
     version: "0.1.19", date: "2026-12-04",
     New: ["Sort notes from the list header and select them with the row hover controls.",

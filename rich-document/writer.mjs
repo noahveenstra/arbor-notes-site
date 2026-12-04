@@ -2064,8 +2064,6 @@ var CloudKitEncryptedWebServices = class {
     if (typeof uploadURL !== "string" || !uploadURL || !(data instanceof Blob || data instanceof ArrayBuffer || ArrayBuffer.isView(data))) {
       throw new TypeError("An asset upload URL and file data are required.");
     }
-    // Use Apple's documented raw-byte upload with a CORS-safelisted type.
-    // An octet-stream header would require preflight on the signed URL.
     const bytes = data instanceof Blob ? data.slice() : data;
     const uploadHost = new URL(uploadURL).hostname;
     const request = {
@@ -2421,12 +2419,9 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
     const current = await read(id);
     const nextArchived = Boolean(archived);
     const validTime = Number.isSafeInteger(archivedAt) && Number.isFinite(new Date(archivedAt).getTime());
-    if (!revision || current?.revision !== revision || current.shared || current.archived === nextArchived ||
-        nextArchived && !validTime || !canWrite()) throw changedError(current);
+    if (!revision || current?.revision !== revision || current.shared || current.archived === nextArchived || nextArchived && !validTime || !canWrite()) throw changedError(current);
     if (!await validate2() || !canWrite()) throw changedError(current);
-    const path = !nextArchived && /^Archive\//iu.test(current.path || "")
-      ? current.path.replace(/^Archive\//iu, "")
-      : current.path;
+    const path = !nextArchived && /^Archive\//iu.test(current.path || "") ? current.path.replace(/^Archive\//iu, "") : current.path;
     const fields = { archivedAt: field("TIMESTAMP", nextArchived ? archivedAt : null) };
     if (path !== current.path) fields.relativePath = field("STRING", path);
     checkSession();
@@ -4614,13 +4609,20 @@ function changedSpan(before, after, segmenter) {
   return { start, end: before.length - suffix, replacement: after.slice(start, after.length - suffix) };
 }
 function mergeInlineText(base, local, remote, orderInsertions, overlapWinner) {
-  if (![base, local, remote].every((block) => block.runs?.length === 1)) return null;
-  const shell = (block) => JSON.stringify({ ...block, runs: [{ ...block.runs[0], text: "" }] });
-  if (shell(base) !== shell(local) || shell(base) !== shell(remote) || !Intl.Segmenter) return null;
+  if (!Intl.Segmenter) return null;
+  const uniform = (block) => {
+    if (!block.runs?.length) return null;
+    const run = { ...block.runs[0], text: "" };
+    const style = JSON.stringify(run);
+    if (block.runs.some((part) => JSON.stringify({ ...part, text: "" }) !== style)) return null;
+    return { text: block.runs.map((part) => part.text).join(""), shell: JSON.stringify({ ...block, runs: [run] }) };
+  };
+  const [original, ours, theirs] = [base, local, remote].map(uniform);
+  if (!original || !ours || !theirs || original.shell !== ours.shell || original.shell !== theirs.shell) return null;
   const segmenter = new Intl.Segmenter("und", { granularity: "grapheme" });
-  const before = base.runs[0].text;
-  const left = changedSpan(before, local.runs[0].text, segmenter);
-  const right = changedSpan(before, remote.runs[0].text, segmenter);
+  const before = original.text;
+  const left = changedSpan(before, ours.text, segmenter);
+  const right = changedSpan(before, theirs.text, segmenter);
   if (orderInsertions && left.start === left.end && right.start === right.end && left.start === right.start) {
     const text5 = before.slice(0, left.start) + right.replacement + left.replacement + before.slice(left.end);
     return { ...base, runs: [{ ...base.runs[0], text: text5 }] };

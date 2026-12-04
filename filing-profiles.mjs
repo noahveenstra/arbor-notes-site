@@ -38,7 +38,7 @@ export function folderProfiles(library, feedback, cache = new Map()) {
     const explicit = ["manual","keep"].includes(signal?.disposition);
     if (!folder || e.accountId !== account || !explicit) continue;
     const key = JSON.stringify([account,e.id,e.revision,e.folderId]);
-    const terms = cache.get(key) || subjectTerms(e.title + " " + e.text);
+    const terms = cache.get(key) || e.organization?.subjects || subjectTerms(e.title + " " + e.text);
     cache.set(key,terms);
     kept.add(key);
     entries.push(e);
@@ -61,7 +61,7 @@ export function adaptiveMatch(library, note, profiles) {
   const input = { ...library, evidence:profiles.evidence, note };
   const result = matchExistingFolder(input);
   if (result.status !== "matched") return result;
-  const terms = new Set(subjectTerms(note.title + " " + note.body));
+  const terms = new Set(note.organization?.subjects || subjectTerms(note.title + " " + note.body));
   const veto = profiles.feedback.some(f => f.folderId === result.folderId && f.disposition === "undo" &&
     f.terms.filter(t => terms.has(t)).length >= 2);
   return veto ? {status:"abstain",folderId:null,reason:"previously-corrected",rankedCandidates:result.rankedCandidates} : result;

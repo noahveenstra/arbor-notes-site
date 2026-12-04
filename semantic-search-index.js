@@ -1,10 +1,14 @@
+import { LOCAL_MODEL_ID, MODEL_REVISION, loadWordPieceVocab, countWordPieces } from "./recall-tokenizer.mjs";
+import {encodeRecallViews,recallWorkerRequest,releaseRecallWorker} from "./recall-views.mjs";
+import { organizationFingerprint } from "./organization-features.mjs";
+import { knownFilingImport } from "./filing-eligibility.mjs";
+import { describeNote, descriptorText, passageInput, PROJECTION_VERSION } from "./note-intelligence.mjs";
 import { SEMANTIC_VECTOR_DATABASE } from "./account-cache.js?v=arb-178-beta";
 import { createPassageAnchor } from "./passage-anchor.js?v=arb-161-verify-1";
-import { rankRecallPassages, recallQueryCues } from "./recall-ranking.mjs?v=arb-158-hybrid-ranking";
+import { RECALL_RANKING, rankRecallPassages, rankSourcePassages, recallQueryCues } from "./recall-ranking.mjs?v=arb-158-hybrid-ranking";
 
 export const MODEL_ID = "Xenova/gte-small";
-export const MODEL_REVISION = "5927d1727bb12db490052a1b33265ad78058de08";
-export const LOCAL_MODEL_ID = "gte-small@" + MODEL_REVISION;
+export { LOCAL_MODEL_ID, MODEL_REVISION, recallTokenizer } from "./recall-tokenizer.mjs";
 export const CHUNKER_VERSION = "sentence-list-32w-stride26-max32-even-editor-body-v3";
 export const QUERY_PREFIX = "";
 export const EMBEDDING_DIMENSION = 384;
@@ -21,7 +25,11 @@ const DATABASE_NAME = SEMANTIC_VECTOR_DATABASE;
 const STORE_NAME = "note-vectors";
 const BODY_CHARACTER_LIMIT = 30000;
 const memoryVectors = new Map();
+let evidenceEpoch = 0, evidenceSnapshot = new Map(), evidenceReady;
+
 let databasePromise;
+const activePrefixes = new Map();
+const activePreparations = new Map();
 let generation = 0;
 let prunedCorpusSignature = "";
 let lastCacheStats = { vector_cache_hits: 0, note_vectors_embedded: 0, vector_cache_writes: 0 };
@@ -50,7 +58,13 @@ export async function resetSemanticIndex(options) {
 // copy and connection after the worker has been idle. This releases the
 // per-note float arrays without requiring the user to download or re-embed.
 export async function releaseSemanticMemory() {
+  releaseRecallWorker();
+  evidenceSnapshot.clear();
+  evidenceReady = null;
+  evidenceEpoch++;
   memoryVectors.clear();
+  activePrefixes.clear();
+  activePreparations.clear();
   prunedCorpusSignature = "";
   lastCacheStats = { vector_cache_hits: 0, note_vectors_embedded: 0, vector_cache_writes: 0 };
   const opening = databasePromise;
@@ -119,12 +133,19 @@ function validVector(vector) {
 function usableVectorRecord(record) {
   return Boolean(record && record.status === "indexed" && record.modelCacheKey === MODEL_CACHE_KEY &&
     Array.isArray(record.vectors) && Array.isArray(record.passages) && validVector(record.wholeNoteVector) &&
-    record.vectors.length === record.passages.length && record.vectors.length &&
+    record.vectors.length === record.passages.length && (record.vectors.length || record.artifacts) &&
     record.vectors.every(validVector));
 }
 
+export function currentNoteArtifacts(accountScope, noteId, revision) {
+  const prefix = activePrefixes.get(accountScope);
+  const record = prefix && memoryVectors.get(prefix + noteId);
+  return record && revision && record.sourceRevision === revision ? record.artifacts : null;
+}
+
 function validVectorRecord(record, document) {
-  if (!usableVectorRecord(record)) return false;
+  if (!usableVectorRecord(record) || (record.recipe || "") !== (document.recipe || "")) return false;
+  if (document.requireViews && !record.recallViews && !(record.recallRetryAfter > Date.now())) return false;
   if (document.sourceRevision) return record.sourceRevision === document.sourceRevision;
   return Boolean(document.signature && record.signature === document.signature);
 }
@@ -133,6 +154,7 @@ function rememberReusableInputs(document, record) {
   if (usableVectorRecord(record) && record.key === document.key &&
       Array.isArray(record.inputHashes) && record.inputHashes.length === record.vectors.length + 1) {
     document.previousVectors = record;
+    document.previousViews = record.recallViews;
   }
 }
 
@@ -142,19 +164,21 @@ function validSkipRecord(record, document) {
   return Boolean(document.signature && record.signature === document.signature);
 }
 
-async function readVectors(documents, database, startedIn) {
+async function readVectors(documents, database, current) {
   const vectors = new Map();
   const ranges = new Map();
+  const artifacts = new Map();
   const wholeNoteVectors = new Map();
   const missing = [];
   const skipped = [];
-  const result = { vectors, ranges, wholeNoteVectors, missing, skipped };
+  const result = { vectors, ranges, artifacts, wholeNoteVectors, missing, skipped };
   const unread = [];
   documents.forEach(function (document) {
     const memory = memoryVectors.get(document.key);
     if (validVectorRecord(memory, document)) {
       vectors.set(document.note.id, memory.vectors);
       ranges.set(document.note.id, memory.passages);
+      artifacts.set(document.note.id, memory.artifacts);
       wholeNoteVectors.set(document.note.id, memory.wholeNoteVector);
     } else if (validSkipRecord(memory, document)) skipped.push(memory);
     else {
@@ -172,13 +196,14 @@ async function readVectors(documents, database, startedIn) {
       const records = await Promise.all(reads);
       await completed;
       // A completed read can outlive sign-out and the old database connection.
-      if (startedIn !== generation) return result;
+      if (!current()) return result;
       unread.forEach(function (entry, index) {
         const cached = records[index];
         if (validVectorRecord(cached, entry)) {
           memoryVectors.set(entry.key, cached);
           vectors.set(entry.note.id, cached.vectors);
           ranges.set(entry.note.id, cached.passages);
+          artifacts.set(entry.note.id, cached.artifacts);
           wholeNoteVectors.set(entry.note.id, cached.wholeNoteVector);
         } else if (validSkipRecord(cached, entry)) {
           memoryVectors.set(entry.key, cached);
@@ -199,6 +224,15 @@ async function readVectors(documents, database, startedIn) {
 async function pruneVectors(database, liveKeys, accountPrefix) {
   for (const key of memoryVectors.keys()) {
     if (key.startsWith(accountPrefix) && !liveKeys.has(key)) memoryVectors.delete(key);
+  }
+  for (const record of evidenceSnapshot.values()) {
+    if (!record.key.startsWith(accountPrefix) || !liveKeys.has(record.key)) {
+      releaseRecallWorker();
+      evidenceSnapshot.clear();
+      evidenceReady = null;
+      evidenceEpoch++;
+      break;
+    }
   }
   if (!database) return;
   const signature = accountPrefix + "\u0001" + Array.from(liveKeys).sort().join("\u0000");
@@ -239,112 +273,6 @@ export function contentFor(note) {
   return passagesFor(note).map(function (passage) { return passage.text; });
 }
 
-let wordPieceVocabPromise;
-
-function loadWordPieceVocab() {
-  if (wordPieceVocabPromise) return wordPieceVocabPromise;
-  const url = new URL("./models/" + LOCAL_MODEL_ID + "/tokenizer.json", import.meta.url);
-  wordPieceVocabPromise = readTokenizerText(url).then(function (text) {
-    return new Set(Object.keys(JSON.parse(text).model.vocab));
-  }).catch(function (error) {
-    wordPieceVocabPromise = undefined;
-    throw error;
-  });
-  return wordPieceVocabPromise;
-}
-
-async function readTokenizerText(url) {
-  if (url.protocol === "file:") {
-    const fs = await import("node:fs/promises");
-    return fs.readFile(url, "utf8");
-  }
-  const response = await fetch(url.href);
-  if (!response.ok) throw new Error("The on-device tokenizer could not be read from Arbor");
-  return response.text();
-}
-
-function isBertControl(code) {
-  if (code === 0x09 || code === 0x0a || code === 0x0d) return false;
-  return /\p{C}/u.test(String.fromCodePoint(code));
-}
-
-function isBertWhitespace(code) {
-  if (code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d) return true;
-  return /\p{Zs}/u.test(String.fromCodePoint(code));
-}
-
-function isBertPunctuation(char) {
-  const code = char.codePointAt(0);
-  if ((code >= 33 && code <= 47) || (code >= 58 && code <= 64) || (code >= 91 && code <= 96) || (code >= 123 && code <= 126)) return true;
-  return /\p{P}/u.test(char);
-}
-
-function isChineseChar(code) {
-  return (code >= 0x4E00 && code <= 0x9FFF)
-    || (code >= 0x3400 && code <= 0x4DBF)
-    || (code >= 0x20000 && code <= 0x2A6DF)
-    || (code >= 0x2A700 && code <= 0x2B73F)
-    || (code >= 0x2B740 && code <= 0x2B81F)
-    || (code >= 0x2B820 && code <= 0x2CEAF)
-    || (code >= 0xF900 && code <= 0xFAFF)
-    || (code >= 0x2F800 && code <= 0x2FA1F);
-}
-
-function normalizeBertText(text) {
-  let cleaned = "";
-  for (const char of text) {
-    const code = char.codePointAt(0);
-    if (code === 0 || code === 0xFFFD || isBertControl(code)) continue;
-    if (isBertWhitespace(code)) { cleaned += " "; continue; }
-    if (isChineseChar(code)) { cleaned += " " + char + " "; continue; }
-    cleaned += char;
-  }
-  return cleaned.toLowerCase().normalize("NFD").replace(/\p{M}+/gu, "");
-}
-
-function basicBertTokens(text) {
-  const words = normalizeBertText(text).split(/\s+/).filter(Boolean);
-  const tokens = [];
-  words.forEach(function (word) {
-    let current = "";
-    for (const char of word) {
-      if (isBertPunctuation(char)) {
-        if (current) tokens.push(current);
-        tokens.push(char);
-        current = "";
-      } else current += char;
-    }
-    if (current) tokens.push(current);
-  });
-  return tokens;
-}
-
-function wordPieceTokens(word, vocab) {
-  if ([...word].length > 100) return ["[UNK]"];
-  const chars = [...word];
-  const pieces = [];
-  let start = 0;
-  while (start < chars.length) {
-    let end = chars.length;
-    let found = "";
-    while (start < end) {
-      const piece = (start === 0 ? "" : "##") + chars.slice(start, end).join("");
-      if (vocab.has(piece)) { found = piece; break; }
-      end -= 1;
-    }
-    if (!found) return ["[UNK]"];
-    pieces.push(found);
-    start = end;
-  }
-  return pieces;
-}
-
-function countWordPieces(text, vocab) {
-  return basicBertTokens(text).reduce(function (count, word) {
-    return count + wordPieceTokens(word, vocab).length;
-  }, 0);
-}
-
 export function wholeNoteSource(note) {
   const title = String(note && note.title || "").trim();
   const sourceBody = String(note && (note.indexedBody == null ? note.body || "" : note.indexedBody) || "").slice(0, BODY_CHARACTER_LIMIT);
@@ -379,9 +307,33 @@ function embedTextsFor(document) {
 }
 
 async function fillDocument(document) {
-  document.passages = passagesFor(document.note);
-  document.chunks = document.passages.map(function (passage) { return passage.text; });
-  document.wholeNoteText = await wholeNoteTextFor(document.note);
+  const mode = document.representation;
+  const note = document.note;
+  const imported = mode && (note.filingKind === "native" || note.filingKind === "markdown") && knownFilingImport(document.filingAccount, note.id);
+  const record = mode ? describeNote(note, {includeFilingSource:true, imported}) : null;
+  document.artifacts = record;
+  if (record) {
+    const raw = document.note.body;
+    const revision = await fingerprint(raw);
+    record.sourceHash = revision;
+    record.encoder = LOCAL_MODEL_ID;
+    record.organization.fingerprint = await organizationFingerprint(record.organizationTitle,record.organizationSource);
+    delete record.organizationTitle;
+    delete record.organizationSource;
+    for (const p of record.passages) p.passageId = revision.slice(0,20) + ":" + p.start + ":" + p.end;
+  }
+  if (record && mode !== "descriptor") {
+    // Every passage keeps its source record. Bound per-note model work using
+    // the deployed vector budget; exact lookup covers the full authored body.
+    const rows = record.passages;
+    const selected = rows.length <= 31 ? rows : Array.from({length:31}, (_, i) => rows[Math.round(i*(rows.length-1)/30)]);
+    document.passages = selected.map(p => ({start:p.start, end:p.end}));
+    document.chunks = selected.map(p => passageInput(record,p));
+  } else {
+    document.passages = passagesFor(document.note);
+    document.chunks = document.passages.map(p => p.text);
+  }
+  document.wholeNoteText = record && mode !== "passage" ? descriptorText(record) : await wholeNoteTextFor(document.note);
   const payload = { cacheKey: MODEL_CACHE_KEY, chunks: document.chunks, wholeNote: document.wholeNoteText };
   if (document.sourceRevision) payload.sourceRevision = document.sourceRevision;
   document.signature = await fingerprint(JSON.stringify(payload));
@@ -502,9 +454,11 @@ function limitedNotes(notes) {
     const body = String(note.body || "");
     return {
       id: note.id,
+      filingKind:note.filingKind, filingRaw:note.filingRaw, filingPath:note.filingPath,
+      sourceBlocks: note.sourceBlocks, filingText:note.filingText, authoredTitle: note.authoredTitle, complete: note.complete,
       title: note.title,
       body: body,
-      updatedAt: Number(note.updatedAt || 0),
+      createdAt: Number(note.createdAt || 0), updatedAt: Number(note.updatedAt || 0),
       sourceRevision: String(note.sourceRevision || "")
     };
   });
@@ -514,34 +468,46 @@ export async function prepareSemanticQuery(query, notes) {
   const options = arguments.length > 2 && arguments[2] || {};
   const startedIn = generation;
   const documents = limitedNotes(notes).map(function (note) {
-    return { note: note, sourceRevision: note.sourceRevision, passages: null, chunks: null, signature: "" };
+    return { representation: options.representation, filingAccount:options.filingAccount, note: note, sourceRevision: note.sourceRevision, passages: null, chunks: null, signature: "" };
   });
   const accountScope = String(options.accountScope || "local-preview");
+  const ticket = {};
+  activePreparations.set(accountScope,ticket);
+  const current = () => startedIn === generation && activePreparations.get(accountScope) === ticket;
   const accountDigest = await fingerprint(accountScope);
+  const supportsViews = typeof window !== "undefined" && typeof Worker === "function" && options.representation === "combined";
+  // The corpus-relative confidence gate compares the first, third and tenth
+  // nearest sources. For a smaller library use the existing absolute GTE gate.
+  const useViews = supportsViews && documents.filter(d=>d.note.complete !== false).length >= 10;
+  const recipe = options.representation ? PROJECTION_VERSION + "-" + options.representation + (supportsViews ? "-local-recall-views-v1" : "") : "";
   const accountPrefix = MODEL_CACHE_KEY + ":" + accountDigest + ":";
-  documents.forEach(function (document) { document.key = accountPrefix + String(document.note.id || ""); });
+  if (startedIn === generation && options.representation === "combined") activePrefixes.set(accountScope,accountPrefix);
+  documents.forEach(function (document) { document.key = accountPrefix + String(document.note.id || ""); document.recipe = recipe; document.requireViews = useViews; });
 
   // Older callers without a source revision still get content-keyed reuse.
   // The web app supplies modifiedAt plus its local edit generation so stable
   // notes can skip both chunking and hashing on warm searches.
   for (const document of documents) {
-    if (document.sourceRevision) continue;
+    if (document.sourceRevision || document.note.complete === false) continue;
     await fillDocument(document);
   }
   const database = await openDatabase();
-  if (startedIn !== generation) {
+  if (!current()) {
     // The account changed while this search was being prepared. Use nothing from it.
-    if (database) { try { database.close(); } catch (_) {} }
     return { stale: true, generation: startedIn, queryText: "", documents: [], missing: [], vectors: new Map(), passages: [], indexedCount: 0, totalCount: 0, remainingCount: 0 };
   }
-  const liveKeys = new Set(documents.map(function (document) { return document.key; }));
+  const liveKeys = new Set(documents.filter(document => document.note.complete !== false).map(document => document.key));
   await pruneVectors(database, liveKeys, accountPrefix);
-  const eligibleDocuments = options.indexOnly ? documents.filter(function (document) {
-    return document.note.body.trim().length > 0;
-  }) : documents;
-  const cached = await readVectors(eligibleDocuments, database, startedIn);
+  const eligibleDocuments = documents.filter(function (document) {
+    if (document.note.complete === false) return false;
+    return !options.indexOnly || document.note.complete === true || Boolean(document.note.body.trim());
+  });
+  const cached = await readVectors(eligibleDocuments, database, current);
   documents.forEach(function (document) {
-    if (cached.vectors.has(document.note.id)) document.passages = cached.ranges.get(document.note.id);
+    if (cached.vectors.has(document.note.id)) {
+      document.passages = cached.ranges.get(document.note.id);
+      document.artifacts = cached.artifacts.get(document.note.id);
+    }
   });
   const priorityIds = new Map((Array.isArray(options.priorityNoteIds) ? options.priorityNoteIds : []).map(function (id, index) { return [String(id), index]; }));
   const pending = cached.missing.slice().sort(function (left, right) {
@@ -559,7 +525,7 @@ export async function prepareSemanticQuery(query, notes) {
   const initialPassageLimit = Math.min(MAX_INDEX_BATCH_PASSAGES, Math.max(1, Number(options.batchPassages) || MAX_INDEX_BATCH_PASSAGES));
   const preferred = pending.filter(function (document) { return priorityIds.has(String(document.note.id)); });
   const background = pending.filter(function (document) { return !priorityIds.has(String(document.note.id)); });
-  const preferredLimit = Math.min(preferred.length, Math.floor(initialNoteLimit / 2));
+  const preferredLimit = Math.min(preferred.length, Math.max(initialNoteLimit - background.length, Math.floor(initialNoteLimit / 2)));
   const candidates = preferred.slice(0, preferredLimit);
   const spreadSlots = Math.min(initialNoteLimit - candidates.length, background.length);
   for (let index = 0; index < spreadSlots; index += 1) {
@@ -568,6 +534,9 @@ export async function prepareSemanticQuery(query, notes) {
     if (candidate && !candidates.includes(candidate)) candidates.push(candidate);
   }
   for (const document of candidates) {
+    // Serve a partially indexed library before spending time on another
+    // background batch. remainingCount schedules that work after the answer.
+    if (options.deferIndexing && useViews && cached.vectors.size) break;
     if (batch.length >= initialNoteLimit) break;
     if (!document.passages) await fillDocument(document);
     const embedLength = embedTextsFor(document).length;
@@ -588,10 +557,11 @@ export async function prepareSemanticQuery(query, notes) {
     passageCount += document.pendingInputs.length;
   }
 
-  if (startedIn !== generation) return { stale: true, generation: startedIn, queryText: "", documents: [], missing: [], vectors: new Map(), passages: [], indexedCount: 0, totalCount: 0, remainingCount: 0, skippedCount: 0 };
+  if (!current()) return { stale: true, generation: startedIn, queryText: "", documents: [], missing: [], vectors: new Map(), passages: [], indexedCount: 0, totalCount: 0, remainingCount: 0, skippedCount: 0 };
   try {
     await saveVectors(database, newSkipped);
-    if (startedIn !== generation) return { stale: true, generation: startedIn, queryText: "", documents: [], missing: [], vectors: new Map(), passages: [], indexedCount: 0, totalCount: 0, remainingCount: 0, skippedCount: 0 };
+    if (!current()) return { stale: true, generation: startedIn, queryText: "", documents: [], missing: [], vectors: new Map(), passages: [], indexedCount: 0, totalCount: 0, remainingCount: 0, skippedCount: 0 };
+    if (!current()) return { stale: true, documents: [], missing: [], passages: [] };
     newSkipped.forEach(function (entry) { memoryVectors.set(entry.key, entry); });
   } catch (error) { console.warn("Local semantic-index skip status could not be saved.", error); }
 
@@ -601,11 +571,11 @@ export async function prepareSemanticQuery(query, notes) {
     note_vectors_embedded: batch.filter(function (entry) { return entry.pendingInputs.length > 0; }).length,
     vector_cache_writes: 0
   };
-  const cues = options.rankPassages ? recallQueryCues(query) : null;
+  const cues = options.rankPassages ? recallQueryCues(query,options.rankVersion) : null;
   return {
-    generation: startedIn,
+    generation: startedIn, current, useViews, explicitQuery:Boolean(options.deferIndexing),
     queryText: QUERY_PREFIX + String(query || ""),
-    cues: cues,
+    cues: cues, rankVersion:options.rankVersion, trace:options.trace,
     queryTexts: cues?.map(function (cue) { return QUERY_PREFIX + cue; }),
     exactIDs: priorityIds,
     documents: documents,
@@ -626,17 +596,87 @@ export function prepareSemanticIndex(notes, options = {}) {
 
 const emptyCoverage = () => ({ indexed: 0, total: 0, remaining: 0, skipped: 0 });
 
+// Hash the actual encoder inputs. Formatting-only edits and untouched passages
+// reuse their existing vectors even when surrounding source offsets move.
+async function supplementalViews(entries) {
+  const work=[], pending=new Map();
+  for(const entry of entries) {
+    const title=entry.artifacts.title;
+    const visible = new Map(entry.artifacts.passages.map(p=>[p.start+":"+p.end,p.text]));
+    const body=entry.passages.map(p=>visible.get(p.start+":"+p.end) ?? entry.note.body.slice(p.start,p.end));
+    const texts=[title,title+"\n"+body.join("\n\n"),...entry.chunks,...body];
+    const hashes=await Promise.all(texts.map(fingerprint));
+    const previous=entry.previousViews;
+    const saved=new Map(previous?.hashes.map((key,i)=>[key,previous.vectors[i]]) || []);
+    for(let i=0;i<texts.length;i++)if(!saved.has(hashes[i]))pending.set(hashes[i],texts[i]);
+    work.push({hashes,saved});
+  }
+  const newlyEncoded=await encodeRecallViews([...pending.values()]);
+  let i=0;
+  for(const key of pending.keys())pending.set(key,newlyEncoded[i++]);
+  return work.map(({hashes,saved})=>({hashes,vectors:hashes.map(key=>saved.get(key)||pending.get(key))}));
+}
+
+function evidenceRecord(document, record) {
+  const ranges = record.passages, vectors = record.recallViews.vectors;
+  const sourceHeadings = new Map(record.artifacts.passages.map(source => [source.start + ":" + source.end, source.heading]));
+  const passages = ranges.map((range, index) => ({
+    range,
+    text: document.note.body.slice(range.start, range.end),
+    heading: sourceHeadings.get(range.start + ":" + range.end),
+    views: { p: vectors[2 + index], bare: vectors[2 + ranges.length + index] }
+  }));
+  return {
+    id: document.note.id, title: record.artifacts.title, createdAt: document.note.createdAt,
+    editedAt: document.note.updatedAt, body: passages.map(p => p.text).join("\n\n"),
+    sourceRevision: document.sourceRevision, views: { title: vectors[0], whole: vectors[1] }, passages
+  };
+}
+
+function ensureEvidenceCorpus(prepared) {
+  const next=new Map(),changed=[];
+  for(const document of prepared.documents) {
+    if(document.note.complete === false) continue;
+    const record=memoryVectors.get(document.key);
+    if(!record?.recallViews||!record.passages.length||!validVectorRecord(record,document)) continue;
+    next.set(document.note.id,record);
+    if(evidenceSnapshot.get(document.note.id)!==record)changed.push(evidenceRecord(document,record));
+  }
+  if(!next.size) return null;
+  // During idle indexing, publish a growing set in batches. An explicit new
+  // query, a changed source, or the final batch always uses the latest snapshot.
+  const added = next.size-evidenceSnapshot.size;
+  const batchGrowing = !prepared.explicitQuery && prepared.remainingCount>0 && evidenceReady &&
+    added>0 && added===changed.length && changed.every(note=>!evidenceSnapshot.has(note.id)) &&
+    added<Math.min(64,Math.max(4,Math.ceil(evidenceSnapshot.size/3)));
+  if(!batchGrowing && (changed.length||next.size!==evidenceSnapshot.size||!evidenceReady)){
+    const epoch=++evidenceEpoch;
+    evidenceSnapshot=next;
+    evidenceReady=recallWorkerRequest({type:"sync",epoch,ids:[...next.keys()],changed}).catch(error=>{
+      if(evidenceEpoch===epoch){evidenceReady=null;evidenceSnapshot.clear();}
+      throw error;
+    });
+  }
+  return {ready:evidenceReady,epoch:evidenceEpoch,count:evidenceSnapshot.size};
+}
+
 async function persistSemanticVectors(prepared, rows) {
-  if (prepared.stale || prepared.generation !== generation) return null;
+  if (prepared.stale || prepared.current?.() === false || prepared.generation !== generation) return null;
   if (!Array.isArray(rows) || rows.length !== prepared.passages.length) {
     throw new Error("Semantic embedding count did not match the chunks sent to the worker");
   }
   verifyDimension(rows);
   const writes = [];
+  let views=[];
+  if(prepared.useViews && prepared.missing.length){
+    try { views=await supplementalViews(prepared.missing); }
+    catch(error){ console.warn("Supplemental local Recall model unavailable.",error); }
+    if(prepared.current?.()===false || prepared.generation!==generation) return null;
+  }
   const writeEntries = [];
   let vectorOffset = 0;
   if (!prepared.wholeNoteVectors) prepared.wholeNoteVectors = new Map();
-  prepared.missing.forEach(function (entry) {
+  prepared.missing.forEach(function (entry,index) {
     const embedded = entry.reusedVectors.map(function (vector) { return vector || rows[vectorOffset++]; });
     const wholeNoteVector = embedded[0];
     const passageVectors = embedded.slice(1);
@@ -646,6 +686,8 @@ async function persistSemanticVectors(prepared, rows) {
       sourceRevision: entry.sourceRevision,
       modelCacheKey: MODEL_CACHE_KEY,
       status: "indexed",
+      recipe: entry.recipe, artifacts: entry.artifacts, recallViews:views[index],
+      recallRetryAfter: prepared.useViews && !views[index] ? Date.now()+60_000 : undefined,
       vectors: passageVectors,
       wholeNoteVector: wholeNoteVector,
       inputHashes: entry.inputHashes,
@@ -654,16 +696,16 @@ async function persistSemanticVectors(prepared, rows) {
     writeEntries.push({ entry: entry, record: record, vectors: passageVectors, wholeNoteVector: wholeNoteVector });
     writes.push(record);
   });
-  if (prepared.generation !== generation) return null;
+  if (prepared.current?.() === false || prepared.generation !== generation) return null;
   try {
     const database = await openDatabase();
-    if (prepared.generation !== generation) return null;
+    if (prepared.current?.() === false || prepared.generation !== generation) return null;
     await saveVectors(database, writes);
     lastCacheStats.vector_cache_writes = writes.length;
   } catch (error) { console.warn("Local semantic-vector cache could not be saved.", error); }
   // A sign-out/account reset may happen while IndexedDB commits. Never restore
   // old-account vectors into memory or expose scores after that generation ends.
-  if (prepared.generation !== generation) return null;
+  if (prepared.current?.() === false || prepared.generation !== generation) return null;
   writeEntries.forEach(function (written) {
     prepared.vectors.set(written.entry.note.id, written.vectors);
     prepared.wholeNoteVectors.set(written.entry.note.id, written.wholeNoteVector);
@@ -682,13 +724,19 @@ async function persistSemanticVectors(prepared, rows) {
 export async function completeSemanticIndex(prepared, rows) {
   if (!prepared) throw new Error("Missing semantic index preparation");
   const coverage = await persistSemanticVectors(prepared, rows);
+  if(coverage && prepared.useViews && coverage.remaining===0) {
+    const snapshot=ensureEvidenceCorpus(prepared);
+    if(snapshot)await snapshot.ready.catch(error=>console.warn("Recall evidence unavailable.",error));
+  }
   return coverage ? { coverage } : { stale: true, coverage: emptyCoverage() };
 }
 
-function bestBodyCandidates(prepared, queryVector) {
+function bestBodyCandidates(prepared, queryVector, all = false) {
   return prepared.documents.flatMap(function (document) {
     const vectors = prepared.vectors.get(document.note.id);
     if (!vectors || !document.passages) return [];
+    const options = [];
+    const noteScore = all ? vectorSimilarity(queryVector, prepared.wholeNoteVectors.get(document.note.id)) : 0;
     let score = -Infinity;
     let range = null;
     vectors.forEach(function (vector, index) {
@@ -696,19 +744,57 @@ function bestBodyCandidates(prepared, queryVector) {
       if (!Number.isInteger(passage?.start) || !Number.isInteger(passage?.end) ||
           passage.start < 0 || passage.end <= passage.start || passage.end > document.note.body.length) return;
       const similarity = vectorSimilarity(queryVector, vector);
+      if (all) options.push({id:document.note.id, title:document.note.authoredTitle ?? document.note.title, sourceRevision:document.sourceRevision, createdAt:document.note.createdAt, editedAt:document.note.updatedAt,
+        range:passage, text:document.note.body.slice(passage.start,passage.end), score:similarity, noteScore});
+      if (!all && prepared.rankVersion === 2 && similarity >= RECALL_RANKING.floor) {
+        options.push({range:passage,score:similarity});
+      }
       if (similarity > score) { score = similarity; range = passage; }
     });
+    if (all) return options;
     if (!range) return [];
-    return [{id: document.note.id, title: document.note.title,
+    const additionalRanges = options.filter(row => row.range.end <= range.start || row.range.start >= range.end)
+      .sort((a,b) => b.score-a.score).slice(0,2).map(row => row.range);
+    return [{id: document.note.id, title: document.note.title, additionalRanges,
       sourceRevision: document.sourceRevision, score: score, range: range,
       text: document.note.body.slice(range.start, range.end)}];
   });
 }
 
+// Once all usable source views are cached, the evidence ranker uses its own
+// query encoders. Run the GTE control only if those views cannot answer.
+async function evidenceResult(prepared,coverage) {
+  if(prepared.rankVersion!==2 || !prepared.cues || !prepared.useViews) return null;
+  const snapshot=ensureEvidenceCorpus(prepared);
+  if(!snapshot) return null;
+  const hasAllSources = snapshot.count >= prepared.documents.filter(d=>d.passages?.length && d.note.complete!==false).length;
+  if(!coverage.remaining && !hasAllSources) return null;
+  const current=()=>prepared.current?.()!==false && prepared.generation===generation && snapshot.epoch===evidenceEpoch;
+  const stale=()=>({stale:true,results:[],queryVectors:null,coverage:emptyCoverage()});
+  try {
+    await snapshot.ready;
+    if(!current()) return stale();
+    const response=await recallWorkerRequest({type:"rank",epoch:snapshot.epoch,query:true,texts:prepared.cues,
+      fullQuery:prepared.queryText,exactIDs:[...prepared.exactIDs.keys()],trace:Boolean(prepared.trace)});
+    if(!current()) return stale();
+    for(const stage of response.stages) prepared.trace?.(stage);
+    const results=response.rows.map(r=>({id:r.id,score:r.score,sourceRevision:r.sourceRevision,winningChunkRange:r.range, additionalRanges:r.additionalRanges}));
+    return {results,queryVectors:null,coverage:{...coverage,evidenceIndexed:snapshot.count}};
+  } catch(error) {
+    console.warn("Local Recall evidence unavailable.",error);
+    return null;
+  }
+}
+
+export function queryIndexedEvidence(prepared) {
+  if(prepared.stale || prepared.missing.length || prepared.remainingCount || prepared.current?.()===false) return null;
+  return evidenceResult(prepared,{indexed:prepared.indexedCount,total:prepared.totalCount,remaining:0,skipped:prepared.skippedCount});
+}
+
 export async function completeSemanticQuery(prepared, rows, { deferPassageAnchors = false } = {}) {
   if (!prepared) throw new Error("Missing semantic search preparation");
   const stale = () => ({ stale: true, results: [], queryVector: null, coverage: emptyCoverage() });
-  if (prepared.stale || prepared.generation !== generation) return stale();
+  if (prepared.stale || prepared.current?.() === false || prepared.generation !== generation) return stale();
   const queryCount = prepared.queryTexts?.length || 1;
   if (!Array.isArray(rows) || rows.length !== queryCount + prepared.passages.length) {
     throw new Error("Semantic embedding count did not match the chunks sent to the worker");
@@ -719,10 +805,15 @@ export async function completeSemanticQuery(prepared, rows, { deferPassageAnchor
   if (!coverage || prepared.generation !== generation) return stale();
 
   if (prepared.cues) {
-    const candidates = queryVectors.map(function (vector) { return bestBodyCandidates(prepared, vector); });
-    const ranked = rankRecallPassages(prepared.cues, candidates, prepared.exactIDs);
+    const evidence=await evidenceResult(prepared,coverage);
+    if(evidence) return {...evidence,queryVectors};
+    if(prepared.current?.()===false || prepared.generation!==generation) return stale();
+    const relativeRanking=prepared.rankVersion===2 && (prepared.useViews || prepared.totalCount>=10);
+    const candidates=queryVectors.map(vector=>bestBodyCandidates(prepared,vector,prepared.rankVersion===2));
+    const ranked=relativeRanking ? rankSourcePassages(prepared.cues,candidates,prepared.exactIDs,prepared.trace,prepared.queryText)
+      : rankRecallPassages(prepared.cues,candidates,prepared.exactIDs,undefined,prepared.rankVersion===2 ? prepared.queryText : "");
     const results = ranked.map(function (row) {
-      return {id: row.id, score: row.score, sourceRevision: row.sourceRevision, winningChunkRange: row.range};
+      return {id: row.id, score: row.score, sourceRevision: row.sourceRevision, winningChunkRange: row.range, additionalRanges:row.additionalRanges};
     });
     return {results: results, queryVectors: queryVectors, coverage: coverage};
   }
@@ -770,7 +861,7 @@ export async function completeSemanticQuery(prepared, rows, { deferPassageAnchor
         });
       } catch (_) {}
     }
-    if (prepared.generation !== generation) return null;
+    if (prepared.current?.() === false || prepared.generation !== generation) return null;
     return {
       id: document.note.id,
       score: score,

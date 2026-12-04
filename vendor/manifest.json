@@ -425,6 +425,46 @@
       "path": "models/gte-small@5927d1727bb12db490052a1b33265ad78058de08/vocab.txt",
       "bytes": 231508,
       "sha384": "7yYjTFUssjIHpL7SN2oG7s8dCe0AAYUZdV3w5XVRwuVbyX4Yd7ACngiwzr3GWwyC"
+    },
+    {
+      "path": "models/static-retrieval-mrl-en-v1@f60985c706f192d45d218078e49e5a8b6f15283a/LICENSE.txt",
+      "bytes": 11358,
+      "sha384": "II9e1ieUDl5AxyiVq3/FflTua1Sr0kMJ25e6imG7rXg7SiAsA2VemsvEqVsLqM7/"
+    },
+    {
+      "path": "models/static-retrieval-mrl-en-v1@f60985c706f192d45d218078e49e5a8b6f15283a/embeddings.q8",
+      "bytes": 31376616,
+      "sha384": "erRmcJxA/d+F7eAJP1xIZHTH6E3RDpPskf2jv8X0lDBYatRetGmiUDk8ctFW9YX9"
+    },
+    {
+      "path": "models/e5-small-v2@02af79985278377e65c724a76275707cb0333c70/config.json",
+      "bytes": 598,
+      "sha384": "B5sbIxEvWSONTHRBSF/y8M0WVlbNa7P7ECjUH79PXt935fmHEFLowSqSxsfG7LD2"
+    },
+    {
+      "path": "models/e5-small-v2@02af79985278377e65c724a76275707cb0333c70/onnx/model_quantized.onnx",
+      "bytes": 34014367,
+      "sha384": "EtUIFiO2jjWJlDIh3MHajiiOa4PJnfjJGtLEZ6vj3LziIv5DG/gdPhXMaujVWZRc"
+    },
+    {
+      "path": "models/e5-small-v2@02af79985278377e65c724a76275707cb0333c70/tokenizer.json",
+      "bytes": 711396,
+      "sha384": "Ob2gdYuB0Qk+GxaRHHnnaVTRs4aFr0c4C9nFv7LJ+1umD4lZ00Jry2TgO3Yx3Ipr"
+    },
+    {
+      "path": "models/e5-small-v2@02af79985278377e65c724a76275707cb0333c70/tokenizer_config.json",
+      "bytes": 366,
+      "sha384": "s2OUOywvuyq3/mr/XkhConOHUtTmss1QXx1hmqRsNXREg3PYA5zH1p2vSYbXAYVH"
+    },
+    {
+      "path": "models/e5-small-v2@02af79985278377e65c724a76275707cb0333c70/LICENSE.txt",
+      "bytes": 1104,
+      "sha384": "Ybokm3yn7HXLOdr0MEX3vKOb8wHJD3+MhbhDe8RMFYueACMUAQgYg6lYiwe6GJRu"
+    },
+    {
+      "path": "models/static-retrieval-mrl-en-v1@f60985c706f192d45d218078e49e5a8b6f15283a/prefix-128.q8",
+      "bytes": 4028904,
+      "sha384": "Cgm6r8zs3A/ILMYJsGN7iRy2uPA1fY8T8TGTXoK8slvg3TC9weaQGq80W3RcW7GQ"
     }
   ],
   "fonts": {

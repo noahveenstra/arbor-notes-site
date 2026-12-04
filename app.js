@@ -21,6 +21,7 @@
   const keyboardShortcutSync = window.ArborKeyboardShortcutSync;
   const { lexicalSearchNotes: searchLexically, createLexicalIndex } = window.ArborSearchLogic;
   const lexicalIndex = createLexicalIndex();
+  let firstPassModule, firstPassWarmScope;
   const launchLibrary = window.ArborLaunchLibrary;
   let attachmentModule, richAttachments;
   let richLibrary, richReady, richOwner, activeRichNote, readRichDocument, richInputProblem;
@@ -30,6 +31,7 @@
   const notePinBusyNames = new Set();
   let manualFolderOrders = new Map(), manualFolderOrderTags = new Map(), manualFolderOrderSyncSignature = "", manualFolderOrderRefreshPromise = null,
     manualFolderOrderWritePromise = Promise.resolve(), manualFolderOrderAccount = "", folderOrderDrag = null, noteRowDrag = null, noteDragPreviewElement = null;
+  let folderLabelClickTimer = 0;
   const config = window.ARBOR_CLOUDKIT_CONFIG || { demoMode: false };
   const EDITOR_DIVIDER_MARKER = "────────────";
   const previewMode = new URLSearchParams(window.location.search).get("preview");
@@ -303,6 +305,7 @@
     semanticLoadingQuery: "",
     semanticErrorQuery: "",
     semanticProgress: null,
+    semanticCorpusReady: false,
     semanticQueryVectors: null,
     semanticScores: new Map(),
     semanticPassages: new Map(),
@@ -400,6 +403,7 @@
   let noteListTransitionGeneration = 0;
   let activeNoteListTransition = null;
   let noteOpenRequest = 0;
+  const pendingRichOpens = new Map();
   let folderActionPath = "";
   let folderActionInvoker = null;
   let folderActionFromKeyboard = false;
@@ -608,6 +612,8 @@
   }
 
   function stopSemanticWorker() {
+    firstPassModule?.releaseFirstPass();
+    state.semanticCorpusReady=false;
     cancelSemanticWorkerIdleUnload();
     cancelSemanticPreparationTimer();
     state.semanticPreparationNeeded = false;
@@ -699,6 +705,7 @@
     manualFolderOrderWritePromise = Promise.resolve();
     manualFolderOrderAccount = "";
     folderOrderDrag = null;
+    window.clearTimeout(folderLabelClickTimer);
     noteRowDrag = null;
     notePinIndex = new Map();
     notePinAccount = "";
@@ -1595,9 +1602,11 @@
   function setConnection(text, connected) {
     const label = $("settings-connection-label");
     const line = $("settings-connection-line");
-    if (label) label.textContent = text;
-    if (line) line.classList.toggle("is-connected", Boolean(connected));
-    announceStatus(text);
+    const online = Boolean(connected);
+    const changed = label?.textContent !== text || line?.classList.contains("is-connected") !== online;
+    if (label && label.textContent !== text) label.textContent = text;
+    if (line) line.classList.toggle("is-connected", online);
+    if (changed) announceStatus(text);
   }
 
   function fadeSwapText(element, text) {
@@ -2425,6 +2434,11 @@
     const prefix = importReceiptPrefix + encodeURIComponent(accountId) + ".";
     const receipts = () => localFilingReceipts(localStorage, accountId, library.prefix);
     return { accountId, appleId, current, database, zoneID, native, richStore, richLibrary: library, receipts, feedback, markers, sharedPlacements, manualOrders, manualFolders, reorderManualNoteIds, profileCache:filingProfileCache.terms,
+      organizationFor(id,revision) {
+        const note = richLibrary?.current() && richLibrary.notes.get(id) || state.notes.find(note => note.recordName === id);
+        if (!note || revision !== (note.revision || note.record?.recordChangeTag)) return null;
+        return semanticIndexModule?.currentNoteArtifacts(appleId,id,semanticSourceRevision(note))?.organization;
+      },
       adaptiveEnabled: config.adaptiveFilingEnabled === true,
       cleanName: cleanFolderName,
       async ownsFolder(folder, op) {
@@ -3826,7 +3840,6 @@
         openFolderContextMenu(folder.path, bounds.left, bounds.bottom, more);
       });
 
-      let labelClickTimer = 0;
       let lastPointerType = "";
       let touchPress = null;
       let suppressTouchClick = false;
@@ -3836,9 +3849,11 @@
         touchPress = null;
       }
       function openFolderRow() {
-        if (!row.isConnected) return;
-        state.noteSelectionNavigationRevision += 1;
+        const session = state.accountSession;
+        const navigation = ++state.noteSelectionNavigationRevision;
         flushSave().finally(function () {
+          if (session !== state.accountSession || navigation !== state.noteSelectionNavigationRevision ||
+            !state.folders.some(item => item.path === folder.path)) return;
           state.showingArchive = false;
           state.selectedFolder = folder.path;
           if (!state.preferences.tabsEnabled) {
@@ -3873,15 +3888,21 @@
         event.stopImmediatePropagation();
       }, true);
       row.addEventListener("click", function (event) {
+        window.clearTimeout(folderLabelClickTimer);
         if (!event.target.closest(".folder-row-label") || event.detail === 0 || lastPointerType === "touch") { openFolderRow(); return; }
-        window.clearTimeout(labelClickTimer);
         if (event.detail > 1) return;
-        labelClickTimer = window.setTimeout(openFolderRow, 500);
+        const session = state.accountSession;
+        const navigation = state.noteSelectionNavigationRevision;
+        // Sync and manual-order updates replace folder rows while the app waits
+        // to distinguish a single click from a double-click rename.
+        folderLabelClickTimer = window.setTimeout(function () {
+          if (session === state.accountSession && navigation === state.noteSelectionNavigationRevision) openFolderRow();
+        }, 500);
       });
       row.addEventListener("dblclick", function (event) {
         if (!event.target.closest(".folder-row-label") || lastPointerType === "touch") return;
         event.preventDefault();
-        window.clearTimeout(labelClickTimer);
+        window.clearTimeout(folderLabelClickTimer);
         if (row.isConnected) void renameFolder(folder.path, false);
       });
       row.addEventListener("contextmenu", function (event) {
@@ -4381,7 +4402,7 @@
         const notes = allLibraryNotes();
         const note = notes.find(item => item.recordName === movedRecordName);
         const position = saved.order.indexOf(movedRecordName) + 1;
-        $("app-status").textContent = moveAnnouncement || ("Moved " + (note?.title || "note") + " to position " + position + " of " + saved.order.length + ".");
+        announceStatus(moveAnnouncement || ("Moved " + (note?.title || "note") + " to position " + position + " of " + saved.order.length + "."));
       }
       renderNotes();
     }).catch(error => {
@@ -4425,7 +4446,7 @@
     const direction = delta < 0 ? "earlier" : "later";
     const announcement = context.moving.length > 1
       ? "Moved " + context.moving.length + " selected notes " + direction + "."
-      : "Moved " + (context.note.title || "note") + " " + direction + ".";
+      : undefined;
     void import("./manual-note-order.mjs").then(module => {
       if (state.preferences.noteSortOrder !== "manual") return;
       return persistManualOrder(context.folderId, module.reorderManualNoteIds(context.order, Array.from(movingSet), beforeId), recordName, announcement);
@@ -5918,7 +5939,7 @@
     state.noteHistory = window.ArborNoteHistory.save(localStorage, state.noteHistoryAccountKey, state.noteHistory);
   }
 
-  const BROWSER_NAVIGATION_STATE_KEYS = ["arborNavigationSession", "arborNavigationEntry", "arborNavigationIndex", "arborNoteVisit", "arborSearchVisit", "view"];
+  const BROWSER_NAVIGATION_STATE_KEYS = ["arborNavigationSession", "arborNavigationEntry", "arborNavigationIndex", "arborNoteVisit", "arborSearchVisit", "arborsBetaVisit", "view"];
 
   function browserHistoryState() {
     const current = window.history.state;
@@ -5953,6 +5974,15 @@
 
   function ensureBrowserNavigationSession() {
     if (!state.browserNavigationSession) beginBrowserNavigationSession(state.noteHistoryAccountKey || "");
+  }
+
+  function pushArborsBrowserVisit(visitId) {
+    ensureBrowserNavigationSession();
+    state.browserNavigationIndex += 1;
+    for (const [key, visit] of state.browserNoteVisits) {
+      if (visit.browserIndex >= state.browserNavigationIndex) state.browserNoteVisits.delete(key);
+    }
+    window.history.pushState(makeBrowserNavigationState("arbors", { arborsBetaVisit: visitId }), "");
   }
 
   function trackCurrentBrowserNoteVisit(recordName, historyIndex) {
@@ -6487,6 +6517,10 @@
     const loaded = noteBodyLoaded(note);
     return {
       id: note.recordName,
+      filingKind:note.rich ? "rich" : state.nativeSchema ? "native" : "markdown",
+      filingRaw:loaded && !note.rich ? note.body : undefined, filingPath:note.path,
+      complete:loaded, sourceBlocks:note.sourceBlocks, filingText:note.filingText,
+      authoredTitle:note.rich ? note.sourceBlocks?.find(b => !b.attachment && b.text.trim())?.text.slice(0,180) || "" : state.nativeSchema ? fieldValue(note.record,"userTitle") || "" : note.title === "Untitled" ? "" : note.title,
       title: note.title,
       body: launchLibrary ? launchLibrary.searchBody(note, loaded) : (loaded ? (note.editorBody || note.body || "") : ""),
       folder: note.folderPath || "",
@@ -6497,7 +6531,7 @@
   }
 
   function searchCorpus() {
-    return allLibraryNotes().filter(note => note.rich || !isArchived(note.record)).map(searchableDocument);
+    return allLibraryNotes().filter(note => isActiveSearchNote(note.recordName)).map(searchableDocument);
   }
 
   function refreshLexicalIndex(changedNoteID) {
@@ -6616,7 +6650,7 @@
     const modifiedAt = note.modifiedAt instanceof Date ? note.modifiedAt.getTime() : Number(note.updatedAt || 0);
     const recordChangeTag = String(note.record && note.record.recordChangeTag || "");
     const contentFingerprint = String(fieldValue(note.record, "contentFingerprint") || "");
-    return modifiedAt + ":" + recordChangeTag + ":" + contentFingerprint + ":" + String(note.semanticRevision || 0);
+    return String(note.revision || "") + ":" + modifiedAt + ":" + recordChangeTag + ":" + contentFingerprint + ":" + String(note.semanticRevision || 0);
   }
 
   function meaningfulSearchTerms(query) {
@@ -6656,11 +6690,26 @@
       const range = window.ArborPassageAnchor.findLexicalPassageRange(note.body, query);
       return Object.assign({}, note, { _passageCandidate: range ? { body: note.body, range: range } : null });
     });
-    if (lexical.length === limit || state.semanticSearchQuery !== normalized) return lexical;
+    if (richLibrary?.current() && lexical.length < limit) {
+      const shown = new Set(lexical.map(note => note.id));
+      for (const note of allLibraryNotes()) {
+        if (!note.rich || shown.has(note.recordName) || !isActiveSearchNote(note.recordName)) continue;
+        const file = note.searchFiles?.find(file => file.label?.toLocaleLowerCase().includes(normalized));
+        if (file) lexical.push({...searchableDocument(note),_file:file});
+        if (lexical.length === limit) break;
+      }
+    }
+    if (lexical.length === limit) return lexical;
+    const request = state.semanticCurrentRequest;
+    const preliminary = request?.normalized === normalized && request.firstPass &&
+      (state.semanticSearchQuery !== normalized || state.semanticProgress?.remaining)
+      ? request.firstPass : [];
+    const ready = state.semanticSearchQuery === normalized;
+    if (!ready && !preliminary.length) return lexical;
     const corpus = searchCorpus();
     const byId = new Map(corpus.map(function (note) { return [note.id, note]; }));
     const exactIds = new Set(lexical.map(function (note) { return note.id; }));
-    const semantic = Array.from(state.semanticPassages.keys()).map(function (id) {
+    const semantic = (ready ? Array.from(state.semanticPassages.keys()) : []).map(function (id) {
       return byId.get(id);
     }).filter(function (note) {
       return note && !exactIds.has(note.id) && state.semanticResultRevisions.get(String(note.id)) === note.sourceRevision;
@@ -6668,13 +6717,34 @@
       const range = state.semanticPassages.get(note.id);
       const validRange = range && range.start >= 0 && range.end > range.start && range.end <= note.body.length;
       const candidate = validRange ? { body: note.body, range: range, excerpt: note.body.slice(range.start, range.end) } : null;
-      return Object.assign({}, note, { _passageCandidate: candidate, _related: true });
+      const additional = (range?.additionalRanges || []).filter(extra => candidate && Number.isInteger(extra.start) &&
+        Number.isInteger(extra.end) && extra.start >= 0 && extra.end <= note.body.length && extra.end > extra.start &&
+        (extra.end <= range.start || extra.start >= range.end)).map(extra => ({
+          body:note.body, range:{...extra,chunkerVersion:range.chunkerVersion,matchProvenance:"semantic"},
+          excerpt:note.body.slice(extra.start,extra.end)
+        }));
+      return Object.assign({}, note, { _passageCandidate:candidate, _additionalCandidates:additional, _related:true });
     });
+    const shown = new Set(semantic.map(note => note.id));
+    for (const candidate of preliminary) {
+      const note = byId.get(candidate.id), range = candidate.range;
+      if (!note || note.complete === false || exactIds.has(note.id) || shown.has(note.id) ||
+          note.sourceRevision !== candidate.sourceRevision || range.end > note.body.length) continue;
+      semantic.push({...note, _related:true, _passageCandidate:{body:note.body, range, excerpt:note.body.slice(range.start,range.end)}});
+    }
     return lexical.concat(semantic).slice(0, limit);
   }
 
   function runSemanticSearch(request) {
     if (!semanticSearchIsCurrent(request)) return;
+    if (request.firstPassStarted && !request.firstPassFinished && !request.waitedForFirstPass) {
+      request.waitedForFirstPass=true;
+      // Give the bounded first pass the foreground while a cold attention
+      // model would compete for CPU. A slow resource cannot block full Recall.
+      Promise.race([request.firstPassTask, new Promise(resolve=>setTimeout(resolve,350))])
+        .then(()=>runSemanticSearch(request));
+      return;
+    }
     if (state.semanticWorkerUnavailable) {
       state.semanticLoadingQuery = ""; state.semanticErrorQuery = request.normalized;
       rerenderActiveSearch();
@@ -6713,7 +6783,7 @@
     }, 250);
   }
 
-  function scheduleSemanticSearch(query) {
+  function scheduleSemanticSearch(query, submitted = false) {
     const text = String(query || "").trim();
     const normalized = text.toLocaleLowerCase();
     if (normalized.length < 2) {
@@ -6727,7 +6797,11 @@
       scheduleSemanticPreparation();
       return;
     }
-    if (normalized === state.semanticRequestedQuery) return;
+    if (normalized === state.semanticRequestedQuery) {
+      if (submitted && state.semanticCurrentRequest && !state.semanticCurrentRequest.firstPassStarted) state.semanticCurrentRequest.firstPassTask=startFirstPass(state.semanticCurrentRequest);
+      return;
+    }
+    const partiallyIndexed = !state.semanticCorpusReady;
     cancelSemanticPreparationTimer();
     state.semanticRequestedQuery = normalized; state.semanticSearchQuery = ""; state.semanticErrorQuery = ""; state.semanticScores = new Map();
     state.semanticPassages = new Map();
@@ -6737,15 +6811,35 @@
     const request = {
       id: ++state.semanticRequestId,
       query: text,
+      partiallyIndexed,
       normalized: normalized,
       accountScope: state.connectionUserID || (state.demo ? "sample-preview" : "signed-out"),
       accountSession: state.accountSession,
       priorityNoteIds: lexicalSearchNotes(text).slice(0, 12).map(function (note) { return note.id; })
     };
     state.semanticCurrentRequest = request;
+    if (submitted) request.firstPassTask=startFirstPass(request);
     window.clearTimeout(state.semanticTimer);
     window.clearTimeout(state.semanticIndexTimer);
-    state.semanticTimer = window.setTimeout(function () { runSemanticSearch(request); }, 110);
+    state.semanticTimer = window.setTimeout(function () { runSemanticSearch(request); }, submitted ? 0 : 110);
+  }
+
+  async function startFirstPass(request) {
+    if (!request?.partiallyIndexed || request.firstPassStarted || request.priorityNoteIds.length) return;
+    request.firstPassStarted = true;
+    const current = () => semanticSearchIsCurrent(request) &&
+      (state.semanticSearchQuery !== request.normalized || state.semanticProgress?.remaining > 0);
+    try {
+      const module=await loadFirstPass();
+      if (!current()) return;
+      const result=await module.quickRecall(request.query, searchCorpus(), current);
+      if (!current() || !result) return;
+      request.firstPass=result.rows;
+      request.quickCoverage={checked:result.checked, wordsOnly:result.wordsOnly};
+      rerenderActiveSearch();
+    } catch (error) {
+      console.warn("Early passage search unavailable.", error);
+    } finally { request.firstPassFinished=true; }
   }
 
   function semanticSearchIsCurrent(request) {
@@ -6789,15 +6883,15 @@
     if (!state.semanticProgress) return "";
     const progress = state.semanticProgress;
     const skipped = progress.skipped ? " " + progress.skipped + " notes exceeded the passage limit." : "";
-    if (progress.remaining > 0) return "Related results from " + progress.indexed + " of " + progress.total + " indexed notes; " + (state.semanticErrorQuery === state.semanticRequestedQuery ? "indexing paused." : "indexing continues.") + skipped;
+    if (progress.remaining > 0) return "Related results from " + (progress.evidenceIndexed ?? progress.indexed) + " of " + progress.total + " indexed notes; " + (state.semanticErrorQuery === state.semanticRequestedQuery ? "indexing paused." : "indexing continues.") + skipped;
     if (progress.skipped > 0) return "Related results from " + progress.indexed + " of " + progress.total + " indexed notes; " + progress.skipped + " notes exceeded the passage limit.";
     return "Related results checked across all " + progress.total + " notes.";
   }
 
-  let semanticIndexPromise;
+  let semanticIndexPromise, semanticIndexModule;
 
   function loadSemanticIndex() {
-    if (!semanticIndexPromise) semanticIndexPromise = import("./semantic-search-index.js?v=arb-158-hybrid-ranking");
+    if (!semanticIndexPromise) semanticIndexPromise = import("./semantic-search-index.js?v=arb-158-hybrid-ranking").then(module => semanticIndexModule = module);
     return semanticIndexPromise;
   }
 
@@ -6826,6 +6920,7 @@
   }
 
   function pauseSemanticWorkerForHiddenTab() {
+    firstPassModule?.releaseFirstPass();
     cancelSemanticPreparationTimer();
     window.clearTimeout(state.semanticIndexTimer);
     if (!state.semanticWorker && !state.semanticWorkerBusy && !state.semanticLoadingQuery && !(state.semanticProgress && state.semanticProgress.remaining)) return;
@@ -6879,7 +6974,19 @@
   }
 
   function requestSemanticPreparation() {
+    state.semanticCorpusReady=false;
+    firstPassModule?.refreshQuickCorpus(searchCorpus);
     state.semanticPreparationNeeded = true;
+    const scope=state.demo ? "sample-preview" : state.connectionUserID;
+    if(scope && scope!==firstPassWarmScope && canPrepareSemanticIndex() && state.notes.length+(richLibrary?.notes.size || 0)>=10) {
+      firstPassWarmScope=scope;
+      const session=state.accountSession;
+      const prime=()=>loadFirstPass().then(module=>{
+        if(session===state.accountSession && !document.hidden && !state.accountCacheSuspended) module.preloadFirstPass();
+      }).catch(()=>{});
+      if(window.requestIdleCallback) window.requestIdleCallback(prime,{timeout:150});
+      else window.setTimeout(prime,0);
+    }
     scheduleSemanticPreparation();
   }
 
@@ -6925,11 +7032,13 @@
       const index = await loadSemanticIndex();
       if (!semanticPreparationIsCurrent(request)) return;
       const prepared = await index.prepareSemanticIndex(searchCorpus(), {
-        accountScope: request.accountScope,
+        representation:"combined",
+        accountScope: request.accountScope, filingAccount:browserLibraryOwner(),
         batchNotes: SEMANTIC_FIRST_ANSWER_NOTES,
         batchPassages: SEMANTIC_FIRST_ANSWER_PASSAGES
       });
       if (!semanticPreparationIsCurrent(request)) return;
+      if(!prepared.stale && !prepared.missing.length && !prepared.remainingCount && !state.semanticPreparationNeeded) state.semanticCorpusReady=true;
       if (prepared.stale || !prepared.missing.length || state.semanticLoadingQuery) {
         state.semanticPreparationNeeded ||= !prepared.stale &&
           Boolean(prepared.remainingCount || prepared.missing.length);
@@ -6957,8 +7066,15 @@
     try {
       const index = await loadSemanticIndex();
       if (!semanticPreparationIsCurrent(request)) return;
+      if (!semanticCorpusMatches(prepared)) {
+        state.semanticPreparationNeeded = true;
+        releaseSemanticWorker();
+        sendPendingSemanticSearch();
+        return;
+      }
       const result = await index.completeSemanticIndex(prepared, rows);
       if (!semanticPreparationIsCurrent(request)) return;
+      if(!result.stale && !state.semanticPreparationNeeded) state.semanticCorpusReady=result.coverage.remaining===0;
       state.semanticPreparationNeeded ||= !result.stale && result.coverage.remaining > 0;
       releaseSemanticWorker();
       sendPendingSemanticSearch();
@@ -6967,10 +7083,16 @@
     }
   }
 
-  async function finishSemanticResult(request, prepared, rows) {
+  async function finishSemanticResult(request, prepared, rows, cached) {
     try {
       const index = await loadSemanticIndex();
-      const completion = await index.completeSemanticQuery(prepared, rows, { deferPassageAnchors: true });
+      if (!semanticSearchIsCurrent(request) || !semanticCorpusMatches(prepared)) {
+        releaseSemanticWorker();
+        if (semanticSearchIsCurrent(request)) state.semanticPendingRequest = request;
+        sendPendingSemanticSearch();
+        return;
+      }
+      const completion = cached || await index.completeSemanticQuery(prepared, rows, { deferPassageAnchors: true });
       releaseSemanticWorker();
       if (semanticSearchIsCurrent(request) && !completion.stale && !semanticCorpusMatches(prepared)) {
         state.semanticQueryVectors = null;
@@ -6983,6 +7105,7 @@
         for (const result of results) {
           if (result.winningChunkRange) state.semanticPassages.set(result.id, {
             ...result.winningChunkRange,
+            additionalRanges:result.additionalRanges,
             matchProvenance: "semantic",
             chunkerVersion: index.CHUNKER_VERSION
           });
@@ -6992,6 +7115,7 @@
           if (state.semanticPendingNoteIds.has(String(result.id))) state.semanticPendingNoteIds.delete(String(result.id));
         });
         state.semanticProgress = completion.coverage;
+        state.semanticCorpusReady=completion.coverage.remaining===0;
         state.semanticSearchQuery = request.normalized;
         state.semanticLoadingQuery = completion.coverage.remaining ? request.normalized : "";
         state.semanticErrorQuery = "";
@@ -7025,14 +7149,17 @@
       const index = await loadSemanticIndex();
       if (!semanticSearchIsCurrent(request)) { releaseSemanticWorker(); sendPendingSemanticSearch(); return; }
       const prepared = await index.prepareSemanticQuery(request.query, notes, {
-        accountScope: request.accountScope,
+        accountScope: request.accountScope, filingAccount:browserLibraryOwner(),
         priorityNoteIds: request.priorityNoteIds,
-        rankPassages: true,
+        rankPassages: true, representation:"combined", rankVersion:2, deferIndexing:!continuing,
         batchNotes: continuing ? SEMANTIC_BACKGROUND_BATCH_NOTES : SEMANTIC_FIRST_ANSWER_NOTES,
         batchPassages: continuing ? SEMANTIC_BACKGROUND_BATCH_PASSAGES : SEMANTIC_FIRST_ANSWER_PASSAGES
       });
       if (!semanticSearchIsCurrent(request)) { releaseSemanticWorker(); sendPendingSemanticSearch(); return; }
       state.semanticPrepared = prepared;
+      const cached=await index.queryIndexedEvidence(prepared);
+      if(cached) { await finishSemanticResult(request,prepared,[],cached); return; }
+      if(!semanticSearchIsCurrent(request)) { releaseSemanticWorker(); sendPendingSemanticSearch(); return; }
       const queryVectors = state.semanticQueryVectors;
       const worker = startSemanticWorker(); if (!worker) return;
       worker.postMessage({
@@ -7075,24 +7202,41 @@
   function renderSearchResults() {
     if (deferPressedSearchRender()) return;
     const query = state.searchQuery;
-    const selected = state.searchItems[state.searchActiveIndex]?.id;
-    state.searchItems = searchNotes(query, 100);
-    state.searchActiveIndex = selected ? state.searchItems.findIndex(note => note.id === selected) : -1;
+    const selected = state.searchItems[state.searchActiveIndex];
+    const notes = searchNotes(query, 100);
+    state.searchItems = notes.flatMap(note => [note, ...(note._additionalCandidates || []).map(passage =>
+      ({...note, _additionalPassage:true, _passageCandidate:passage}))]);
+    state.searchActiveIndex = selected ? state.searchItems.findIndex(note => note.id === selected.id &&
+      (!selected._additionalPassage ? !note._additionalPassage :
+        note._passageCandidate?.range?.start === selected._passageCandidate?.range?.start)) : -1;
     restoreSearchSelection(query);
     const results = $("expanded-search-results");
     const waitingForIndex = Boolean(lexicalIndex && lexicalIndex.isQueryPending());
     const hasResults = !waitingForIndex && state.searchItems.length > 0;
+    const liveRequest=state.semanticCurrentRequest;
+    const early=liveRequest?.normalized===query.toLocaleLowerCase() && liveRequest.quickCoverage;
+    const searchDialog=$("search-dialog");
+    const waitingForResult=!hasResults && !early && state.semanticLoadingQuery===query.toLocaleLowerCase() && !state.semanticProgress;
+    if (waitingForResult !== searchDialog.hasAttribute("data-awaiting-result"))
+      searchDialog.toggleAttribute("data-awaiting-result",waitingForResult);
     results.setAttribute("role", hasResults ? "listbox" : "group");
     results.setAttribute("aria-busy", String(waitingForIndex));
     const status = semanticProgressText(query);
     const label = relatedGroupLabel(query);
     const fallback = status.startsWith("Related-note suggestions are unavailable") ? status : "";
-    const count = state.searchItems.length;
+    const count = notes.length;
     $("expanded-search-count").textContent = waitingForIndex ? "" :
       count + (count === 1 ? " result" : " results") + (fallback ? ". " + fallback : "");
     if (!hasResults) {
       const normalized = query.toLocaleLowerCase();
-      const message = waitingForIndex ? "Looking through notes…" : state.semanticLoadingQuery === normalized ? "Looking for related notes…" :
+      const progress = state.semanticSearchQuery === normalized && state.semanticProgress;
+      const checked = progress && (progress.evidenceIndexed ?? progress.indexed);
+      const message = waitingForIndex ? "Looking through notes…" : state.semanticErrorQuery === normalized && !progress ?
+        "No exact matches. Related-note suggestions unavailable." : early?.checked && (!progress || progress.remaining) ?
+        (early.wordsOnly ? "No matching words" : "No close passage matches") + " in the first pass across " + early.checked +
+          (early.checked === 1 ? " note." : " notes.") : progress?.remaining && checked ?
+        "No matches in the " + checked + (checked === 1 ? " note" : " notes") + " checked so far." :
+        state.semanticLoadingQuery === normalized ? "Looking for related notes…" :
         state.semanticErrorQuery === normalized ? "No exact matches. Related-note suggestions unavailable." : "No notes found in Recall.";
       results.innerHTML = '<p class="recall-results-status" role="status">' + message + "</p>";
       updateSearchResultSelection(false);
@@ -7106,8 +7250,13 @@
         prefix = '<div class="search-related-group" role="group" aria-label="Related">' + (label ? '<p class="search-related-label">' + escapeHTML(label) + "</p>" : "");
       }
       const folder = note.folder || "Unfiled";
-      const excerpt = note._passageCandidate && note._passageCandidate.excerpt || searchExcerpt(note, query);
-      return prefix + '<button id="search-result-' + index + '" class="search-page-row" tabindex="-1" type="button" role="option" aria-selected="false" data-search-note-id="' + escapeHTML(note.id) + '"><span class="search-page-row-title">' + highlightMatch(note.title, query) + '</span><span class="search-page-row-meta"><span class="search-page-row-date">' + escapeHTML(formatDate(new Date(note.updatedAt))) + '</span><span class="search-page-row-excerpt">' + highlightMatch(excerpt, query) + '</span></span><span class="search-page-row-folder"><img src="./icons/folder-stroke.svg" alt="">' + escapeHTML(folder) + "</span></button>";
+      const excerpt = note._file?.label || note._passageCandidate?.excerpt || searchExcerpt(note, query);
+      const range = note._passageCandidate?.range;
+      const position = range ? ' data-passage-start="' + range.start + '" data-passage-end="' + range.end + '" data-passage-revision="' + escapeHTML(String(note.sourceRevision || "")) + '"' : "";
+      const attrs = position + ' data-result-index="' + index + '" data-search-note-id="' + escapeHTML(note.id) + '"';
+      if (note._additionalPassage) return '<button id="search-result-' + index + '" class="search-page-row search-passage-option" tabindex="-1" type="button" role="option" aria-selected="false" data-additional-passage' +
+        attrs + ' aria-label="' + escapeHTML(note.title + ": " + excerpt) + '"><span class="search-page-row-excerpt">' + highlightMatch(excerpt, query) + '</span></button>';
+      return prefix + '<button id="search-result-' + index + '" class="search-page-row" tabindex="-1" type="button" role="option" aria-selected="false"' + attrs + '><span class="search-page-row-title">' + highlightMatch(note.title, query) + '</span><span class="search-page-row-meta"><span class="search-page-row-date">' + escapeHTML(formatDate(new Date(note.updatedAt))) + '</span><span class="search-page-row-excerpt">' + highlightMatch(excerpt, query) + '</span></span><span class="search-page-row-folder"><img src="./icons/folder-stroke.svg" alt="">' + escapeHTML(folder) + "</span></button>";
     }).join("") + (openedRelated ? "</div>" : "");
     if (fallback) {
       const message = document.createElement("p");
@@ -7207,11 +7356,36 @@
 
   async function openRichComposition(id, folder, request, options) {
     const owner = browserLibraryOwner();
+    let pending = pendingRichOpens.get(id);
+    if (!pending || pending.owner !== owner) {
+      pending = { owner, request, options };
+      pendingRichOpens.set(id, pending);
+      pending.promise = enterRichComposition(id, folder, pending);
+    } else {
+      // Restoring a tab and selecting its row can request the same writer lease.
+      pending.request = request;
+      pending.options = options;
+    }
     try {
+      const opened = await pending.promise;
+      return opened && request === noteOpenRequest;
+    } finally {
+      if (pendingRichOpens.get(id) === pending) pendingRichOpens.delete(id);
+    }
+  }
+
+  async function enterRichComposition(id, folder, pending) {
+    const { owner } = pending;
+    const creationOrigin = pending.options?.creationOrigin;
+    const current = () => pending.request === noteOpenRequest && owner === browserLibraryOwner() &&
+      pending.options?.eligible?.() !== false;
+    try {
+      if (!current()) return false;
       const ownedId = folder === undefined ? canonicalNoteID(id) : "";
       if (ownedId && loadOwnedRoots().has(ownedId)) {
         const name = richNoteRecordName(id);
         if (sharedPage?.rich && sharedPage.id === ownedId) {
+          const options = pending.options;
           state.listCursor = name;
           prepareNoteTabOpen(name, options?.tabIntent);
           const historyIndex = options?.skipHistory ? state.noteHistory.index : recordNoteHistory(name);
@@ -7220,12 +7394,13 @@
           return true;
         }
         if (!(await prepareEditorNavigation())) return false;
-        if (request !== noteOpenRequest) return false;
+        if (!current()) return false;
         await presentOwnedRichShare(ownedId);
-        return request === noteOpenRequest && sharedPage?.id === ownedId;
+        return current() && sharedPage?.id === ownedId;
       }
       if (activeRichNote?.id === id) {
         const name = "rich-note-" + id;
+        const options = pending.options;
         state.listCursor = name;
         prepareNoteTabOpen(name, options?.tabIntent);
         const historyIndex = options?.skipHistory ? state.noteHistory.index : recordNoteHistory(name);
@@ -7235,15 +7410,15 @@
       }
       if (!(await prepareEditorNavigation())) return false;
       const library = await prepareRichLibrary();
-      if (!library?.current() || owner !== browserLibraryOwner()) throw new Error("The private rich-note store is unavailable.");
-      if (request !== noteOpenRequest) return false;
+      if (!current()) return false;
+      if (!library?.current()) throw new Error("The private rich-note store is unavailable.");
       if (config.attachmentPreview === true && !attachmentModule) {
         try { attachmentModule = await import("./attachments/editor.mjs"); }
-        catch { if (request === noteOpenRequest) showToast("Attachment controls couldn’t load. You can still edit this note.", true); }
+        catch { if (pending.request === noteOpenRequest) showToast("Attachment controls couldn’t load. You can still edit this note.", true); }
       }
-      if (!library.current() || request !== noteOpenRequest) return false;
-      const handle = await library.open(id, folder, options?.creationOrigin);
-      if (!library.current() || request !== noteOpenRequest || (richInputProblem && !persistRichInput())) { handle.close(); return false; }
+      if (!library.current() || !current()) return false;
+      const handle = await library.open(id, folder, creationOrigin);
+      if (!library.current() || !current() || (richInputProblem && !persistRichInput())) { handle.close(); return false; }
       selectNote(null);
       activeRichNote = handle;
       $("note-actions-button").hidden = false;
@@ -7254,6 +7429,7 @@
       const name = "rich-note-" + id;
       const note = library.notes.get(name);
       state.listCursor = name;
+      const options = pending.options;
       prepareNoteTabOpen(name, folder !== undefined ? "new" : options?.tabIntent);
       const historyIndex = options?.skipHistory ? state.noteHistory.index : recordNoteHistory(name);
       recordBrowserNoteVisit(name, historyIndex, options);
@@ -7273,7 +7449,7 @@
       $("note-body").focus();
       return true;
     } catch (error) {
-      if (owner === browserLibraryOwner()) showToast(readableError(error), true);
+      if (current()) showToast(readableError(error), true);
       return false;
     }
   }
@@ -7440,15 +7616,25 @@
     }
   }
 
+  async function loadFirstPass() {
+    return firstPassModule ||= await import("./recall-first-pass.mjs");
+  }
+
   function openSearch() {
     if ($("search-dialog").open) closeSearchResults(false);
     const input = $("global-search-input");
+    if (!state.semanticCorpusReady && state.notes.length + (richLibrary?.notes.size || 0) >= 10) {
+      loadFirstPass().then(module => {
+        if (!document.hidden && document.activeElement === input) module.prepareQuickCorpus(searchCorpus());
+      }).catch(() => {});
+    }
     closeMobileNavigation();
     input.focus({ preventScroll: true });
   }
 
   function collapseSearchField({ clear = false, restoreFocus = true } = {}) {
     const input = $("global-search-input");
+    firstPassModule?.releaseFirstPass();
     if (clear) input.value = "";
     if (restoreFocus) input.focus({ preventScroll: true });
   }
@@ -7476,7 +7662,7 @@
     positionSearchResults();
     const list = $("expanded-search-results");
     list.scrollTop = 0;
-    scheduleSemanticSearch(text);
+    scheduleSemanticSearch(text, true);
     renderSearchResults();
     scheduleCloudKitTitleSearch(text);
     list.focus({ preventScroll: true });
@@ -7486,6 +7672,8 @@
     const dialog = $("search-dialog");
     if (!dialog.open) return;
     dialog.close();
+    // Escape returns to the query field. Keep its current passage index for the next search.
+    if (!restoreFocus) firstPassModule?.releaseFirstPass();
     const results = $("expanded-search-results");
     results.replaceChildren();
     results.removeAttribute("aria-activedescendant");
@@ -7506,7 +7694,7 @@
     const visit = state.searchRestoreSelection;
     if (!visit) return;
     if (visit.query.trim() === query) {
-      const index = state.searchItems.findIndex(item => item.id === visit.recordName);
+      const index = state.searchItems.findIndex(item => item.id === visit.recordName && (visit.passageStart == null || item._passageCandidate?.range?.start === visit.passageStart));
       if (index === -1) return;
       state.searchActiveIndex = index;
     }
@@ -7515,12 +7703,12 @@
 
   // Browser history contains only an opaque key. Terms and note identities
   // stay in this tab and are discarded on library or account changes.
-  function rememberSearchVisit(recordName) {
+  function rememberSearchVisit(recordName, anchor, file, passageStart) {
     ensureBrowserNavigationSession();
     const key = crypto.randomUUID();
     const query = state.searchQuery;
     if (state.searchVisits.size >= 32) state.searchVisits.delete(state.searchVisits.keys().next().value);
-    state.searchVisits.set(key, { query, recordName });
+    state.searchVisits.set(key, { query, recordName, anchor, file, passageStart });
     const current = browserHistoryState();
     const browserIndex = current.arborNavigationSession === state.browserNavigationSession && Number.isInteger(current.arborNavigationIndex)
       ? current.arborNavigationIndex : state.browserNavigationIndex;
@@ -7561,6 +7749,7 @@
       state.browserNavigationPending = null;
     }
     state.browserNavigationIndex = nextIndex;
+    if (entry.view === "arbors") return;
     const narrow = window.matchMedia("(max-width: 760px)").matches;
     if (!programmatic && narrow && direction < 0 && entry.view === "note") {
       window.history.back();
@@ -7573,7 +7762,7 @@
         state.noteHistory.index = noteVisit.historyIndex;
         persistNoteHistory();
       }
-      const opened = openSearchResult(visit.recordName, true);
+      const opened = openSearchResult(visit.recordName, visit);
       if (noteVisit && opened && typeof opened.then === "function") {
         opened.then(function (result) {
           if (result) trackCurrentBrowserNoteVisit(noteVisit.recordName, noteVisit.historyIndex);
@@ -7619,56 +7808,60 @@
     }
   });
 
-  function openSearchResult(recordName, fromHistory) {
-    const result = state.searchItems.find(function (item) { return item.id === recordName; });
-    if (result && !fromHistory && $("search-dialog").open) rememberSearchVisit(recordName);
-    const candidate = result && result._passageCandidate;
+  function openSearchResult(recordName, visit, chosen) {
+    const result = chosen?.id === recordName ? chosen : state.searchItems.find(item => item.id === recordName);
+    const candidate = result?._passageCandidate;
+    const index = window.ArborPassageAnchor;
+    const anchorPromise = visit ? visit.anchor : candidate?.range
+      ? index.createPassageAnchor({
+          noteId: recordName, body: candidate.body, start: candidate.range.start, end: candidate.range.end,
+          chunkerVersion: candidate.range.chunkerVersion, matchProvenance: candidate.range.matchProvenance
+        }).catch(() => null)
+      : candidate;
+    const file = visit ? visit.file : result?._file;
+    if (!visit && result && $("search-dialog").open) rememberSearchVisit(recordName, anchorPromise, file, result._additionalPassage ? candidate.range.start : null);
     const session = state.accountSession;
     closeSearchResults(false);
     collapseSearchField({ clear: true, restoreFocus: false });
     arborsBeta?.leave();
     state.showingArchive = false;
     state.selectedFolder = "";
-    return openNote(recordName, { skipHistory: Boolean(fromHistory), skipBrowserHistory: true }).then(async function (opened) {
-      if (!opened || !candidate || !accountSessionCurrent(session)) { renderAll(); return; }
-      const note = state.notes.find(function (item) { return item.recordName === recordName; });
-      if (!note || !accountSessionCurrent(session)) { renderAll(); return; }
-      const index = window.ArborPassageAnchor;
-      let anchor = candidate.range ? null : candidate;
-      if (!anchor && candidate.range && typeof candidate.body === "string") {
-        try {
-          anchor = await index.createPassageAnchor({
-            noteId: recordName,
-            body: candidate.body,
-            start: candidate.range.start,
-            end: candidate.range.end,
-            chunkerVersion: candidate.range.chunkerVersion,
-            matchProvenance: candidate.range.matchProvenance
-          });
-        } catch (_) { anchor = null; }
+    return openNote(recordName, { skipHistory: Boolean(visit), skipBrowserHistory: true }).then(async function (opened) {
+      if (opened && file && historyNoteId() === recordName && accountSessionCurrent(session)) {
+        const current = richLibrary?.current() && richLibrary.notes.get(recordName);
+        if (current?.searchFiles?.some(currentFile => currentFile.id === file.id && currentFile.label === file.label)) {
+          const target = $("note-body").querySelector('[data-attachment-id="' + CSS.escape(file.id) + '"]');
+          target?.scrollIntoView({block:"center"});
+        }
       }
-      if (!anchor || !accountSessionCurrent(session)) { renderAll(); return; }
-      if (state.selectedRecordName !== recordName) return;
-      const body = currentEditorBodyMarkdown();
+      if (!opened || !accountSessionCurrent(session)) { renderAll(); return false; }
+      if (!anchorPromise) { renderAll(); return true; }
+      const note = (richLibrary?.current() && richLibrary.notes.get(recordName)) || state.notes.find(item => item.recordName === recordName);
+      if (!note || !accountSessionCurrent(session)) { renderAll(); return; }
+      const anchor = await anchorPromise;
+      if (!anchor || !accountSessionCurrent(session)) { renderAll(); return accountSessionCurrent(session); }
+      if (historyNoteId() !== recordName) return;
+      const body = currentPassageBody();
       const resolved = await index.resolvePassageAnchor(anchor, {
         exists: true,
         noteId: recordName,
-        archived: noteIsArchived(note),
+        archived: !isActiveSearchNote(recordName),
         body: body
       });
-      if (!accountSessionCurrent(session) || state.selectedRecordName !== recordName || $("search-dialog").open) return;
-      if (currentEditorBodyMarkdown() !== body) {
+      if (!accountSessionCurrent(session) || historyNoteId() !== recordName || $("search-dialog").open) return;
+      if (currentPassageBody() !== body) {
         showToast("This passage changed while the note was opening.", true);
         return;
       }
       if (resolved.resolutionStatus === "resolved") {
-        if (!selectSearchPassage(resolved)) showToast("The note opened, but its current Markdown could not place this passage exactly.", true);
+        if (!selectSearchPassage(resolved)) showToast("The note opened, but this passage could not be highlighted.", true);
       } else if (resolved.resolutionStatus !== "archived") {
         showToast(resolved.resolutionStatus === "ambiguous"
           ? "This passage now appears in more than one place. The note is open without a highlight."
           : "This passage changed since search. The note is open without an approximate highlight.", true);
       }
       renderAll();
+      return true;
     });
   }
 
@@ -7710,10 +7903,10 @@
   function placeEditorCaretAtEnd(body) {
     const selection = window.getSelection();
     if (!selection) return;
-    const paragraph = body.firstChild;
-    if (body.childNodes.length === 1 && paragraph.nodeName === "P" &&
-        paragraph.childNodes.length === 1 && paragraph.firstChild.nodeName === "BR") {
-      selection.collapse(paragraph, 0);
+    const block = body.firstChild;
+    if (body.childNodes.length === 1 && ["P", "H1"].includes(block.nodeName) &&
+        block.childNodes.length === 1 && block.firstChild.nodeName === "BR") {
+      selection.collapse(block, 0);
       return;
     }
     const range = document.createRange();
@@ -7977,10 +8170,28 @@
     return null;
   }
 
+  function currentPassageBody() {
+    if (activeRichNote) return richLibrary?.current() ? richLibrary.notes.get(historyNoteId())?.editorBody : null;
+    return currentEditorBodyMarkdown();
+  }
+
+  function richPassagePoint(root, offset) {
+    const note = richLibrary?.current() && richLibrary.notes.get(historyNoteId());
+    if (!note || !state.editor?.canPaintRich()) return null;
+    const elements = [...root.querySelectorAll("p,h1,h2,h3,h4,h5,h6,pre")].filter(el => !el.closest("[data-attachment-id]"));
+    if (elements.length !== note.sourceBlocks?.length) return null;
+    const index = note.sourceBlocks.findIndex(block => offset >= block.start && offset <= block.end);
+    if (index < 0) return null;
+    const block = note.sourceBlocks[index], el = elements[index];
+    if (el.textContent !== note.editorBody.slice(block.start,block.end)) return null;
+    return editorPointAtTextOffset(el,offset-block.start);
+  }
+
   function selectSearchPassage(anchor) {
     const root = $("note-body");
-    const start = searchMarkdownPoint(root, anchor.start);
-    const end = searchMarkdownPoint(root, anchor.end);
+    const point = activeRichNote ? richPassagePoint : searchMarkdownPoint;
+    const start = point(root, anchor.start);
+    const end = point(root, anchor.end);
     if (!start || !end) return false;
     try {
       const range = document.createRange();
@@ -8281,8 +8492,11 @@
   function tryFormatTypedPrefix(body, typed, selection) {
     const block = editorBlockForNode(body, selection.anchorNode);
     const bullet = block.tagName === "LI" && block.parentElement.tagName === "UL" && block.parentElement.parentElement === body;
-    if (!bullet && (!["P", "DIV"].includes(block.tagName) || (block !== body && block.parentElement !== body))) return null;
     const literal = block.textContent.replace(/\u00a0/g, " ");
+    // A new note starts in H1. An explicit prefix typed from an empty
+    // first block can choose a different format just as in a paragraph.
+    const initialHeading = block.tagName === "H1" && block === body.firstElementChild && typed === literal;
+    if (!bullet && !initialHeading && (!["P", "DIV"].includes(block.tagName) || (block !== body && block.parentElement !== body))) return null;
     const caretOffset = editorTextOffset(block, selection.anchorNode, selection.anchorOffset);
     if (caretOffset === null || /[\r\n]/.test(literal)) return null;
     const prefix = literal.slice(0, caretOffset);
@@ -8327,6 +8541,9 @@
         if (end - start !== prefix.length || source.markdown.slice(start, end) !== prefix) return null;
         if (source.markdown !== blockMarkdown && source.markdown.trimEnd() !== blockMarkdown) return null;
         before = typedLiteralSnapshot(parts, part.start + start, part.start + end, prefix, true);
+      } else if (initialHeading) {
+        if (!parts.noteText.startsWith("# ", part.start)) return null;
+        before = typedLiteralSnapshot(parts, part.start + 2, part.end, literal, true);
       } else before = typedLiteralSnapshot(parts, part.start, part.end, literal, false);
       if (!before) return null;
     }
@@ -9093,12 +9310,14 @@
     }
     const render = doc => richLibrary.editableDocument(body, doc, safeMarkdownHref, typedCaretText);
     const bindDocument = (doc, restored) => attachments ? attachments.bind(doc, render, restored) : render(doc);
+    const emptyHeading = '<h1 data-arbor-empty-new-note-heading="true"><br></h1>';
     if (richDocument) readRichDocument = bindDocument(richDocument);
     else if (state.pendingNewNoteRecords.has(state.selectedRecordName) && !String(value || "").trim()) {
-      body.innerHTML = '<h1 data-arbor-empty-new-note-heading="true"><br></h1>';
+      body.innerHTML = emptyHeading;
     } else renderEditableMarkdown(body, value);
     if (!richDocument) syncDuplicateTitleHeading(body, $("note-title") && $("note-title").value);
     const markdownTyping = trackMarkdownTyping(body);
+    let preserveHeadingWhenEmpty = false;
     const onInput = function (event) {
       clearTypedPairCaret(body, false);
       const emptyNewTitle = body.querySelector('[data-arbor-empty-new-note-heading="true"]');
@@ -9110,10 +9329,10 @@
       }
       if (event.inputType === "insertParagraph" && !event.isComposing) resetHardReturnFormatting(body);
       // Some engines leave a bare break after Select All and Delete. Give
-      // the empty editor the same paragraph structure as a new note.
+      // the empty editor its previous leading block type.
       if (!event.isComposing && /^delete/.test(event.inputType) &&
           (!body.firstChild || (body.childNodes.length === 1 && body.firstChild.nodeName === "BR"))) {
-        body.innerHTML = "<p><br></p>";
+        body.innerHTML = preserveHeadingWhenEmpty ? emptyHeading : "<p><br></p>";
         const selection = window.getSelection();
         if (selection && document.activeElement === body) selection.collapse(body.firstChild, 0);
       }
@@ -9162,6 +9381,7 @@
     body.addEventListener("input", onInput);
     body.addEventListener("change", function (event) { if (event.target.matches('input[type="checkbox"]')) scheduleSave(); });
     body.addEventListener("beforeinput", function (event) {
+      preserveHeadingWhenEmpty = /^delete/.test(event.inputType) && body.firstElementChild?.tagName === "H1";
       if (!state.autoCorrectionReturnBoundary && !event.isComposing &&
           (event.inputType === "insertParagraph" || event.inputType === "insertLineBreak")) {
         state.autoCorrectionReturnBoundary = autoCorrectionBoundaryBeforeReturn(body);
@@ -10720,12 +10940,13 @@
     popover.style.maxWidth = Math.max(0, (window.innerWidth - padding * 2) / zoom) + "px";
     const above = Math.max(0, bounds.top - padding - gap);
     const below = Math.max(0, window.innerHeight - bounds.bottom - padding - gap);
-    const naturalHeight = Math.max(popover.offsetHeight, popover.scrollHeight + 2) * zoom;
+    const options = $("correction-options");
+    const hiddenOptions = Math.max(0, options.scrollHeight - options.clientHeight);
+    const naturalHeight = (Math.max(popover.offsetHeight, popover.scrollHeight + 2) + hiddenOptions) * zoom;
     const openBelow = above < naturalHeight && (below >= naturalHeight || below > above);
     const placement = openBelow ? "bottom" : "top";
     const flipped = popover.dataset.placement !== placement;
     if (flipped) {
-      const options = $("correction-options");
       const message = $("correction-message");
       const actions = $("correction-actions");
       const focused = document.activeElement;
@@ -10745,7 +10966,7 @@
     const center = Math.max(padding / zoom + width / 2, Math.min(window.innerWidth / zoom - padding / zoom - width / 2, (anchor.left + anchor.width / 2) / zoom));
     popover.style.left = center + "px";
     popover.style.top = (openBelow ? bounds.bottom + gap : bounds.top - gap) / zoom + "px";
-    if (flipped || !popover.classList.contains("is-open")) popover.scrollTop = openBelow ? 0 : popover.scrollHeight;
+    if (flipped || !popover.classList.contains("is-open")) options.scrollTop = openBelow ? 0 : options.scrollHeight;
   }
 
   function correctionContext(entry) {
@@ -11800,7 +12021,10 @@
     }
     if (!accountSessionCurrent(session)) { state.loadingRecords = false; return; }
     state.libraryLoadOperation = ""; state.loadingRecords = false; state.libraryLoadSlow = false; state.libraryLoadSlowMessage = "";
-    syncDerivedCollections(); renderAll();
+    syncDerivedCollections();
+    // Apply the refreshed sort order in the same frame as the loaded library.
+    state.skipNextListTransition = true;
+    renderAll();
     if (!state.prepareInitialNotes) selectLoadedLibraryNote();
     scheduleLibraryCacheWrite();
   }
@@ -16870,11 +17094,10 @@
       const failed = results.filter(function (result) { return result.status === "failed"; });
       const skipped = results.filter(function (result) { return result.status === "not-attempted"; });
       if (!operation.optimisticArchive) renderAll();
-      noteSelection.replace(failed.map(function (result) { return result.recordName; }));
       state.noteSelectionResult = "";
-      renderNoteSelectionControls(orderedVisibleNotes());
       if (!failed.length) exitSelection = true;
       else {
+        noteSelection.replace(failed.map(function (result) { return result.recordName; }));
         state.noteSelectionResult = failed.length + " notes failed and remain selected. " + failed.slice(0, 3).map(function (result) {
           return (originalNotes.get(result.recordName) || result.recordName) + ": " + result.error;
         }).join(" ");
@@ -19279,19 +19502,36 @@
       closeNoteActions(true);
       confirmDeleteSelectedNotes();
     });
-    // Sync can shrink the list and scroll a pressed row away from a stationary mouse.
-    $("note-list").addEventListener("pointerdown", function (event) {
+    const noteList = $("note-list");
+    let pressedDraggableNote = null;
+    noteList.addEventListener("pointerdown", function (event) {
       const row = event.target.closest(".note-row");
-      // Pointer capture on a draggable note can intercept the native drag gesture.
-      if (row && !row.draggable && !event.target.closest(".note-row-select, .note-row-more-actions") && event.pointerType === "mouse" && event.button === 0 && event.isTrusted) {
-        row.setPointerCapture(event.pointerId);
-      }
+      pressedDraggableNote = null;
+      if (!row || event.target.closest(".note-row-select, .note-row-more-actions") ||
+          event.pointerType !== "mouse" || event.button !== 0 || !event.isTrusted) return;
+      if (!row.draggable) { row.setPointerCapture(event.pointerId); return; }
+      // Native dragging owns pointer capture for draggable notes. Keep a
+      // stationary press if incoming sync clamps the list beneath the mouse.
+      pressedDraggableNote = { row, pointerId: event.pointerId, x: event.clientX, y: event.clientY,
+        scrollTop: noteList.scrollTop, session: state.accountSession };
     });
-    $("note-list").addEventListener("pointermove", function (event) {
+    noteList.addEventListener("pointermove", function (event) {
       const row = event.target.closest(".note-row");
-      if (event.pointerType === "mouse" && (event.movementX || event.movementY) && row?.hasPointerCapture(event.pointerId)) {
-        row.releasePointerCapture(event.pointerId);
-      }
+      if (event.pointerType !== "mouse" || !(event.movementX || event.movementY)) return;
+      pressedDraggableNote = null;
+      if (row?.hasPointerCapture(event.pointerId)) row.releasePointerCapture(event.pointerId);
+    });
+    noteList.addEventListener("pointercancel", function () { pressedDraggableNote = null; });
+    noteList.addEventListener("dragstart", function () { pressedDraggableNote = null; });
+    noteList.addEventListener("pointerup", function (event) {
+      const press = pressedDraggableNote;
+      pressedDraggableNote = null;
+      if (!press || press.pointerId !== event.pointerId || press.session !== state.accountSession ||
+          press.x !== event.clientX || press.y !== event.clientY || noteList.scrollTop === press.scrollTop ||
+          !noteList.contains(press.row) || press.row.contains(event.target)) return;
+      press.row.dispatchEvent(new MouseEvent("click", {
+        bubbles: true, shiftKey: event.shiftKey, metaKey: event.metaKey, ctrlKey: event.ctrlKey
+      }));
     });
     document.addEventListener("drop", clearNoteDragPreview, true);
     document.addEventListener("dragend", clearNoteDragPreview, true);
@@ -19749,7 +19989,8 @@
       if (!count) return;
       if (event.key === "Enter") {
         event.preventDefault();
-        openSearchResult(state.searchItems[Math.max(0, state.searchActiveIndex)].id);
+        const chosen = state.searchItems[Math.max(0, state.searchActiveIndex)];
+        openSearchResult(chosen.id, null, chosen);
       } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
         const delta = event.key === "ArrowDown" ? 1 : -1;
@@ -19759,7 +20000,7 @@
     });
     searchResults.addEventListener("click", function (event) {
       const result = event.target.closest("[data-search-note-id]");
-      if (result) openSearchResult(result.dataset.searchNoteId);
+      if (result) openSearchResult(result.dataset.searchNoteId, null, state.searchItems[Number(result.dataset.resultIndex)]);
     });
     $("mobile-menu-button").addEventListener("click", function () {
       setMobileNavigationOpen(!frame.classList.contains("sidebar-open"));
@@ -20447,13 +20688,25 @@
     closeSearchResults(false);
     state.showingArchive = false;
     state.selectedFolder = "";
-    if (!await openNote(anchor.noteId, { eligible }) || !eligible()) return false;
+    if (!await openNote(anchor.noteId, { eligible, skipBrowserHistory: true }) || !eligible()) return false;
     renderAll();
     const body = currentEditorBodyMarkdown();
     const resolved = body === source.body ? verified
       : await index.resolvePassageAnchor(anchor, { exists: true, noteId: anchor.noteId, body });
     if (!eligible() || state.selectedRecordName !== anchor.noteId || currentEditorBodyMarkdown() !== body) return false;
     return resolved.resolutionStatus === "resolved" && selectSearchPassage(resolved);
+  }
+
+  function isActiveSearchNote(recordName) {
+    const rich = richLibrary?.current() && richLibrary.notes.get(recordName);
+    if (rich) return !noteIsArchived(rich) && !/^Archive(?:\/|$)/iu.test(rich.folderPath || "") && !state.pendingArchiveIDs.has(recordName);
+    // Scope at the record boundary, before reading titles or text. This also
+    // covers an archive that has been confirmed locally and is awaiting iCloud.
+    const record = state.records.get(recordName);
+    if (!record || record.deleted || isArchived(record) || state.pendingArchiveIDs.has(recordName)) return false;
+    if (!state.pendingRemoteRecords.has(recordName)) return true;
+    const incoming = state.pendingRemoteRecords.get(recordName);
+    return Boolean(incoming && !incoming.deleted && !isArchived(incoming));
   }
 
   function stopSavedArborSync() {
@@ -20647,6 +20900,7 @@
       arborsBeta ||= mountArborsBeta({
         workspace: $("arbors-workspace"),
         onVisibility: setArborsWorkspaceVisible,
+        pushVisit: pushArborsBrowserVisit,
         savedAPI: {
           getArborContext: savedArborContext,
           isActive: isActiveArborNote,

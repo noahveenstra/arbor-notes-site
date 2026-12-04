@@ -1,6 +1,14 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.24";
+export const WEB_VERSION = "0.1.25";
 export const releaseNotes = [
+  {
+    version: "0.1.25", date: "2026-12-04",
+    Improved: ["Recall uses titles, headings and the words in your notes to find passages on your device. You can open separate matching passages in the same note. Exact note titles appear first, even when a newer note starts with the same words.",
+      "You can search for an attached file by its name."],
+    Fixed: ["Opening a rich-text search result highlights the matching words. Returning to it with the browser’s Forward button follows the original passage.",
+      "Dated searches use the dates written in the note. Questions about invoice numbers, prices, and similar values only suggest passages with supporting details.",
+      "Selections still open when the list refreshes during a click. Reloaded notes sort by their updated dates, and batch moves to a folder or Archive show confirmation."]
+  },
   {
     version: "0.1.24", date: "2026-12-04",
     New: ["Hide note breadcrumbs from General settings when you want more room around the editor."],
@@ -132,6 +140,8 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.25": { title: "Find the passage you remember", summary: "Recall uses the words, headings, and dates in your notes to find and open original passages." },
+  "0.1.24": { title: "Recall and note controls", summary: "Open General settings from your profile and choose whether to show note breadcrumbs." },
   "0.1.23": { title: "A clearer history of Arbor", summary: "A spacious release timeline makes changes easier to scan by version and date." },
   "0.1.22": { title: "Thoughts move with you", summary: "Capture, sort, pin, and organize notes with a smoother set of everyday controls." },
   "0.1.21": { title: "Sharing rich notes", summary: "Share formatted notes while keeping ownership and file limits clear." },

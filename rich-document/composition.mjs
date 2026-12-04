@@ -1,4 +1,5 @@
 import { decodeDocument, encodeDocument, mergeDisjointRichEdits, portableMarkdown } from "./writer.mjs";
+import { richSourceText } from "../filing-text.mjs";
 import { newUnfiledReceipt } from "../filing-eligibility.mjs";
 import { editableDocument, remapTextSelection } from "./editor.mjs";
 export { editableDocument };
@@ -6,18 +7,6 @@ export { editableDocument };
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const empty = decoder.decode(encodeDocument({ format: "arbor.rich-text", version: 1, blocks: [{ type: "heading", level: 1, runs: [] }] }));
-
-function preview(document) {
-  const lines = [];
-  function visit(block) {
-    if (block.runs) lines.push(block.runs.map(run => run.text).join(""));
-    else if (block.blocks) block.blocks.forEach(visit);
-    else if (block.items) block.items.forEach(item => item.blocks.forEach(visit));
-    else if (!block.attachmentId?.startsWith("web-asset-v1:")) lines.push(block.label || block.text || "");
-  }
-  document.blocks.forEach(visit);
-  return lines.join("\n").trim();
-}
 
 function renameDocumentTitle(document, title) {
     const next = JSON.parse(JSON.stringify(document));
@@ -86,11 +75,11 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
   }
   function summary(row, doc) {
     const name = "rich-note-" + row.id;
-    const text = preview(doc);
+    const {body:text, blocks:sourceBlocks, attachments:searchFiles, filingText} = richSourceText(doc);
     return { rich: true, shared: row.shared, filingFolderId: row.filingFolderId,
       filingPlacementRevision: row.filingPlacementRevision, filingMove: row.filingMove,
       recordName: name, revision: row.revision, title: text.split("\n")[0]?.slice(0, 180) || "Untitled",
-      hasLocation: row.hasLocation, archived: Boolean(row.archived), archivedAt: row.archivedAt ?? null,
+      sourceBlocks, searchFiles, filingText, hasLocation: row.hasLocation, archived: Boolean(row.archived), archivedAt: row.archivedAt ?? null,
       preview: text.slice(0, 240), editorBody: text, folderPath: row.folder || "", createdAt: new Date(row.created), modifiedAt: new Date(row.modified) };
   }
   function remember(row, doc) {

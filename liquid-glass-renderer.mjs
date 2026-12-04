@@ -8,7 +8,8 @@ const rgb = ({ r, g, b }) => [r / 255, g / 255, b / 255];
 
 // The upstream stage shader accepts an ordinary WebGL texture. Arbor captures
 // the area under each surface locally and keeps its existing HTML controls
-// and editor in the DOM. All surfaces share one context and shader.
+// and editor in the DOM. Each rendering thread reuses its context and shader.
+const makeCanvas = () => typeof document === "undefined" ? new OffscreenCanvas(1,1) : document.createElement("canvas");
 let renderer;
 let canvas;
 
@@ -16,14 +17,14 @@ function getRenderer() {
   if (renderer !== undefined) return renderer;
   renderer = null;
   if (!canvas) {
-    canvas = document.createElement("canvas");
+    canvas = makeCanvas();
     canvas.addEventListener("webglcontextlost", event => {
       event.preventDefault();
-      document.dispatchEvent(new Event("arbor:glass-material"));
+      globalThis.document?.dispatchEvent(new Event("arbor:glass-material"));
     });
     canvas.addEventListener("webglcontextrestored", () => {
       renderer = undefined;
-      document.dispatchEvent(new Event("arbor:glass-material"));
+      globalThis.document?.dispatchEvent(new Event("arbor:glass-material"));
     });
   }
   const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, stencil: false });
@@ -63,7 +64,7 @@ export function drawGlass(target, scene, bounds, geometry, material, interaction
   const { width, height, radius, inset = 0 } = geometry;
   const viewportWidth = width + 2 * inset;
   const viewportHeight = height + 2 * inset;
-  const density = Math.min(devicePixelRatio || 1, 2, 540 / Math.max(viewportWidth, viewportHeight));
+  const density = Math.min(interaction.pixelRatio || globalThis.devicePixelRatio || 1, 2, 540 / Math.max(viewportWidth, viewportHeight));
   const columns = Math.max(1, Math.round(width * density));
   const rows = Math.max(1, Math.round(height * density));
   const pad = Math.round(inset * density);
@@ -118,7 +119,7 @@ export function drawGlass(target, scene, bounds, geometry, material, interaction
 
 let backingPen;
 function getRendererBacking(width, height) {
-  backingPen ??= document.createElement("canvas").getContext("2d", { alpha: false });
+  backingPen ??= makeCanvas().getContext("2d", { alpha: false });
   if (backingPen.canvas.width !== width) backingPen.canvas.width = width;
   if (backingPen.canvas.height !== height) backingPen.canvas.height = height;
   return backingPen;
@@ -128,7 +129,7 @@ function getRendererBacking(width, height) {
 let samplePen;
 function backdropSamples(canvas, material, pad, width, height) {
   if (!samplePen) {
-    const sample = document.createElement("canvas");
+    const sample = makeCanvas();
     sample.width = sample.height = 4;
     samplePen = sample.getContext("2d", { alpha: false, willReadFrequently: true });
   }

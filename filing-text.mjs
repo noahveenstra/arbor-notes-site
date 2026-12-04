@@ -2988,9 +2988,100 @@ function markdownFilingText(source) {
   }
   return lines.join("").trim();
 }
+function markdownSourceBlocks(body) {
+  if (!/[\r\t\\`*_<>\[\]&#~=|]|^[^\S\n]|^[-+>]|^\d+[.)]\s|[ ]$/mu.test(body)) {
+    return Array.from(body.matchAll(/[^\n]+(?:\n(?!\n)[^\n]+)*/gu), (match2) => ({
+      start: match2.index,
+      end: match2.index + match2[0].length,
+      level: 0,
+      code: false,
+      text: match2[0],
+      attachment: false
+    }));
+  }
+  const masked = body.replace(
+    /^\uFEFF?---\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/u,
+    (value) => value.replace(/[^\r\n]/g, " ")
+  ).replace(/!\[\[[^\]\n]*\]\]/gu, (value) => " ".repeat(value.length));
+  const starts = [0];
+  for (const match2 of masked.matchAll(/\r\n|\r|\n/g)) starts.push(match2.index + match2[0].length);
+  const blocks2 = [], walker = markdown.parse(masked).walker();
+  let event, block;
+  while (event = walker.next()) {
+    const { node, entering } = event;
+    if (entering && ["heading", "paragraph", "code_block"].includes(node.type)) {
+      const [begin, finish] = node.sourcepos;
+      const start = starts[begin[0] - 1] + begin[1] - 1;
+      const end = Math.min(body.length, starts[finish[0] - 1] + finish[1]);
+      block = { start, end, level: node.level || 0, code: node.type === "code_block", text: node.literal || "", attachment: false };
+      if (masked.slice(start, end) !== body.slice(start, end)) block.attachment = true;
+      blocks2.push(block);
+    } else if (block && entering && (node.type === "image" || node.type === "link" && attachmentDestination.test(node.destination))) {
+      block.attachment = true;
+      (block.breaks ??= []).push(block.text.length);
+      block.text += " ";
+      walker.resumeAt(node, false);
+    } else if (block && entering && ["text", "code"].includes(node.type)) block.text += node.literal;
+    else if (block && ["softbreak", "linebreak"].includes(node.type)) block.text += "\n";
+    if (!entering && (node.type === "heading" || node.type === "paragraph") || node.type === "code_block") block = null;
+  }
+  for (const block2 of blocks2) {
+    if (!block2.attachment) continue;
+    const original = body.slice(block2.start, block2.end);
+    let offset = 0;
+    block2.prose = [];
+    for (const boundary of [...block2.breaks || [], block2.text.length]) {
+      const text3 = block2.text.slice(offset, boundary).trim();
+      const start = original.indexOf(text3);
+      if (text3 && start >= 0 && original.lastIndexOf(text3) === start) {
+        block2.prose.push({ text: text3, start: block2.start + start, end: block2.start + start + text3.length });
+      }
+      offset = boundary + 1;
+    }
+    delete block2.breaks;
+  }
+  return blocks2;
+}
+function richSourceText(document) {
+  const blocks2 = [], attachments = [], filingBlocks = [];
+  let body = "";
+  for (const block of textBlocks(document.blocks)) {
+    if (block.type === "attachment") {
+      attachments.push({ id: block.attachmentId, label: block.label });
+      filingBlocks.push(" ");
+      continue;
+    }
+    const exact = block.type === "codeBlock" ? block.text : block.runs.map((run) => run.text).join("");
+    if (blocks2.length) body += "\n";
+    const start = body.length;
+    body += exact;
+    const attachment = block.runs?.some((run) => attachmentDestination.test(run.marks?.link || "")) || false;
+    const text3 = attachment ? block.runs.map((run) => attachmentDestination.test(run.marks?.link || "") ? " " : run.text).join("") : exact;
+    const source = { start, end: body.length, text: text3, level: block.level || 0, code: block.type === "codeBlock", attachment };
+    if (attachment) {
+      let position = start;
+      source.prose = [];
+      for (const run of block.runs) {
+        if (!attachmentDestination.test(run.marks?.link || "")) {
+          const previous = source.prose.at(-1);
+          if (previous && previous.end === position) {
+            previous.text += run.text;
+            previous.end += run.text.length;
+          } else source.prose.push({ text: run.text, start: position, end: position + run.text.length });
+        }
+        position += run.text.length;
+      }
+    }
+    blocks2.push(source);
+    filingBlocks.push(text3);
+  }
+  return { body, blocks: blocks2, attachments, filingText: filingBlocks.join("\n").replaceAll("\uFFFC", " ").trim() };
+}
 export {
   markdownFilingText,
-  richFilingText
+  markdownSourceBlocks,
+  richFilingText,
+  richSourceText
 };
 /*! Bundled license information:
 

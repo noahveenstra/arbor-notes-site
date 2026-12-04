@@ -17,7 +17,7 @@ export function detectFolderProposals({ snapshot, sources, folders, evidence, ve
   for (const { projection: note, folderId } of sources.values()) {
     if (note.accountId !== snapshot.accountId || !note.id || !note.revision) return [];
     if (folderId || !note.body?.trim() && !note.title?.trim()) continue;
-    const terms = subjectTerms(note.title + " " + note.body).filter(t => !commonWords.has(t)).slice(0, 40);
+    const terms = (note.organization?.subjects || subjectTerms(note.title + " " + note.body)).filter(t => !commonWords.has(t)).slice(0, 40);
     if (terms.length >= 3) items.push({ note, terms: new Set(terms) });
   }
   items.sort((a,b) => compare(a.note.id,b.note.id));

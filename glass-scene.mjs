@@ -67,3 +67,44 @@ export function sampleWorkspace(root, box, width, height, { skip, includeText = 
   paint(root);
   return canvas;
 }
+
+// Reading overlays sample background colors only. Capture the layout without
+// reading canvas pixels back from the GPU, so equal frames can be reused.
+export function backgroundRectangles(root, box, skip) {
+  const shapes = [];
+  const bodyColor = getComputedStyle(document.body).backgroundColor;
+  let budget = 400;
+  function visit(element, clip) {
+    if (--budget < 0 || element.matches(skip)) return;
+    const r = element.getBoundingClientRect();
+    const left = Math.max(clip.left, r.left), right = Math.min(clip.right, r.right);
+    const top = Math.max(clip.top, r.top), bottom = Math.min(clip.bottom, r.bottom);
+    if (right <= left || bottom <= top) return;
+    const style = getComputedStyle(element);
+    if (style.visibility !== "visible" || style.opacity === "0") return;
+    if (style.backgroundColor !== "rgba(0, 0, 0, 0)") {
+      shapes.push([style.backgroundColor, left-box.left, top-box.top, right-left, bottom-top]);
+    }
+    const inner = /hidden|clip|auto|scroll/.test(style.overflow) ? {left,right,top,bottom} : clip;
+    for (let child=element.firstElementChild; child && budget>0; child=child.nextElementSibling) {
+      if (child instanceof HTMLElement) visit(child,inner);
+    }
+  }
+  visit(root,box);
+  return {bodyColor,shapes,width:box.width,height:box.height};
+}
+
+export function paintBackground(canvas, scene, width, height) {
+  canvas.width=width;
+  canvas.height=height;
+  const pen=canvas.getContext("2d",{alpha:false});
+  if(!pen) return false;
+  pen.fillStyle=scene.bodyColor;
+  pen.fillRect(0,0,width,height);
+  pen.setTransform(width/scene.width,0,0,height/scene.height,0,0);
+  for(const [color,x,y,w,h] of scene.shapes) {
+    pen.fillStyle=color;
+    pen.fillRect(x,y,w,h);
+  }
+  return true;
+}

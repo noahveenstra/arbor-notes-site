@@ -21,7 +21,7 @@ function noteCount(count) {
   return count + (count === 1 ? " note" : " notes");
 }
 
-export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, readLibrary, readSource, isActive, selectedNote, openSource, savedAPI, onVisibility }) {
+export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, readLibrary, readSource, isActive, selectedNote, openSource, savedAPI, onVisibility, pushVisit }) {
   const heading = workspace.querySelector("#arbors-beta-title");
   const content = workspace.querySelector(".arbors-beta-content");
   const back = workspace.querySelector(".arbors-beta-back");
@@ -227,7 +227,7 @@ export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, re
     if (visits.size >= 32) visits.delete(visits.keys().next().value);
     visits.set(id, next);
     // Keep note identities, topic labels and excerpts out of browser history.
-    history.pushState({ arborsBetaVisit: id }, "");
+    pushVisit(id);
     renderRoute(next);
   }
 
@@ -238,7 +238,7 @@ export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, re
     if (route?.view === "source") history.back();
   });
   window.addEventListener("popstate", event => {
-    const next = !event.state?.arborSearchVisit && visits.get(event.state?.arborsBetaVisit);
+    const next = event.state?.view === "arbors" && visits.get(event.state.arborsBetaVisit);
     if (next || route) renderRoute(next || null);
   });
 

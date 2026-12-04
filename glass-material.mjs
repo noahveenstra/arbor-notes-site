@@ -1,4 +1,4 @@
-import { sampleWorkspace } from "./glass-scene.mjs?v=arb-316";
+import { backgroundRectangles, paintBackground, sampleWorkspace } from "./glass-scene.mjs?v=arb-316";
 import { drawGlass, glassSamplingInset } from "./liquid-glass-renderer.mjs?v=arb-316";
 
 import { readGlassMaterial } from "./glass-preferences.mjs?v=classic-material";
@@ -17,6 +17,7 @@ const moreContrast = matchMedia("(prefers-contrast: more)");
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const records = new Map();
 let pending = 0;
+const queuedRecall = new WeakMap();
 let pressed = null;
 let scrollTimer = 0;
 const watched = new Set();
@@ -73,9 +74,29 @@ if (tabs) {
 }
 
 function unmount(surface) {
+  clearTimeout(queuedRecall.get(surface));
+  queuedRecall.delete(surface);
   markRendered(surface, false);
-  records.get(surface)?.plate.remove();
+  const record=records.get(surface);
+  record?.worker?.terminate();
+  record?.plate.remove();
   records.delete(surface);
+}
+
+function paintRecallAfterResults(surface) {
+  clearTimeout(queuedRecall.get(surface));
+  queuedRecall.delete(surface);
+  if (surface.hasAttribute("data-awaiting-result")) return;
+  // The dialog animates in and resizes again when a new result set arrives.
+  // Rasterize the settled plate once, after control returns to the reader.
+  const timer = setTimeout(() => {
+    queuedRecall.delete(surface);
+    const material = readGlassMaterial();
+    if (!surface.isConnected || surface.hasAttribute("data-awaiting-result") || !surface.open || classicMaterial() || glassDisabled(material)) return;
+    const width = surface.offsetWidth, height = surface.offsetHeight;
+    if (width && height) applyGlass(surface, {width, height, radius:radiusOf(surface,width,height)}, surface.getBoundingClientRect(), material);
+  }, 220);
+  queuedRecall.set(surface,timer);
 }
 
 function applyGlass(surface, shape, box, material) {
@@ -96,9 +117,6 @@ function applyGlass(surface, shape, box, material) {
   const scale = Math.min(1, 540 / Math.max(captureWidth, captureHeight));
   // Text-bearing overlays reflect the workspace colors without replaying a
   // rasterized copy of the underlying labels and note text beneath their own.
-  const source = sampleWorkspace(scene, capture, Math.max(1, Math.round(captureWidth * scale)),
-    Math.max(1, Math.round(captureHeight * scale)), { skip: surfaceSelector, includeText: !readingOverlay });
-  if (!source) return;
   let record = records.get(surface);
   if (!record) {
     const plate = document.createElement("span");
@@ -115,6 +133,55 @@ function applyGlass(surface, shape, box, material) {
     interaction.press = 1;
     interaction.x = (pressed.x - box.left) * width / box.width;
     interaction.y = (pressed.y - box.top) * height / box.height;
+  }
+  const imageWidth=Math.max(1,Math.round(captureWidth*scale)), imageHeight=Math.max(1,Math.round(captureHeight*scale));
+  const geometry={...shape,inset};
+  let source;
+  if (surface.matches(".recall-results")) {
+    const background=backgroundRectangles(scene,capture,surfaceSelector);
+    const key=JSON.stringify([geometry,material,imageWidth,imageHeight,background,interaction.press,interaction.x,interaction.y,devicePixelRatio]);
+    if(key===record.recallKey) return;
+    record.recallKey=key;
+    const packet={background,imageWidth,imageHeight,geometry,material,interaction:{...interaction,pixelRatio:devicePixelRatio}};
+    if (typeof OffscreenCanvas!=="undefined" && typeof Worker!=="undefined" && !record.workerFailed) {
+      const generation=(record.generation || 0)+1;
+      record.generation=generation;
+      try {
+        if(!record.worker) {
+          record.worker=new Worker(new URL("./recall-glass-worker.mjs",import.meta.url),{type:"module"});
+          const failed=()=>{
+            if(records.get(surface)!==record) return;
+            record.worker?.terminate();
+            record.worker=null;
+            record.workerFailed=true;
+            record.recallKey=null;
+            schedule();
+          };
+          record.worker.onerror=failed;
+          record.worker.onmessage=({data})=>{
+            if(records.get(surface)!==record || record.generation!==data.generation) { data.bitmap?.close(); return; }
+            if(!data.bitmap) { failed(); return; }
+            record.canvas.width=data.bitmap.width;
+            record.canvas.height=data.bitmap.height;
+            record.canvas.getContext("2d",{alpha:false}).drawImage(data.bitmap,0,0);
+            data.bitmap.close();
+            markRendered(surface,data.result);
+            if(!record.plate.isConnected) surface.append(record.plate);
+          };
+        }
+        record.worker.postMessage({...packet,generation});
+        return;
+      } catch {
+        record.worker?.terminate();
+        record.worker=null;
+        record.workerFailed=true;
+      }
+    }
+    source=document.createElement("canvas");
+    if(!paintBackground(source,background,imageWidth,imageHeight)) return;
+  } else {
+    source=sampleWorkspace(scene,capture,imageWidth,imageHeight,{skip:surfaceSelector,includeText:!readingOverlay});
+    if(!source) return;
   }
   const result = drawGlass(record.canvas, source, { x: 0, y: 0, width: source.width, height: source.height },
     { ...shape, inset }, material, interaction);
@@ -141,7 +208,7 @@ function refresh() {
       sizes.observe(surface);
       clips.observe(surface);
       if (!surface.matches(".note-tab-group")) {
-        state.observe(surface, { attributes: true, attributeFilter: ["hidden", "class", "open"] });
+        state.observe(surface, { attributes: true, attributeFilter: ["hidden", "class", "open", "data-awaiting-result"] });
       }
     }
     const width = surface.offsetWidth;
@@ -161,7 +228,8 @@ function refresh() {
       continue;
     }
     const shape = { width, height, radius: radiusOf(surface, width, height) };
-    applyGlass(surface, shape, box, material);
+    if (surface.matches(".recall-results")) paintRecallAfterResults(surface);
+    else applyGlass(surface, shape, box, material);
   }
   preview?.redraw(material);
 }

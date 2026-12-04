@@ -21,3 +21,25 @@ export function rememberNewImport(storage, input) {
   try { storage.setItem(key, JSON.stringify(receipt)); }
   catch { /* Import succeeds even when this browser cannot remember filing eligibility. */ }
 }
+
+export function knownFilingImport(accountId, noteId) {
+  if (!accountId || !noteId) return false;
+  try {
+    const key = importReceiptPrefix + encodeURIComponent(accountId) + "." + encodeURIComponent(noteId);
+    const receipt = JSON.parse(globalThis.localStorage.getItem(key));
+    return receipt?.accountId === accountId && receipt.noteId === noteId && receipt.origin === "import";
+  } catch { return false; }
+}
+
+export function filingTitle(native, userTitle, imported) {
+  return native && !imported ? userTitle || "" : "";
+}
+
+// Legacy Web Markdown can prepend the import filename to the authored text.
+// The filename envelope is recognizable even on a browser without a receipt.
+export function filingMarkdownSource(raw, native, path, imported) {
+  if (native) return raw;
+  const header = /^([^\n]*)\r?\n\r?\n/u.exec(raw);
+  const stem = (path || "").split("/").pop().replace(/\.md$/iu, "");
+  return header && (imported || header[1].trim().toLowerCase() === stem.toLowerCase()) ? raw.slice(header[0].length) : raw;
+}

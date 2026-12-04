@@ -43,7 +43,8 @@
       const bodyTerms = terms.filter(function (term) { return body.includes(term); }).length;
       const folderTerms = terms.filter(function (term) { return folder.includes(term); }).length;
       let phraseTier = 0;
-      if (title.includes(normalized)) phraseTier = 3;
+      if (title.trim() === normalized) phraseTier = 4;
+      else if (title.includes(normalized)) phraseTier = 3;
       else if (body.includes(normalized)) phraseTier = 2;
       else if (folder.includes(normalized)) phraseTier = 1;
       const updatedAt = Number(note.updatedAt);

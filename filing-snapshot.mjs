@@ -1,5 +1,7 @@
 // This reader has no dependency on the display cache. A change token is usable
 // only after the last page of the requested private account zone was observed.
+import { filingMarkdownSource, filingTitle } from "./filing-eligibility.mjs";
+import { verifiedOrganization } from "./organization-features.mjs";
 import { metadataChangeOptions, isLibraryRecord } from "./cloudkit-web-zone.mjs";
 import { isPermanentlyDeletedNote } from "./note-metadata.mjs";
 import { cloudKitAssetURL } from "./cloudkit-share-reader.mjs";
@@ -33,14 +35,7 @@ async function scan(readPage, current) {
 }
 
 async function readText(record, native, fetchAsset, imported) {
-  const project = text => {
-    // Web Markdown may repeat the import filename as a synthetic title.
-    // A different browser has no local import receipt, so recognize the envelope too.
-    const header = /^([^\n]*)\r?\n\r?\n/u.exec(text);
-    const stem = (value(record,"relativePath") || "").split("/").pop().replace(/\.md$/iu,"");
-    const envelope = !native && header && (imported || header[1].trim().toLowerCase() === stem.toLowerCase());
-    return markdownFilingText(envelope ? text.slice(header[0].length) : text);
-  };
+  const project = text => markdownFilingText(filingMarkdownSource(text, native, value(record,"relativePath"), imported));
   const raw = value(record, native ? "text" : "body");
   const asset = value(record, native ? "text_ckAsset" : "bodyAsset");
   if (native ? (!raw && asset) : value(record, "bodyStorageRaw") === "asset") {
@@ -57,7 +52,7 @@ async function readText(record, native, fetchAsset, imported) {
 }
 
 export async function filingSnapshot({ accountId, appleId, current, database, zoneID, native, richStore,
-  privateNote, preparePrivate, noteIds = new Set(), includeUnfiled = false, allowAbsentRichZone = includeUnfiled, importIds = new Set(), fetchAsset = fetch }) {
+  privateNote, preparePrivate, organizationFor, noteIds = new Set(), includeUnfiled = false, allowAbsentRichZone = includeUnfiled, importIds = new Set(), fetchAsset = fetch }) {
   const zoneName = native ? "com.apple.coredata.cloudkit.zone" : "ArborNotes";
   const ownZone = zone => zone?.zoneName === zoneName && [zone.ownerName, zone.ownerRecordName]
     .every(owner => owner == null || owner === "_defaultOwner" || owner === appleId);
@@ -120,8 +115,12 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
     requireFact(current());
     const projection = { id, revision, title: title || "", body: await body(), accountId };
     requireFact(current() && typeof projection.body === "string");
+    // The private snapshot owns eligibility. Only reuse a previously indexed
+    // feature set when its vocabulary matches this fresh source projection.
+    projection.organization = await verifiedOrganization(projection.title,projection.body,organizationFor?.(id,revision));
+    requireFact(current());
     sources.set(id, { record, folderId, projection });
-    if (folderId) evidence.push({ id, revision, folderId, title: projection.title, text: projection.body, accountId });
+    if (folderId) evidence.push({ id, revision, folderId, title: projection.title, text: projection.body, organization:projection.organization, accountId });
   }
   const logicalNotes = new Set();
   const notes = rows.filter(record => record.recordType === types[1]);
@@ -148,7 +147,7 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
         full.recordType === record.recordType && full.recordChangeTag === record.recordChangeTag &&
         !full.serverErrorCode && (!full.zoneID || ownZone(full.zoneID)) && !shared(full) && current());
       return readText(full, native, fetchAsset, importIds.has(id));
-    }, native && !importIds.has(id) ? value(record, "userTitle") : "");
+    }, filingTitle(native, value(record, "userTitle"), importIds.has(id)));
   }
   for (const [id, row] of rich.records) {
     requireFact(!legacy.records.has(id));

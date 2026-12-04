@@ -1,70 +1,14 @@
+import {safeText,tokens,topical,organizationFeatures} from "./organization-features.mjs";
+export {subjectTerms} from "./organization-features.mjs";
 const MAX_FOLDERS = 200;
 const MAX_EVIDENCE_RECORDS = 400;
 const MAX_QUERY_CHARS = 12_000;
 const MAX_EVIDENCE_CHARS = 4_000;
-const MAX_TOKENS = 128;
 const MAX_RETURNED_CANDIDATES = 5;
-
-const STOP_WORDS = new Set([
-  "about", "after", "again", "also", "among", "and", "are", "because", "been", "before", "being",
-  "between", "but", "can", "could", "did", "does", "each", "for", "from", "had", "has", "have",
-  "her", "here", "him", "his", "how", "into", "its", "just", "more", "most", "not", "our", "out",
-  "over", "she", "should", "some", "than", "that", "the", "their", "them", "then", "there", "these",
-  "they", "this", "those", "through", "too", "under", "until", "was", "were", "what", "when", "where",
-  "which", "while", "who", "will", "with", "would", "you", "your",
-  "any", "new", "old", "note", "notes", "need", "needs", "next", "update", "meeting", "please",
-  "follow", "today", "review", "later", "check", "tomorrow", "week", "again", "time", "make"
-]);
-
-function singular(term) {
-  if (term.length > 5 && term.endsWith("ies")) return term.slice(0, -3) + "y";
-  if (term.length > 4 && term.endsWith("s") && !/(ss|us|is)$/u.test(term)) return term.slice(0, -1);
-  return term;
-}
 
 // Explicit alternatives are a poor basis for a move even if one option is
 // described using more of a folder's vocabulary than the other.
 const unresolvedChoice = /\b(?:undecided|unresolved|unsure|uncertain|either|whether|versus|vs\.?|torn between|(?:choose|choosing|decide|deciding|choice|split) between|not (?:sure|clear|decided)|(?:could|might) (?:also )?(?:be|belong|fit|go) (?:in|under)|which (?:folder|project|team)|(?:belongs?|file|filing|put) (?:it )?(?:in|under) .{1,55} or)\b/iu;
-
-// These words can describe work in almost any folder. Their presence in a
-// competing folder is insufficient to identify the subject of a second task.
-const routineActions = new Set(("add adjust arrange ask bring buy call change check clean collect compare confirm contact " +
-  "copy create deliver discuss document draft email file fill finalize finish fix follow gather get give have hold inspect " +
-  "keep leave list log make mark measure meet move need note order organize pack perform pick plan prepare print put read " +
-  "record redo remove repair repeat replace report request reserve review revise run save scan schedule send set share " +
-  "show sort start store submit take talk test track try turn update use verify visit wait work write " +
-  "afternoon morning noon evening night monday tuesday wednesday thursday friday saturday sunday month week year day " +
-  "task step detail checklist item final first last next team group current status upcoming").split(" "));
-
-function topical(term) {
-  if (routineActions.has(term)) return false;
-  for (const ending of ["ing", "ed"]) {
-    if (!term.endsWith(ending)) continue;
-    const base = term.slice(0, -ending.length);
-    if (routineActions.has(base) || routineActions.has(base + "e") ||
-        base.length > 2 && base.at(-1) === base.at(-2) && routineActions.has(base.slice(0, -1))) return false;
-  }
-  return true;
-}
-
-function tokens(value) {
-  if (typeof value !== "string" || value.length === 0) return [];
-  const found = value.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || [];
-  const result = [];
-  const seen = new Set();
-  for (const word of found) {
-    const token = singular(word);
-    if (STOP_WORDS.has(word) || STOP_WORDS.has(token) || seen.has(token)) continue;
-    seen.add(token);
-    result.push(token);
-    if (result.length >= MAX_TOKENS) break;
-  }
-  return result;
-}
-
-function safeText(value, maxLength) {
-  return typeof value === "string" ? value.slice(0, maxLength) : "";
-}
 
 function abstain(reason, rankedCandidates) {
   return {
@@ -121,8 +65,7 @@ export function matchExistingFolder(input) {
     evidenceIds.add(entry.id);
     const profile = profileById.get(entry.folderId);
     if (!profile) return abstain("unknown-evidence-folder");
-    const text = safeText(entry.title, 1_000) + " " + safeText(entry.text, MAX_EVIDENCE_CHARS);
-    const recordTerms = new Set(tokens(text));
+    const recordTerms = new Set((entry.organization || organizationFeatures(entry.title,entry.text)).evidenceTerms);
     // Copies of one note cannot independently corroborate a placement.
     const signature = [...recordTerms].sort().join(" ");
     if (!signature || profile.signatures.has(signature)) continue;
@@ -131,7 +74,7 @@ export function matchExistingFolder(input) {
     for (const token of recordTerms) profile.evidenceTerms.add(token);
   }
 
-  const queryTerms = tokens(noteText);
+  const queryTerms = (note.organization || organizationFeatures(note.title,note.body)).queryTerms;
   if (queryTerms.length < 3) return abstain("too-little-content");
 
   const documentFrequency = new Map();
@@ -238,6 +181,3 @@ export function matchExistingFolder(input) {
     rankedCandidates: rankedCandidates
   };
 }
-
-// Folder proposals and private profiles use the same bounded vocabulary as filing.
-export const subjectTerms = text => tokens(safeText(text, MAX_QUERY_CHARS)).filter(topical);

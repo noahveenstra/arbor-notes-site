@@ -154,6 +154,7 @@
     restoreHiddenNoteName: "",
     selectedFolder: "",
     showingArchive: false,
+    showingUnfiled: false,
     actionMenuRecordName: null,
     actionMenuInvoker: null,
     actionMenuSelection: false,
@@ -682,6 +683,7 @@
     state.nativeZoneID = null;
     state.nativeZoneExists = false;
     state.selectedFolder = "";
+    state.showingUnfiled = false;
     state.showingArchive = false;
     state.actionMenuRecordName = null;
     state.actionMenuInvoker = null;
@@ -2145,11 +2147,35 @@
     $(heading).focus({ preventScroll: true });
   }
 
+  let filingProfileCache, proposalUI, proposalModule, suggestionSessionOptOut;
+  const suggestionPreference = window.ArborFolderSuggestionPreference;
+  function suggestionsEnabled() {
+    const account = autoFilingAccountID();
+    return config.folderSuggestionsEnabled === true && account !== suggestionSessionOptOut &&
+      suggestionPreference.isEnabledForAccount(autoFilingStorage(), account);
+  }
+  function refreshProposals(force = false) {
+    const viewing = () => state.showingUnfiled && config.folderSuggestionsEnabled === true &&
+      !state.showingArchive && !state.selectedFolder && !frame.classList.contains("is-arbors-open");
+    if (!viewing() || !browserLibraryOwner()) { proposalUI?.reset(); return; }
+    proposalModule ||= import("./proposal-review.mjs").then(module => {
+      proposalUI = module.proposalReview({host:$("folder-proposals"), contextFor:filingContext,
+        enabled:suggestionsEnabled, owner:browserLibraryOwner, viewing});
+      return proposalUI;
+    }).catch(error => { proposalModule = null; throw error; });
+    void proposalModule.then(ui => {
+      if (!viewing()) return;
+      const notes = [...state.notes, ...(richLibrary?.notes.values() || [])];
+      const signature = JSON.stringify([browserLibraryOwner(), suggestionsEnabled(), browserOffline(),
+        state.syncToken, state.folders.map(f => [f.uuid,f.path]), notes.map(n => [n.recordName,n.folderPath,n.revision || n.record?.recordChangeTag])]);
+      ui.show(signature,force);
+    }).catch(() => {});
+  }
   async function filingContext() {
     const accountId = browserLibraryOwner(), appleId = state.connectionUserID;
     const database = state.database, zoneID = state.nativeZoneID, native = state.nativeSchema;
     const session = state.accountSession, transport = state.arborCloudKitTransport;
-    const current = () => config.environment === "production" && config.autoFilingEnabled !== false && !state.demo &&
+    const current = () => config.environment === "production" && !state.demo &&
       !browserOffline() && zoneID && accountSessionCurrent(session) && database === state.database &&
       zoneID === state.nativeZoneID && state.nativeZoneExists && accountId && browserLibraryOwner() === accountId;
     if (!current() || !transport?.hasToken()) return null;
@@ -2164,10 +2190,41 @@
         putToken(...args) { if (current()) transport.authTokenStore.putToken(...args); } },
       fetchImpl: (input, init) => transport.fetchForSession(input, init, current)
     });
+    const { filingFeedback } = await import("./filing-profiles.mjs");
+    if (!current()) return null;
+    if (filingProfileCache?.accountId !== accountId) filingProfileCache = {accountId, terms:new Map()};
+    const feedback = filingFeedback(localStorage, accountId);
+    const {placementMarkers} = await import("./filing-markers.mjs");
+    const markers = placementMarkers(client,accountId,appleId,current);
     let privateIds;
     const prefix = importReceiptPrefix + encodeURIComponent(accountId) + ".";
     const receipts = () => localFilingReceipts(localStorage, accountId, library.prefix);
-    return { accountId, appleId, current, database, zoneID, native, richStore, richLibrary: library, receipts,
+    return { accountId, appleId, current, database, zoneID, native, richStore, richLibrary: library, receipts, feedback, markers, profileCache:filingProfileCache.terms,
+      adaptiveEnabled: config.adaptiveFilingEnabled === true,
+      cleanName: cleanFolderName,
+      async ownsFolder(folder, op) {
+        const value = folder.record.fields[native ? "CD_createdAt" : "createdAt"]?.value;
+        if (new Date(value).getTime() !== op.created) return false;
+        const [claim] = await markers.read([{id:folder.id,revision:"folder-create-" + op.created,folderId:folder.path}]);
+        return claim?.moveId === op.id;
+
+      },
+      async createFolder(folder, op, allowed, unchanged) {
+        if (!current()) throw Error("Account changed.");
+        const plan = {uuid:folder.id, path:folder.path, name:folder.path.split("/").pop(),
+          recordName:(native ? "CD_NoteFolder_" : "Folder-") + folder.id};
+        const claim = await markers.record(folder.id,"folder-create-" + op.created,folder.path,"manual",op.id);
+        if (!claim || !allowed() || !await unchanged() || !allowed()) throw Error("This folder approval is no longer current.");
+        const record = notesExporterFolderRecord(plan,folder.parent,new Date(op.created));
+        const response = assertResponse(await createOnlyToDatabase(record));
+        const saved = response.records?.find(row => row.recordName === plan.recordName);
+        if (!current() || !saved?.recordChangeTag || !sameImportedFolderIdentity(saved,plan,folder.parent) ||
+            !recordFieldValuesMatch(record,saved)) throw Error("Folder creation is awaiting verification.");
+        applyLibraryRecord(saved);
+        syncDerivedCollections();
+        renderFolderTree();
+        return saved;
+      },
       titleFor: id => library.notes.get(id)?.title || state.notes.find(note => note.recordName === id)?.title,
       isRich: id => id.startsWith("rich-note-") && !state.records.has(id),
       receiptCurrent(receipt) {
@@ -2208,6 +2265,21 @@
     };
   }
 
+  // Only advance ownership across a confirmed conditional content write. An
+  // adopted, conflicted or remotely observed revision cannot certify a move.
+  async function rememberFilingRevision(noteId, before, after, path, explicitCreate, session) {
+    if (!(config.adaptiveFilingEnabled || config.folderSuggestionsEnabled) || !path || !after || state.demo) return;
+    try {
+      const c = await filingContext();
+      if (!accountSessionCurrent(session) || !c?.current()) return;
+      const folderId = state.folders.find(f=>f.path === path)?.uuid;
+      const record = state.records.get(noteId) || {recordName:noteId,fields:{noteUUID:field(noteId.slice(10))}};
+      if (!folderId || !await c.privateNote(record,true)) return;
+      const prior = before && (await c.markers.read([{id:noteId,revision:before,folderId}]))[0];
+      if (prior || explicitCreate) await c.markers.record(noteId,after,folderId,prior?.disposition || "manual",prior?.moveId || crypto.randomUUID());
+    } catch { /* Missing proof leaves a revision ineligible for learning or Undo. */ }
+  }
+
   function filingControlsReady() {
     filingReady ||= import("./filing-controls.mjs").then(module => {
       filingUI = module.filingControls({ contextFor: filingContext, enabled: () => currentAutoFilingPreference().enabled,
@@ -2240,6 +2312,13 @@
   }
 
   function syncAutoFilingControls() {
+    const released = config.folderSuggestionsEnabled === true;
+    const pref = suggestionPreference.read(autoFilingStorage(),autoFilingAccountID());
+    for (const row of document.querySelectorAll("[data-folder-suggestions]")) row.hidden = !released;
+    for (const id of ["welcome-suggest-folders","settings-suggest-folders"]) {
+      $(id).disabled = !released || !pref.available;
+      $(id).checked = suggestionsEnabled();
+    }
     const result = currentAutoFilingPreference();
     if (!result.enabled) filingUI?.stopPending();
     [$("welcome-auto-filing-enabled"), $("settings-auto-filing-enabled")].forEach(function (control) {
@@ -2905,6 +2984,7 @@
         state.noteSelectionNavigationRevision += 1;
         flushSave().finally(function () {
           state.showingArchive = false;
+          state.showingUnfiled = false;
           state.selectedFolder = folder.path;
           if (!state.preferences.tabsEnabled) {
             state.selectedRecordName = null;
@@ -2949,6 +3029,7 @@
     if (state.pendingNewNoteRecords.has(note.recordName) && note.title === "Untitled" && !String(note.editorBody || "")) return false;
     if (state.showingArchive !== isArchived(note.record)) return false;
     if (state.showingArchive) return true;
+    if (state.showingUnfiled) return !note.folderPath;
     if (state.selectedFolder && !(note.folderPath === state.selectedFolder || note.folderPath.indexOf(state.selectedFolder + "/") === 0)) return false;
     return true;
   }
@@ -3039,7 +3120,7 @@
         openNote(note.recordName);
       }
     });
-    if (note.rich) {
+    if (note.rich && (config.adaptiveFilingEnabled !== true || note.shared !== false)) {
       card.draggable = false;
       card.removeAttribute("aria-haspopup");
       card.removeAttribute("aria-controls");
@@ -3102,9 +3183,9 @@
     const archive = Boolean(state.showingArchive);
     const folder = archive ? "" : state.selectedFolder;
     const owner = state.demo ? "sample-preview" : String(state.connectionUserID || "signed-out");
-    const label = archive ? "Archive" : (folder ? "folder " + folder : "All Notes");
+    const label = archive ? "Archive" : state.showingUnfiled ? "Unfiled" : (folder ? "folder " + folder : "All Notes");
     return {
-      key: owner + "\u001f" + String(state.accountSession) + "\u001f" + "library\u001f" + (archive ? "archive" : "notes") + "\u001f" + folder,
+      key: owner + "\u001f" + String(state.accountSession) + "\u001f" + "library\u001f" + (archive ? "archive" : state.showingUnfiled ? "unfiled" : "notes") + "\u001f" + folder,
       label: label,
       ids: (visible || orderedVisibleNotes()).filter(note => !note.rich).map(function (note) { return note.recordName; })
     };
@@ -3177,6 +3258,7 @@
   }
 
   function renderNotes() {
+    refreshProposals();
     renderOpenNoteTabs();
     const list = $("note-list");
     const visible = orderedVisibleNotes();
@@ -3240,7 +3322,7 @@
       count.textContent = String(visible.length);
       count.removeAttribute("aria-label");
     }
-    $("list-heading").textContent = state.showingArchive ? "Archive" : (state.selectedFolder ? state.selectedFolder.split("/").pop() : "All Notes");
+    $("list-heading").textContent = state.showingArchive ? "Archive" : state.showingUnfiled ? "Unfiled" : (state.selectedFolder ? state.selectedFolder.split("/").pop() : "All Notes");
     if (!visible.length) {
       list.replaceChildren();
       list.removeAttribute("aria-activedescendant");
@@ -3262,7 +3344,7 @@
         setListMessage(state.loadRecordsErrorMessage, true, true, true);
         return;
       }
-      const message = state.showingArchive ? "Archive is empty." : (state.query ? "No notes match that search." : (state.selectedFolder ? "This folder is empty. Create a note or drag one here." : (state.nativeSchema ? (state.nativeZoneExists ? "This iCloud account has no notes in Arbor yet." : "No synced Arbor notes were found in this iCloud account yet. Open Arbor on an Apple device and allow its notes to finish syncing, then reload here.") : "No notes yet. Create a note to get started.")));
+      const message = state.showingArchive ? "Archive is empty." : state.showingUnfiled ? "No unfiled notes." : (state.query ? "No notes match that search." : (state.selectedFolder ? "This folder is empty. Create a note or drag one here." : (state.nativeSchema ? (state.nativeZoneExists ? "This iCloud account has no notes in Arbor yet." : "No synced Arbor notes were found in this iCloud account yet. Open Arbor on an Apple device and allow its notes to finish syncing, then reload here.") : "No notes yet. Create a note to get started.")));
       setListMessage(message, true, false);
       return;
     }
@@ -3620,7 +3702,12 @@
           : (state.notes.length ? "Refreshing your notes…" : "Loading your notes…");
       } else emptyStateCopy.textContent = "Choose a note to read it.";
     }
-    const showingAllNotes = !frame.classList.contains("is-arbors-open") && !state.showingArchive && state.selectedFolder === "";
+    const showingAllNotes = !frame.classList.contains("is-arbors-open") && !state.showingArchive && !state.showingUnfiled && state.selectedFolder === "";
+    const unfiled = $("unfiled-notes-button");
+    unfiled.hidden = config.folderSuggestionsEnabled !== true;
+    unfiled.classList.toggle("is-selected", state.showingUnfiled);
+    if (state.showingUnfiled) unfiled.setAttribute("aria-current", "page");
+    else unfiled.removeAttribute("aria-current");
     $("all-notes-button").classList.toggle("is-selected", showingAllNotes);
     $("all-notes-button").classList.toggle("is-active", showingAllNotes);
     if (showingAllNotes) $("all-notes-button").setAttribute("aria-current", "page");
@@ -5516,6 +5603,9 @@
       if (!current()) return;
       richLibrary = adapter.compositionLibrary({ owner, current,
         historyAuthor: accountDisplayName,
+        filingRevision: (id, before, after, folder, created) => {
+          if (current()) void rememberFilingRevision("rich-note-" + id,before,after,folder,created,state.accountSession);
+        },
         historyError: id => updateNoteVersionView("rich-note-" + id, null, "History couldn’t be saved here. Arbor will retry."),
         async writeHistory(id, event) {
           const context = await getNoteVersionContext();
@@ -5891,6 +5981,7 @@
     collapseSearchField({ clear: true, restoreFocus: false });
     arborsBeta?.leave();
     state.showingArchive = false;
+    state.showingUnfiled = false;
     state.selectedFolder = "";
     openNote(recordName).then(async function (opened) {
       if (!opened || !candidate || !accountSessionCurrent(session)) { renderAll(); return; }
@@ -12766,7 +12857,17 @@
     const acknowledged = records.find(function (item) {
       return confirmsNoteVersion(item, record);
     });
-    if (acknowledged) return acknowledged;
+    if (acknowledged) {
+      const old = state.records.get(record.recordName);
+      const location = r => isNativeModelRecord(r,"CapturedNote") ? state.folders.find(f=>f.uuid === fieldValue(r,"folderID"))?.path :
+        parentPath(recordPath(r) || "");
+      const path = location(acknowledged);
+      const sameBase = old && old.recordChangeTag === record.recordChangeTag && location(old) === path;
+      if (path && (sameBase || options.createOnly) && !ownedShareRecord(acknowledged)) {
+        void rememberFilingRevision(record.recordName,sameBase && record.recordChangeTag,acknowledged.recordChangeTag,path,options.createOnly,state.accountSession);
+      }
+      return acknowledged;
+    }
 
     // A write can reach iCloud without returning its saved record. Read it
     // once before treating an incomplete acknowledgement as a failure.
@@ -13498,6 +13599,7 @@
     if (!accountSessionCurrent(target.session)) return { name };
     const receipt = { accountId:browserLibraryOwner(), noteId:name, revision:saved.revision, folder:target.folder, created:saved.createdHere === true };
     rememberNewImport(localStorage, receipt);
+    if (receipt.created && target.folder) void rememberFilingRevision(name,null,saved.revision,target.folder,true,target.session);
     if (localStorage.getItem(key) === id) localStorage.removeItem(key);
     try { await library.discover(true); } catch { /* The create is already acknowledged. */ }
     return { name, adopted:!receipt.created, eligible:receipt.created && !receipt.folder };
@@ -13634,8 +13736,7 @@
     };
   }
 
-  function notesExporterFolderRecord(plan, parentUUID) {
-    const now = new Date();
+  function notesExporterFolderRecord(plan, parentUUID, now = new Date()) {
     if (state.nativeSchema) {
       const record = {
         recordChangeTag: null,
@@ -14033,6 +14134,7 @@
       syncDerivedCollections();
       if (!settings.preserveSelection) {
         state.selectedFolder = path;
+        state.showingUnfiled = false;
         state.showingArchive = false;
       }
       renderAll();
@@ -14377,6 +14479,36 @@
     if (!operationContext) await flushSave();
     if (!isCurrent()) return { ok: false, error: "The account or source collection changed before the move finished." };
     if (state.dirty) return { ok: false, error: "Your latest edit is still on this browser. Sync it before moving this note." };
+    if (config.adaptiveFilingEnabled === true && richLibrary?.notes.has(recordName)) {
+      try {
+        const c = await filingContext();
+        if (!c?.current() || !isCurrent()) throw Error("Reconnect to move this note.");
+        const {filingSnapshot} = await import("./filing-snapshot.mjs");
+        const lib = await filingSnapshot({...c,noteIds:new Set([recordName])});
+        const source = lib.sources.get(recordName);
+        const from = source?.folderId ? lib.folders.find(f => f.id === source.folderId)?.path : "";
+        const destination = folderPath && lib.folders.find(f => f.path === folderPath);
+        if (!source || from === undefined || folderPath && !destination) throw Error("The note or folder is unavailable.");
+        if (from === folderPath) return {ok:true,skipped:true};
+        const moveId = crypto.randomUUID(), revision = source.projection.revision;
+        const active = () => isCurrent() && c.current();
+        const saved = await c.richLibrary.withFilingHandle(recordName.slice(10),async handle =>
+          await handle.relocate({revision,approvedRevision:revision,from,to:folderPath,moveId,allowed:active,
+            validate:async()=> active() && await c.privateNote(source.record,true) && await lib.unchanged() && active()}) &&
+          handle.undoRevision(moveId));
+        if (!saved) throw Error("The note changed. Review its current folder.");
+        if (active()) {
+          const rejected = c.feedback.read().find(f=>f.noteId === recordName && f.folderId === source.folderId && f.disposition === "pending");
+          if (rejected) c.feedback.record(recordName,source.folderId,"undo",source.projection.title + " " + source.projection.body);
+          if (destination) await c.markers.record(recordName,saved,destination.id,"manual",moveId).catch(()=>false);
+        }
+        renderAll();
+        return {ok:true};
+      } catch (error) {
+        if (isCurrent() && !settings.silent) showToast(readableError(error),true);
+        return {ok:false,error:readableError(error)};
+      }
+    }
     const note = state.notes.find(function (item) { return item.recordName === recordName; });
     if (!note) return { ok: false, error: "The note is no longer available in this account." };
     if (note.folderPath === folderPath) return { ok: true, skipped: true };
@@ -14384,6 +14516,25 @@
       return { ok: false, error: "The destination folder is no longer available." };
     }
     const navigationBefore = navigationSnapshot();
+    const owner = browserLibraryOwner();
+    const previous = state.folders.find(f => f.path === note.folderPath)?.uuid;
+    const destinationId = state.folders.find(f => f.path === folderPath)?.uuid;
+    async function rememberPlacement(saved) {
+      if (!owner || config.adaptiveFilingEnabled !== true) return;
+      try {
+        const { filingFeedback } = await import("./filing-profiles.mjs");
+        if (!isCurrent() || browserLibraryOwner() !== owner) return;
+        const feedback = filingFeedback(localStorage,owner);
+        const rejected = feedback.read().find(f => f.folderId === previous && f.noteId === recordName && f.disposition === "pending");
+        if (rejected) feedback.record(recordName,previous,"undo",rejected.terms.join(" "));
+        if (destinationId) {
+          const c = await filingContext();
+          if (isCurrent() && c?.current() && await c.privateNote(saved,true)) {
+            await c.markers.record(recordName,saved.recordChangeTag,destinationId,"manual",crypto.randomUUID());
+          }
+        }
+      } catch { /* Optional local learning cannot fail a completed move. */ }
+    }
     const fields = nativeSchema ? ["folderID"] : ["relativePath"];
     const beforePatch = patchForRecord(note.record, fields);
     try {
@@ -14392,7 +14543,8 @@
         const saved = await updateNoteMetadata(recordName, { folderID: field(destination ? destination.uuid : null) }, operationContext);
         if (!isCurrent()) return { ok: false, error: "The account or source collection changed before the move finished." };
         renderAll();
-        recordPatchHistory(recordName, "Move note", fields, beforePatch, patchForRecord(saved, fields), navigationBefore, navigationSnapshot());
+        void rememberPlacement(saved);
+      recordPatchHistory(recordName, "Move note", fields, beforePatch, patchForRecord(saved, fields), navigationBefore, navigationSnapshot());
         if (!settings.silent) showToast("Note moved to " + (folderPath || "All Notes") + ".");
         return { ok: true };
       }
@@ -14406,6 +14558,7 @@
       const saved = await updateNoteMetadata(recordName, { relativePath: field(path) }, operationContext);
       if (!isCurrent()) return { ok: false, error: "The account or source collection changed before the move finished." };
       renderAll();
+      void rememberPlacement(saved);
       recordPatchHistory(recordName, "Move note", fields, beforePatch, patchForRecord(saved, fields), navigationBefore, navigationSnapshot());
       if (!settings.silent) showToast("Note moved to " + (folderPath || "All Notes") + ".");
       return { ok: true };
@@ -15005,13 +15158,14 @@
   }
 
   function navigationSnapshot() {
-    return { note: state.selectedRecordName, folder: state.selectedFolder, archive: Boolean(state.showingArchive) };
+    return { note: state.selectedRecordName, folder: state.selectedFolder, archive: Boolean(state.showingArchive), unfiled: state.showingUnfiled };
   }
 
   function restoreHistoryNavigation(snapshot) {
     const target = snapshot || {};
     state.selectedFolder = String(target.folder || "");
     state.showingArchive = Boolean(target.archive);
+    state.showingUnfiled = !!target.unfiled && !state.showingArchive && !state.selectedFolder;
     closeNoteActions();
     const note = target.note && state.notes.find(function (item) { return item.recordName === target.note && !isArchived(item.record); });
     state.selectedRecordName = note ? note.recordName : null;
@@ -16204,8 +16358,9 @@
   }
 
   function openNoteContextMenu(recordName, clientX, clientY, invoker) {
-    const note = state.notes.find(function (item) { return item.recordName === recordName; });
-    if (!note) return;
+    const note = state.notes.find(function (item) { return item.recordName === recordName; }) ||
+      (config.adaptiveFilingEnabled === true && richLibrary?.notes.get(recordName));
+    if (!note || note.rich && note.shared !== false) return;
     closeNoteActions(false);
     const menu = $("note-context-menu");
     const submenu = $("note-folder-submenu");
@@ -16226,8 +16381,8 @@
     openButton.hidden = selected;
     folderButton.hidden = archived;
     folderButton.disabled = selected && (state.noteSelectionBusy || !state.database);
-    archiveButton.hidden = selected;
-    $("context-select-note").hidden = selected || !fromRail;
+    archiveButton.hidden = selected || !!note.rich;
+    $("context-select-note").hidden = selected || !fromRail || !!note.rich;
     $("context-select-note").disabled = state.noteSelectionBusy;
     const scope = noteSelection.snapshot();
     const selectAll = $("note-selection-select-all");
@@ -16252,7 +16407,7 @@
       const name = folder.path.split("/").pop();
       leafNames.set(name, (leafNames.get(name) || 0) + 1);
     });
-    const rootDestination = selected ? '<button class="note-folder-item" type="button" role="menuitem" tabindex="-1" data-folder-path=""><span>All Notes</span></button>' : "";
+    const rootDestination = selected || note.rich && note.folderPath ? '<button class="note-folder-item" type="button" role="menuitem" tabindex="-1" data-folder-path=""><span>All Notes</span></button>' : "";
     const back = '<button class="context-menu-item" id="context-folder-back" type="button" role="menuitem" tabindex="-1" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"></path></svg><span>Back to Note Actions</span></button>';
     submenu.innerHTML = back + rootDestination + (folders.length ? folders.map(function (folder) {
       const descendants = folder.path + "/";
@@ -16414,10 +16569,27 @@
     $("settings-reorganize").addEventListener("click", () => {
       void filingControlsReady().then(ui => ui.reorganize()).catch(() => showToast("Couldn’t open folder organization.", true));
     });
+    for (const id of ["welcome-suggest-folders","settings-suggest-folders"]) {
+      $(id).addEventListener("change", event => {
+        const enabled = event.currentTarget.checked, account = autoFilingAccountID();
+        if (suggestionPreference.write(autoFilingStorage(),account,enabled)) suggestionSessionOptOut = null;
+        else {
+          if (!enabled) suggestionSessionOptOut = account;
+          showToast("This browser couldn’t save the folder suggestion preference.",true);
+        }
+        syncAutoFilingControls();
+        refreshProposals(true);
+      });
+    }
     for (const id of ["welcome-auto-filing-enabled", "settings-auto-filing-enabled"]) {
       $(id).addEventListener("change", event => saveAutoFilingPreference(event.currentTarget));
     }
     window.addEventListener("storage", event => {
+      if (event.key === suggestionPreference.keyForAccount(autoFilingAccountID()) ||
+          event.key?.startsWith("arbor.web.folder-proposal.v1." + encodeURIComponent(browserLibraryOwner()) + ".")) {
+        syncAutoFilingControls();
+        refreshProposals(true);
+      }
       if (event.key === autoFilingPreference?.keyForAccount(autoFilingAccountID())) {
         if (event.newValue === "false") filingUI?.stopPending();
         syncAutoFilingControls();
@@ -16500,10 +16672,11 @@
       button.addEventListener("mousedown", function (event) { event.preventDefault(); });
       button.addEventListener("click", function () { applyRichFormat(button.dataset.richFormat); });
     });
-    $("all-notes-button").addEventListener("click", function () {
+    for (const id of ["all-notes-button", "unfiled-notes-button"]) $(id).addEventListener("click", function () {
       state.noteSelectionNavigationRevision += 1;
       flushSave().finally(function () {
         state.showingArchive = false;
+        state.showingUnfiled = id === "unfiled-notes-button";
         state.selectedFolder = "";
         closeNoteActions();
         if (!state.preferences.tabsEnabled) selectNote(null);
@@ -16514,6 +16687,7 @@
     $("archive-notes-button").addEventListener("click", function () {
       state.noteSelectionNavigationRevision += 1;
       flushSave().finally(function () {
+        state.showingUnfiled = false;
         state.showingArchive = true;
         state.selectedFolder = "";
         closeNoteActions();
@@ -17004,7 +17178,7 @@
       setMobileNavigationOpen(!frame.classList.contains("sidebar-open"));
     });
     $("sidebar").addEventListener("click", function (event) {
-      if (event.target.closest("#all-notes-button, #archive-notes-button, .folder-row")) arborsBeta?.leave();
+      if (event.target.closest("#all-notes-button, #unfiled-notes-button, #archive-notes-button, .folder-row")) arborsBeta?.leave();
     }, true);
     $("settings-arbors-beta").addEventListener("change", function () {
       const scope = arborsBetaScope();
@@ -17633,6 +17807,7 @@
     if (!eligible() || verified.resolutionStatus !== "resolved") return false;
     closeSearchResults(false);
     state.showingArchive = false;
+    state.showingUnfiled = false;
     state.selectedFolder = "";
     if (!await openNote(anchor.noteId, { eligible }) || !eligible()) return false;
     renderAll();

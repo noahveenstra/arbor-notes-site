@@ -24,7 +24,7 @@ async function scan(readPage, current) {
       requireFact(textId(row.id) && !records.has(row.id));
       records.set(row.id, row);
     }
-    if (!page.more) return { records, token: page.token };
+    if (!page.more) return { records, token: page.token, absent:page.absent === true };
     requireFact(!seen.has(page.token));
     seen.add(page.token);
     token = page.token;
@@ -57,7 +57,7 @@ async function readText(record, native, fetchAsset, imported) {
 }
 
 export async function filingSnapshot({ accountId, appleId, current, database, zoneID, native, richStore,
-  privateNote, preparePrivate, noteIds, importIds = new Set(), fetchAsset = fetch }) {
+  privateNote, preparePrivate, noteIds = new Set(), includeUnfiled = false, allowAbsentRichZone = includeUnfiled, importIds = new Set(), fetchAsset = fetch }) {
   const zoneName = native ? "com.apple.coredata.cloudkit.zone" : "ArborNotes";
   const ownZone = zone => zone?.zoneName === zoneName && [zone.ownerName, zone.ownerRecordName]
     .every(owner => owner == null || owner === "_defaultOwner" || owner === appleId);
@@ -77,8 +77,14 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
     });
     return { rows, more: !!page.moreComing, token: page.syncToken };
   }
+  // A private, explicitly absent rich zone is a valid empty source for a
+  // legacy-only proposal. Recheck absence at each write boundary.
+  const absentToken = Symbol("absent private rich zone");
   async function richPage(token) {
-    const page = await richStore.changes(token, { filingIds: noteIds });
+    const page = await richStore.changes(token === absentToken ? undefined : token,{filingIds:noteIds,includeUnfiled});
+    if (allowAbsentRichZone && page.missing && (!token || token === absentToken)) {
+      return {rows:[],more:false,token:"missing-rich-zone",absent:true};
+    }
     requireFact(!page.missing && Array.isArray(page.entries));
     return { rows: page.entries.map(entry => ({ ...entry, id: "rich-note-" + entry.id })), more: page.more, token: page.cursor };
   }
@@ -120,9 +126,9 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
   const logicalNotes = new Set();
   const notes = rows.filter(record => record.recordType === types[1]);
   const richRecord = id => ({ recordName: id, fields: { noteUUID: { value: id.slice(10) } } });
-  const visible = notes.filter(record => noteIds.has(record.recordName) ||
+  const visible = notes.filter(record => includeUnfiled || noteIds.has(record.recordName) ||
     (native ? value(record, "folderID") : directory(value(record, "relativePath") || "")));
-  const richVisible = [...rich.records.values()].filter(row => !row.omitted && !row.removed && (row.folder || noteIds.has(row.id)));
+  const richVisible = [...rich.records.values()].filter(row => !row.omitted && !row.removed && (row.folder || includeUnfiled || noteIds.has(row.id)));
   requireFact(visible.length + richVisible.length <= 400 + noteIds.size && folders.length <= 200);
   if (preparePrivate) await preparePrivate([...visible, ...richVisible.map(row => richRecord(row.id))]);
   for (const record of notes) {
@@ -132,7 +138,7 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
     const uuid = value(record, native ? "id" : "noteUUID")?.toLowerCase();
     if (uuid) { requireFact(!logicalNotes.has(uuid)); logicalNotes.add(uuid); }
     const folder = native ? value(record, "folderID") : directory(path);
-    if (!folder && !noteIds.has(id)) continue;
+    if (!folder && !includeUnfiled && !noteIds.has(id)) continue;
     const folderId = native ? folder : byPath.get(folder)?.id;
     if (folder) requireFact(folderIDs.has(folderId));
     await add(record, id, record.recordChangeTag, folderId || "", async () => {
@@ -151,7 +157,7 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
     if (row.omitted) continue;
     const folder = byPath.get(row.folder);
     if (row.folder) requireFact(folder);
-    if (folder || noteIds.has(id)) await add(richRecord(id),
+    if (folder || includeUnfiled || noteIds.has(id)) await add(richRecord(id),
       id, row.revision, folder?.id || "", async () => {
         const { decodeDocument } = await import("./rich-document/writer.mjs");
         return richFilingText(decodeDocument(row.body));
@@ -159,8 +165,8 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
   }
   async function unchanged() {
     if (!current()) return false;
-    const [a, b] = await Promise.all([legacyPage(legacy.token), richPage(rich.token)]);
-    return current() && !a.more && !b.more && !a.rows.length && !b.rows.length && textId(a.token) && textId(b.token);
+    const [a, b] = await Promise.all([legacyPage(legacy.token), richPage(rich.absent ? absentToken : rich.token)]);
+    return current() && rich.absent === (b.absent === true) && !a.more && !b.more && !a.rows.length && !b.rows.length && textId(a.token) && textId(b.token);
   }
   requireFact(await unchanged());
   function pathAvailable(path, id, records = legacy.records) {

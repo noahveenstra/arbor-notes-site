@@ -238,3 +238,6 @@ export function matchExistingFolder(input) {
     rankedCandidates: rankedCandidates
   };
 }
+
+// Folder proposals and private profiles use the same bounded vocabulary as filing.
+export const subjectTerms = text => tokens(safeText(text, MAX_QUERY_CHARS)).filter(topical);

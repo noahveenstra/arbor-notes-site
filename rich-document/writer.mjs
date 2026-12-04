@@ -2312,7 +2312,7 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
     const record = await lookup(id);
     return record ? readRecord(id, record) : null;
   }
-  async function changes(cursor, { filingIds } = {}) {
+  async function changes(cursor, { filingIds, includeUnfiled = false } = {}) {
     checkSession();
     let page;
     try {
@@ -2349,7 +2349,7 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
       if (filingIds) {
         const path2 = record.fields.relativePath?.value;
         if (path2 != null && typeof path2 !== "string") throw new Error("Unknown rich-note location.");
-        if (record.share || record.parent || record.shareInfo || record.fields.archivedAt?.value != null || /^Archive\//iu.test(path2 || "") || !filingIds.has(name) && !path2?.includes("/")) {
+        if (record.share || record.parent || record.shareInfo || record.fields.archivedAt?.value != null || /^Archive\//iu.test(path2 || "") || !includeUnfiled && !filingIds.has(name) && !path2?.includes("/")) {
           entries.push({ id, omitted: true });
           continue;
         }

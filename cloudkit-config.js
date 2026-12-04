@@ -4,5 +4,7 @@ window.ARBOR_CLOUDKIT_CONFIG = Object.freeze({
   environment: "production",
   schemaMode: "web",
   attachmentPreview: true,
+  folderSuggestionsEnabled: false,
+  adaptiveFilingEnabled: true,
   sharedNoteAttachments: true,
 });

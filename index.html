@@ -94,6 +94,10 @@
           <li><a class="source-obsidian" href="https://usearbor.app/support/import/obsidian/" target="_blank" rel="noopener">Obsidian</a></li>
           <li><a class="source-bear" href="https://usearbor.app/support/import/bear/" target="_blank" rel="noopener">Bear</a></li>
         </ul>
+          <div class="welcome-auto-filing" data-folder-suggestions hidden>
+            <label><input id="welcome-suggest-folders" type="checkbox"> Suggest folders</label>
+            <p>See groups of related notes in Unfiled. Review their names and contents before creating a folder.</p>
+          </div>
           <div class="welcome-auto-filing">
             <label><input id="welcome-auto-filing-enabled" type="checkbox" checked> Automatically file new notes</label>
             <p>After you pause, Arbor can file a new unfiled note when it clearly matches an existing folder. You can undo the move. This also applies to new imports.</p>
@@ -235,6 +239,10 @@
           <img src="./icons/notes-on-top-of-each-other.svg" alt="">
           <span>All Notes</span>
         </button>
+        <button class="all-notes-link nav-row" id="unfiled-notes-button" type="button" title="Unfiled" hidden>
+          <img src="./icons/folder-stroke.svg" alt="">
+          <span>Unfiled</span>
+        </button>
         <button class="all-notes-link search-nav-button nav-row" id="search-nav-button" type="button" aria-label="Search notes" title="Search">
           <svg class="search-nav-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.7" cy="8.7" r="5.7"></circle><path d="m13 13 4 4"></path></svg>
           <span>Search</span>
@@ -291,6 +299,7 @@
         </div>
       </header>
       <p class="sr-only" id="note-selection-result" role="status" aria-live="polite"></p>
+      <div id="folder-proposals" class="folder-proposals" aria-label="Folder suggestions" hidden></div>
       <div class="note-list" id="note-list" role="listbox" aria-label="Notes"></div>
       <div class="list-message list-empty" id="list-message" role="status" aria-live="polite" hidden><span id="list-message-text"></span><button class="list-message-retry" id="list-message-retry" type="button" hidden>Try again</button></div>
     </section>
@@ -729,6 +738,10 @@
                 <input id="settings-auto-filing-enabled" type="checkbox" checked aria-describedby="auto-filing-settings-status">
               </label>
               <p class="settings-description" id="auto-filing-settings-status" role="status" aria-live="polite">Turning this off stops automatic filing. Separately confirmed manual reorganization remains available.</p>
+              <label class="settings-toggle-row" data-folder-suggestions for="settings-suggest-folders" data-setting-label="Suggest folders" hidden>
+                <span><strong>Suggest folders</strong><small>Review groups of related notes in Unfiled. You choose which notes to file and when to create the folder.</small></span>
+                <input id="settings-suggest-folders" type="checkbox">
+              </label>
               <div class="settings-actions"><button id="settings-reorganize" type="button">Reorganize Library…</button></div>
               <div class="filing-actions" id="filing-preview" aria-live="polite" hidden></div>
               <div class="filing-actions" id="import-filing-result" aria-live="polite" hidden></div>

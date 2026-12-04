@@ -1,6 +1,10 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.15";
+export const WEB_VERSION = "0.1.16";
 export const releaseNotes = [
+  {
+    version: "0.1.16", date: "2026-12-04",
+    Improved: ["Auto-file learns from notes you deliberately move or choose to keep in a folder. Undoing a placement helps Arbor avoid repeating it. New notes stay in Unfiled when the evidence is unclear."]
+  },
   {
     version: "0.1.15", date: "2026-12-03",
     Improved: ["Markdown imports that preserve their title and formatting exactly can now open as rich-text notes. If Arbor files a new import, its summary shows the destination and offers Undo."],

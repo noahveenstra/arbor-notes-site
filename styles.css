@@ -1178,3 +1178,58 @@ html[data-theme="light"] .welcome-mark { filter: none; }
 .filing-actions > div, .filing-actions > label { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-block: 6px; }
 .filing-actions button { color: var(--label); background: var(--surface-control); border: 1px solid var(--separator); border-radius: 6px; padding: 3px 8px; cursor: pointer; }
 .filing-actions > button + button { margin-inline-start: 6px; }
+
+.folder-proposals {
+  flex: 0 1 auto;
+  max-height: 55%;
+  overflow: auto;
+  padding: 0.5rem;
+}
+.folder-proposal-card {
+  padding: 12px;
+  margin-bottom: 8px;
+  background: var(--surface-editor);
+  color: var(--label);
+  border: 1px solid var(--separator);
+  border-radius: 10px;
+  font: 13px/1.45 var(--font-sans);
+}
+.folder-proposal-card > strong, .folder-proposal-card > small { display: block; }
+.folder-proposal-card > small { color: var(--secondary-label); margin-block: 2px 6px; }
+.folder-proposal-card input:not([type="checkbox"]) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  margin-block: 6px 8px;
+  padding-inline: 8px;
+  border: 1px solid var(--separator);
+  border-radius: 6px;
+  background: var(--surface-control);
+  color: var(--label);
+  font: inherit;
+}
+.folder-proposal-card label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.folder-proposal-card input[type="checkbox"] { flex: none; margin: 0; }
+.folder-proposals button {
+  margin: 6px 6px 0 0;
+  min-height: 32px;
+  padding: 3px 10px;
+  border: 1px solid var(--separator);
+  border-radius: 6px;
+  background: var(--surface-control);
+  color: var(--label);
+  font: inherit;
+  cursor: pointer;
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .folder-proposal-card label, .folder-proposals button,
+  .folder-proposal-card input:not([type="checkbox"]) { min-height: 44px; }
+}

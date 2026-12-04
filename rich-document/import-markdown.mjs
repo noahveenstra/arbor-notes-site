@@ -28,9 +28,9 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   mod
 ));
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/ajv/dist/runtime/ucs2length.js
+// node_modules/ajv/dist/runtime/ucs2length.js
 var require_ucs2length = __commonJS({
-  "../../../../tmp/arb223-next/rich-deps/node_modules/ajv/dist/runtime/ucs2length.js"(exports) {
+  "node_modules/ajv/dist/runtime/ucs2length.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     function ucs2length(str) {
@@ -1654,7 +1654,7 @@ var require_markdown = __commonJS({
   }
 });
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-string/lib/index.js
+// node_modules/mdast-util-to-string/lib/index.js
 var emptyOptions = {};
 function toString(value, options) {
   const settings = options || emptyOptions;
@@ -1691,7 +1691,7 @@ function node(value) {
   return Boolean(value && typeof value === "object");
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/decode-named-character-reference/index.dom.js
+// node_modules/decode-named-character-reference/index.dom.js
 var element = document.createElement("i");
 function decodeNamedCharacterReference(value) {
   const characterReference2 = "&" + value + ";";
@@ -1703,7 +1703,7 @@ function decodeNamedCharacterReference(value) {
   return character === characterReference2 ? false : character;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-util-chunked/index.js
+// node_modules/micromark-util-chunked/index.js
 function splice(list4, start, remove, items) {
   const end = list4.length;
   let chunkStart = 0;
@@ -1737,7 +1737,7 @@ function push(list4, items) {
   return items;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-util-combine-extensions/index.js
+// node_modules/micromark-util-combine-extensions/index.js
 var hasOwnProperty = {}.hasOwnProperty;
 function combineExtensions(extensions) {
   const all2 = {};
@@ -1777,7 +1777,7 @@ function constructs(existing, list4) {
   splice(existing, 0, 0, before);
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-util-decode-numeric-character-reference/index.js
+// node_modules/micromark-util-decode-numeric-character-reference/index.js
 function decodeNumericCharacterReference(value, base) {
   const code2 = Number.parseInt(value, base);
   if (
@@ -1795,12 +1795,12 @@ function decodeNumericCharacterReference(value, base) {
   return String.fromCodePoint(code2);
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-util-normalize-identifier/index.js
+// node_modules/micromark-util-normalize-identifier/index.js
 function normalizeIdentifier(value) {
   return value.replace(/[\t\n\r ]+/g, " ").replace(/^ | $/g, "").toLowerCase().toUpperCase();
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-util-character/index.js
+// node_modules/micromark-util-character/index.js
 var asciiAlpha = regexCheck(/[A-Za-z]/);
 var asciiAlphanumeric = regexCheck(/[\dA-Za-z]/);
 var asciiAtext = regexCheck(/[#-'*+\--9=?A-Z^-~]/);
@@ -1832,7 +1832,7 @@ function regexCheck(regex) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-factory-space/index.js
+// node_modules/micromark-factory-space/index.js
 function factorySpace(effects, ok3, type, max) {
   const limit = max ? max - 1 : Infinity;
   let size = 0;
@@ -1877,7 +1877,7 @@ function factorySpaceMinMax(effects, ok3, nok, type, min, max) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark/lib/initialize/content.js
+// node_modules/micromark/lib/initialize/content.js
 var content = {
   tokenize: initializeContent
 };
@@ -1927,7 +1927,7 @@ function initializeContent(effects) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-util-edit-map/index.js
+// node_modules/micromark-util-edit-map/index.js
 var EditMap = class {
   /**
    * Create a new edit map.
@@ -2025,7 +2025,7 @@ function addImplementation(editMap, at, remove, add, before) {
   editMap.index.set(at, change);
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark/lib/initialize/document.js
+// node_modules/micromark/lib/initialize/document.js
 var document2 = {
   tokenize: initializeDocument
 };
@@ -2219,7 +2219,7 @@ function tokenizeContainer(effects, ok3, nok) {
   return factorySpace(effects, effects.attempt(this.parser.constructs.document, ok3, nok), "linePrefix", this.parser.constructs.disable.null.includes("codeIndented") ? void 0 : 4);
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-util-classify-character/index.js
+// node_modules/micromark-util-classify-character/index.js
 function classifyCharacter(code2) {
   if (code2 === null || markdownLineEndingOrSpace(code2) || unicodeWhitespace(code2)) {
     return 1;
@@ -2229,7 +2229,7 @@ function classifyCharacter(code2) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-util-resolve-all/index.js
+// node_modules/micromark-util-resolve-all/index.js
 function resolveAll(constructs2, events, context) {
   const called = [];
   let index2 = -1;
@@ -2243,7 +2243,7 @@ function resolveAll(constructs2, events, context) {
   return events;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-core-commonmark/lib/attention.js
+// node_modules/micromark-core-commonmark/lib/attention.js
 var attention = {
   name: "attention",
   resolveAll: resolveAllAttention,
@@ -2366,7 +2366,7 @@ function movePoint(point3, offset) {
   point3._bufferIndex += offset;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-core-commonmark/lib/autolink.js
+// node_modules/micromark-core-commonmark/lib/autolink.js
 var autolink = {
   name: "autolink",
   tokenize: tokenizeAutolink
@@ -2467,7 +2467,7 @@ function tokenizeAutolink(effects, ok3, nok) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-core-commonmark/lib/blank-line.js
+// node_modules/micromark-core-commonmark/lib/blank-line.js
 var blankLine = {
   partial: true,
   tokenize: tokenizeBlankLine
@@ -2482,7 +2482,7 @@ function tokenizeBlankLine(effects, ok3, nok) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-core-commonmark/lib/block-quote.js
+// node_modules/micromark-core-commonmark/lib/block-quote.js
 var blockQuote = {
   continuation: {
     tokenize: tokenizeBlockQuoteContinuation
@@ -2540,7 +2540,7 @@ function exit(effects) {
   effects.exit("blockQuote");
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-core-commonmark/lib/character-escape.js
+// node_modules/micromark-core-commonmark/lib/character-escape.js
 var characterEscape = {
   name: "characterEscape",
   tokenize: tokenizeCharacterEscape
@@ -2566,7 +2566,7 @@ function tokenizeCharacterEscape(effects, ok3, nok) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-core-commonmark/lib/character-reference.js
+// node_modules/micromark-core-commonmark/lib/character-reference.js
 var characterReference = {
   name: "characterReference",
   tokenize: tokenizeCharacterReference
@@ -2631,7 +2631,7 @@ function tokenizeCharacterReference(effects, ok3, nok) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-core-commonmark/lib/partial-non-lazy-continuation.js
+// node_modules/micromark-core-commonmark/lib/partial-non-lazy-continuation.js
 var nonLazyContinuation = {
   partial: true,
   tokenize: tokenizeNonLazyContinuation
@@ -2653,7 +2653,7 @@ function tokenizeNonLazyContinuation(effects, ok3, nok) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-core-commonmark/lib/code-fenced.js
+// node_modules/micromark-core-commonmark/lib/code-fenced.js
 var codeFenced = {
   concrete: true,
   name: "codeFenced",
@@ -2816,7 +2816,7 @@ function tokenizeCodeFenced(effects, ok3, nok) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-core-commonmark/lib/code-indented.js
+// node_modules/micromark-core-commonmark/lib/code-indented.js
 var codeIndented = {
   name: "codeIndented",
   tokenize: tokenizeCodeIndented
@@ -2874,7 +2874,7 @@ function tokenizeFurtherStart(effects, ok3, nok) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-core-commonmark/lib/code-text.js
+// node_modules/micromark-core-commonmark/lib/code-text.js
 var codeText = {
   name: "codeText",
   previous,
@@ -2989,7 +2989,7 @@ function tokenizeCodeText(effects, ok3, nok) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-util-subtokenize/lib/splice-buffer.js
+// node_modules/micromark-util-subtokenize/lib/splice-buffer.js
 var SpliceBuffer = class {
   /**
    * @param {ReadonlyArray<T> | null | undefined} [initial]
@@ -3182,7 +3182,7 @@ function chunkedPush(list4, right) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-util-subtokenize/index.js
+// node_modules/micromark-util-subtokenize/index.js
 function subtokenize(eventsArray) {
   const jumps = {};
   let index2 = -1;
@@ -3335,7 +3335,7 @@ function subcontent(events, eventIndex) {
   return gaps;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-core-commonmark/lib/content.js
+// node_modules/micromark-core-commonmark/lib/content.js
 var content2 = {
   resolve: resolveContent,
   tokenize: tokenizeContent
@@ -3406,7 +3406,7 @@ function tokenizeContinuation(effects, ok3, nok) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-factory-destination/index.js
+// node_modules/micromark-factory-destination/index.js
 function factoryDestination(effects, ok3, nok, type, literalType, literalMarkerType, rawType, stringType, max) {
   const limit = max || Number.POSITIVE_INFINITY;
   let balance = 0;
@@ -3498,7 +3498,7 @@ function factoryDestination(effects, ok3, nok, type, literalType, literalMarkerT
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-factory-label/index.js
+// node_modules/micromark-factory-label/index.js
 function factoryLabel(effects, ok3, nok, type, markerType, stringType) {
   const self = this;
   let size = 0;
@@ -3559,7 +3559,7 @@ function factoryLabel(effects, ok3, nok, type, markerType, stringType) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-factory-title/index.js
+// node_modules/micromark-factory-title/index.js
 function factoryTitle(effects, ok3, nok, type, markerType, stringType) {
   let marker;
   return start;
@@ -3621,7 +3621,7 @@ function factoryTitle(effects, ok3, nok, type, markerType, stringType) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-factory-whitespace/index.js
+// node_modules/micromark-factory-whitespace/index.js
 function factoryWhitespace(effects, ok3) {
   let seen;
   return start;
@@ -3640,7 +3640,7 @@ function factoryWhitespace(effects, ok3) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-core-commonmark/lib/definition.js
+// node_modules/micromark-core-commonmark/lib/definition.js
 var definition = {
   name: "definition",
   tokenize: tokenizeDefinition
@@ -3726,7 +3726,7 @@ function tokenizeTitleBefore(effects, ok3, nok) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-core-commonmark/lib/hard-break-escape.js
+// node_modules/micromark-core-commonmark/lib/hard-break-escape.js
 var hardBreakEscape = {
   name: "hardBreakEscape",
   tokenize: tokenizeHardBreakEscape
@@ -3747,7 +3747,7 @@ function tokenizeHardBreakEscape(effects, ok3, nok) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-core-commonmark/lib/heading-atx.js
+// node_modules/micromark-core-commonmark/lib/heading-atx.js
 var headingAtx = {
   name: "headingAtx",
   resolve: resolveHeadingAtx,
@@ -3836,7 +3836,7 @@ function tokenizeHeadingAtx(effects, ok3, nok) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-util-html-tag-name/index.js
+// node_modules/micromark-util-html-tag-name/index.js
 var htmlBlockNames = [
   "address",
   "article",
@@ -3903,7 +3903,7 @@ var htmlBlockNames = [
 ];
 var htmlRawNames = ["pre", "script", "style", "textarea"];
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-core-commonmark/lib/html-flow.js
+// node_modules/micromark-core-commonmark/lib/html-flow.js
 var htmlFlow = {
   concrete: true,
   name: "htmlFlow",
@@ -4262,7 +4262,7 @@ function tokenizeBlankLineBefore(effects, ok3, nok) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-core-commonmark/lib/html-text.js
+// node_modules/micromark-core-commonmark/lib/html-text.js
 var htmlText = {
   name: "htmlText",
   tokenize: tokenizeHtmlText
@@ -4568,7 +4568,7 @@ function tokenizeHtmlText(effects, ok3, nok) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-core-commonmark/lib/label-end.js
+// node_modules/micromark-core-commonmark/lib/label-end.js
 var labelEnd = {
   name: "labelEnd",
   resolveAll: resolveAllLabelEnd,
@@ -4794,7 +4794,7 @@ function tokenizeReferenceCollapsed(effects, ok3, nok) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-core-commonmark/lib/label-start-image.js
+// node_modules/micromark-core-commonmark/lib/label-start-image.js
 var labelStartImage = {
   name: "labelStartImage",
   resolveAll: labelEnd.resolveAll,
@@ -4831,7 +4831,7 @@ function tokenizeLabelStartImage(effects, ok3, nok) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-core-commonmark/lib/label-start-link.js
+// node_modules/micromark-core-commonmark/lib/label-start-link.js
 var labelStartLink = {
   name: "labelStartLink",
   resolveAll: labelEnd.resolveAll,
@@ -4859,7 +4859,7 @@ function tokenizeLabelStartLink(effects, ok3, nok) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-core-commonmark/lib/line-ending.js
+// node_modules/micromark-core-commonmark/lib/line-ending.js
 var lineEnding = {
   name: "lineEnding",
   tokenize: tokenizeLineEnding
@@ -4874,7 +4874,7 @@ function tokenizeLineEnding(effects, ok3) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-core-commonmark/lib/thematic-break.js
+// node_modules/micromark-core-commonmark/lib/thematic-break.js
 var thematicBreak = {
   name: "thematicBreak",
   tokenize: tokenizeThematicBreak
@@ -4913,7 +4913,7 @@ function tokenizeThematicBreak(effects, ok3, nok) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-core-commonmark/lib/list.js
+// node_modules/micromark-core-commonmark/lib/list.js
 var list = {
   continuation: {
     tokenize: tokenizeListContinuation
@@ -5043,7 +5043,7 @@ function tokenizeListItemPrefixWhitespace(effects, ok3, nok) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-core-commonmark/lib/setext-underline.js
+// node_modules/micromark-core-commonmark/lib/setext-underline.js
 var setextUnderline = {
   name: "setextUnderline",
   resolveTo: resolveToSetextUnderline,
@@ -5137,7 +5137,7 @@ function tokenizeSetextUnderline(effects, ok3, nok) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark/lib/initialize/flow.js
+// node_modules/micromark/lib/initialize/flow.js
 var flow = {
   tokenize: initializeFlow
 };
@@ -5175,7 +5175,7 @@ function initializeFlow(effects) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark/lib/initialize/text.js
+// node_modules/micromark/lib/initialize/text.js
 var resolver = {
   resolveAll: createResolver()
 };
@@ -5317,7 +5317,7 @@ function resolveAllLineSuffixes(events, context) {
   return events;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark/lib/constructs.js
+// node_modules/micromark/lib/constructs.js
 var constructs_exports = {};
 __export(constructs_exports, {
   attentionMarkers: () => attentionMarkers,
@@ -5392,7 +5392,7 @@ var disable = {
   null: []
 };
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark/lib/create-tokenizer.js
+// node_modules/micromark/lib/create-tokenizer.js
 function createTokenizer(parser, initialize, from) {
   let point3 = {
     _bufferIndex: -1,
@@ -5718,7 +5718,7 @@ function serializeChunks(chunks, expandTabs) {
   return result.join("");
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark/lib/parse.js
+// node_modules/micromark/lib/parse.js
 function parse(options) {
   const settings = options || {};
   const constructs2 = (
@@ -5744,14 +5744,14 @@ function parse(options) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark/lib/postprocess.js
+// node_modules/micromark/lib/postprocess.js
 function postprocess(events) {
   while (!subtokenize(events)) {
   }
   return events;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark/lib/preprocess.js
+// node_modules/micromark/lib/preprocess.js
 var search = /[\0\t\n\r]/g;
 function preprocess() {
   let column = 1;
@@ -5831,7 +5831,7 @@ function preprocess() {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-util-decode-string/index.js
+// node_modules/micromark-util-decode-string/index.js
 var characterEscapeOrReference = /\\([!-/:-@[-`{-~])|&(#(?:\d{1,7}|x[\da-f]{1,6})|[\da-z]{1,31});/gi;
 function decodeString(value) {
   return value.replace(characterEscapeOrReference, decode);
@@ -5849,7 +5849,7 @@ function decode($0, $1, $2) {
   return decodeNamedCharacterReference($2) || $0;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/unist-util-stringify-position/lib/index.js
+// node_modules/unist-util-stringify-position/lib/index.js
 function stringifyPosition(value) {
   if (!value || typeof value !== "object") {
     return "";
@@ -5875,7 +5875,7 @@ function index(value) {
   return value && typeof value === "number" ? value : 1;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-from-markdown/lib/index.js
+// node_modules/mdast-util-from-markdown/lib/index.js
 var own = {}.hasOwnProperty;
 function fromMarkdown(value, encoding, options) {
   if (encoding && typeof encoding === "object") {
@@ -6645,7 +6645,7 @@ function defaultOnError(left, right) {
   }) + ") is still open");
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-gfm-strikethrough/lib/index.js
+// node_modules/mdast-util-gfm-strikethrough/lib/index.js
 var constructsWithoutStrikethrough = [
   "autolink",
   "destinationLiteral",
@@ -6697,11 +6697,11 @@ function peekDelete() {
   return "~";
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/devlop/lib/default.js
+// node_modules/devlop/lib/default.js
 function ok() {
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/zwitch/index.js
+// node_modules/zwitch/index.js
 var own2 = {}.hasOwnProperty;
 function zwitch(key, options) {
   const settings = options || {};
@@ -6722,7 +6722,7 @@ function zwitch(key, options) {
   return one2;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/configure.js
+// node_modules/mdast-util-to-markdown/lib/configure.js
 var own3 = {}.hasOwnProperty;
 function configure2(base, extension2) {
   let index2 = -1;
@@ -6770,7 +6770,7 @@ function map(left, right) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/handle/blockquote.js
+// node_modules/mdast-util-to-markdown/lib/handle/blockquote.js
 function blockquote(node2, _, state, info) {
   const exit2 = state.enter("blockquote");
   const tracker = state.createTracker(info);
@@ -6787,7 +6787,7 @@ function map2(line, _, blank) {
   return ">" + (blank ? "" : " ") + line;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/util/pattern-in-scope.js
+// node_modules/mdast-util-to-markdown/lib/util/pattern-in-scope.js
 function patternInScope(stack, pattern) {
   return listInScope(stack, pattern.inConstruct, true) && !listInScope(stack, pattern.notInConstruct, false);
 }
@@ -6807,7 +6807,7 @@ function listInScope(stack, list4, none) {
   return false;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/handle/break.js
+// node_modules/mdast-util-to-markdown/lib/handle/break.js
 function hardBreak(_, _1, state, info) {
   let index2 = -1;
   while (++index2 < state.unsafe.length) {
@@ -6818,7 +6818,7 @@ function hardBreak(_, _1, state, info) {
   return "\\\n";
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/longest-streak/index.js
+// node_modules/longest-streak/index.js
 function longestStreak(value, substring) {
   const source = String(value);
   let index2 = source.indexOf(substring);
@@ -6842,7 +6842,7 @@ function longestStreak(value, substring) {
   return max;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/util/format-code-as-indented.js
+// node_modules/mdast-util-to-markdown/lib/util/format-code-as-indented.js
 function formatCodeAsIndented(node2, state) {
   return Boolean(
     state.options.fences === false && node2.value && // If there’s no info…
@@ -6852,7 +6852,7 @@ function formatCodeAsIndented(node2, state) {
   );
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/util/check-fence.js
+// node_modules/mdast-util-to-markdown/lib/util/check-fence.js
 function checkFence(state) {
   const marker = state.options.fence || "`";
   if (marker !== "`" && marker !== "~") {
@@ -6863,7 +6863,7 @@ function checkFence(state) {
   return marker;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/handle/code.js
+// node_modules/mdast-util-to-markdown/lib/handle/code.js
 function code(node2, _, state, info) {
   const marker = checkFence(state);
   const raw = node2.value || "";
@@ -6915,7 +6915,7 @@ function map3(line, _, blank) {
   return (blank ? "" : "    ") + line;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/util/check-quote.js
+// node_modules/mdast-util-to-markdown/lib/util/check-quote.js
 function checkQuote(state) {
   const marker = state.options.quote || '"';
   if (marker !== '"' && marker !== "'") {
@@ -6926,7 +6926,7 @@ function checkQuote(state) {
   return marker;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/handle/definition.js
+// node_modules/mdast-util-to-markdown/lib/handle/definition.js
 function definition2(node2, _, state, info) {
   const quote = checkQuote(state);
   const suffix = quote === '"' ? "Quote" : "Apostrophe";
@@ -6982,7 +6982,7 @@ function definition2(node2, _, state, info) {
   return value;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/util/check-emphasis.js
+// node_modules/mdast-util-to-markdown/lib/util/check-emphasis.js
 function checkEmphasis(state) {
   const marker = state.options.emphasis || "*";
   if (marker !== "*" && marker !== "_") {
@@ -6993,12 +6993,12 @@ function checkEmphasis(state) {
   return marker;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/util/encode-character-reference.js
+// node_modules/mdast-util-to-markdown/lib/util/encode-character-reference.js
 function encodeCharacterReference(code2) {
   return "&#x" + code2.toString(16).toUpperCase() + ";";
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/util/encode-info.js
+// node_modules/mdast-util-to-markdown/lib/util/encode-info.js
 function encodeInfo(outside, inside, marker) {
   const outsideKind = classifyCharacter(outside);
   const insideKind = classifyCharacter(inside);
@@ -7040,7 +7040,7 @@ function encodeInfo(outside, inside, marker) {
   );
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/handle/emphasis.js
+// node_modules/mdast-util-to-markdown/lib/handle/emphasis.js
 emphasis.peek = emphasisPeek;
 function emphasis(node2, _, state, info) {
   const marker = checkEmphasis(state);
@@ -7080,7 +7080,7 @@ function emphasisPeek(_, _1, state) {
   return state.options.emphasis || "*";
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/unist-util-is/lib/index.js
+// node_modules/unist-util-is/lib/index.js
 var convert = (
   // Note: overloads in JSDoc can’t yet use different `@template`s.
   /**
@@ -7179,12 +7179,12 @@ function looksLikeANode(value) {
   return value !== null && typeof value === "object" && "type" in value;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/unist-util-visit-parents/lib/color.js
+// node_modules/unist-util-visit-parents/lib/color.js
 function color(d) {
   return d;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/unist-util-visit-parents/lib/index.js
+// node_modules/unist-util-visit-parents/lib/index.js
 var empty = [];
 var CONTINUE = true;
 var EXIT = false;
@@ -7304,7 +7304,7 @@ function toResult(value) {
   return value === null || value === void 0 ? empty : [value];
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/unist-util-visit/lib/index.js
+// node_modules/unist-util-visit/lib/index.js
 function visit(tree, testOrEnterOrVisitors, enterOrVisitorsOrReverse, maybeReverse) {
   let check;
   let visitors;
@@ -7339,7 +7339,7 @@ function wrap(visitor) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/util/format-heading-as-setext.js
+// node_modules/mdast-util-to-markdown/lib/util/format-heading-as-setext.js
 function formatHeadingAsSetext(node2, state) {
   let literalWithBreak = false;
   visit(node2, function(node3) {
@@ -7353,7 +7353,7 @@ function formatHeadingAsSetext(node2, state) {
   );
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/handle/heading.js
+// node_modules/mdast-util-to-markdown/lib/handle/heading.js
 function heading(node2, _, state, info) {
   const rank = Math.max(Math.min(6, node2.depth || 1), 1);
   const tracker = state.createTracker(info);
@@ -7395,7 +7395,7 @@ function heading(node2, _, state, info) {
   return value;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/handle/html.js
+// node_modules/mdast-util-to-markdown/lib/handle/html.js
 html.peek = htmlPeek;
 function html(node2) {
   return node2.value || "";
@@ -7404,7 +7404,7 @@ function htmlPeek() {
   return "<";
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/handle/image.js
+// node_modules/mdast-util-to-markdown/lib/handle/image.js
 image.peek = imagePeek;
 function image(node2, _, state, info) {
   const quote = checkQuote(state);
@@ -7461,7 +7461,7 @@ function imagePeek() {
   return "!";
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/handle/image-reference.js
+// node_modules/mdast-util-to-markdown/lib/handle/image-reference.js
 imageReference.peek = imageReferencePeek;
 function imageReference(node2, _, state, info) {
   const type = node2.referenceType;
@@ -7500,7 +7500,7 @@ function imageReferencePeek() {
   return "!";
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/handle/inline-code.js
+// node_modules/mdast-util-to-markdown/lib/handle/inline-code.js
 inlineCode.peek = inlineCodePeek;
 function inlineCode(node2, _, state) {
   let value = node2.value || "";
@@ -7531,7 +7531,7 @@ function inlineCodePeek() {
   return "`";
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/util/format-link-as-autolink.js
+// node_modules/mdast-util-to-markdown/lib/util/format-link-as-autolink.js
 function formatLinkAsAutolink(node2, state) {
   const raw = toString(node2);
   return Boolean(
@@ -7546,7 +7546,7 @@ function formatLinkAsAutolink(node2, state) {
   );
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/handle/link.js
+// node_modules/mdast-util-to-markdown/lib/handle/link.js
 link.peek = linkPeek;
 function link(node2, _, state, info) {
   const quote = checkQuote(state);
@@ -7626,7 +7626,7 @@ function linkPeek(node2, _, state) {
   return formatLinkAsAutolink(node2, state) ? "<" : "[";
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/handle/link-reference.js
+// node_modules/mdast-util-to-markdown/lib/handle/link-reference.js
 linkReference.peek = linkReferencePeek;
 function linkReference(node2, _, state, info) {
   const type = node2.referenceType;
@@ -7665,7 +7665,7 @@ function linkReferencePeek() {
   return "[";
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/util/check-bullet.js
+// node_modules/mdast-util-to-markdown/lib/util/check-bullet.js
 function checkBullet(state) {
   const marker = state.options.bullet || "*";
   if (marker !== "*" && marker !== "+" && marker !== "-") {
@@ -7676,7 +7676,7 @@ function checkBullet(state) {
   return marker;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/util/check-bullet-other.js
+// node_modules/mdast-util-to-markdown/lib/util/check-bullet-other.js
 function checkBulletOther(state) {
   const bullet = checkBullet(state);
   const bulletOther = state.options.bulletOther;
@@ -7696,7 +7696,7 @@ function checkBulletOther(state) {
   return bulletOther;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/util/check-bullet-ordered.js
+// node_modules/mdast-util-to-markdown/lib/util/check-bullet-ordered.js
 function checkBulletOrdered(state) {
   const marker = state.options.bulletOrdered || ".";
   if (marker !== "." && marker !== ")") {
@@ -7707,7 +7707,7 @@ function checkBulletOrdered(state) {
   return marker;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/util/check-rule.js
+// node_modules/mdast-util-to-markdown/lib/util/check-rule.js
 function checkRule(state) {
   const marker = state.options.rule || "*";
   if (marker !== "*" && marker !== "-" && marker !== "_") {
@@ -7718,7 +7718,7 @@ function checkRule(state) {
   return marker;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/handle/list.js
+// node_modules/mdast-util-to-markdown/lib/handle/list.js
 function list3(node2, parent, state, info) {
   const exit2 = state.enter("list");
   const bulletCurrent = state.bulletCurrent;
@@ -7758,7 +7758,7 @@ function list3(node2, parent, state, info) {
   return value;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/util/check-list-item-indent.js
+// node_modules/mdast-util-to-markdown/lib/util/check-list-item-indent.js
 function checkListItemIndent(state) {
   const style = state.options.listItemIndent || "one";
   if (style !== "tab" && style !== "one" && style !== "mixed") {
@@ -7769,7 +7769,7 @@ function checkListItemIndent(state) {
   return style;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/handle/list-item.js
+// node_modules/mdast-util-to-markdown/lib/handle/list-item.js
 function listItem(node2, parent, state, info) {
   const listItemIndent = checkListItemIndent(state);
   let bullet = state.bulletCurrent || checkBullet(state);
@@ -7798,7 +7798,7 @@ function listItem(node2, parent, state, info) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/handle/paragraph.js
+// node_modules/mdast-util-to-markdown/lib/handle/paragraph.js
 function paragraph(node2, _, state, info) {
   const exit2 = state.enter("paragraph");
   const subexit = state.enter("phrasing");
@@ -7808,7 +7808,7 @@ function paragraph(node2, _, state, info) {
   return value;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-phrasing/lib/index.js
+// node_modules/mdast-util-phrasing/lib/index.js
 var phrasing = (
   /** @type {(node?: unknown) => node is Exclude<PhrasingContent, Html>} */
   convert([
@@ -7836,7 +7836,7 @@ var phrasing = (
   ])
 );
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/handle/root.js
+// node_modules/mdast-util-to-markdown/lib/handle/root.js
 function root(node2, _, state, info) {
   const hasPhrasing = node2.children.some(function(d) {
     return phrasing(d);
@@ -7845,7 +7845,7 @@ function root(node2, _, state, info) {
   return container.call(state, node2, info);
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/util/check-strong.js
+// node_modules/mdast-util-to-markdown/lib/util/check-strong.js
 function checkStrong(state) {
   const marker = state.options.strong || "*";
   if (marker !== "*" && marker !== "_") {
@@ -7856,7 +7856,7 @@ function checkStrong(state) {
   return marker;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/handle/strong.js
+// node_modules/mdast-util-to-markdown/lib/handle/strong.js
 strong.peek = strongPeek;
 function strong(node2, _, state, info) {
   const marker = checkStrong(state);
@@ -7896,12 +7896,12 @@ function strongPeek(_, _1, state) {
   return state.options.strong || "*";
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/handle/text.js
+// node_modules/mdast-util-to-markdown/lib/handle/text.js
 function text3(node2, _, state, info) {
   return state.safe(node2.value, info);
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/util/check-rule-repetition.js
+// node_modules/mdast-util-to-markdown/lib/util/check-rule-repetition.js
 function checkRuleRepetition(state) {
   const repetition = state.options.ruleRepetition || 3;
   if (repetition < 3) {
@@ -7912,13 +7912,13 @@ function checkRuleRepetition(state) {
   return repetition;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/handle/thematic-break.js
+// node_modules/mdast-util-to-markdown/lib/handle/thematic-break.js
 function thematicBreak2(_, _1, state) {
   const value = (checkRule(state) + (state.options.ruleSpaces ? " " : "")).repeat(checkRuleRepetition(state));
   return state.options.ruleSpaces ? value.slice(0, -1) : value;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/handle/index.js
+// node_modules/mdast-util-to-markdown/lib/handle/index.js
 var handle = {
   blockquote,
   break: hardBreak,
@@ -7942,7 +7942,7 @@ var handle = {
   thematicBreak: thematicBreak2
 };
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/join.js
+// node_modules/mdast-util-to-markdown/lib/join.js
 var join = [joinDefaults];
 function joinDefaults(left, right, parent, state) {
   if (right.type === "code" && formatCodeAsIndented(right, state) && (left.type === "list" || left.type === right.type && formatCodeAsIndented(left, state))) {
@@ -7958,7 +7958,7 @@ function joinDefaults(left, right, parent, state) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/unsafe.js
+// node_modules/mdast-util-to-markdown/lib/unsafe.js
 var fullPhrasingSpans = [
   "autolink",
   "destinationLiteral",
@@ -8092,7 +8092,7 @@ var unsafe = [
   { atBreak: true, character: "~" }
 ];
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/util/association.js
+// node_modules/mdast-util-to-markdown/lib/util/association.js
 function association(node2) {
   if (node2.label || !node2.identifier) {
     return node2.label || "";
@@ -8100,7 +8100,7 @@ function association(node2) {
   return decodeString(node2.identifier);
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/util/compile-pattern.js
+// node_modules/mdast-util-to-markdown/lib/util/compile-pattern.js
 function compilePattern(pattern) {
   if (!pattern._compiled) {
     const before = (pattern.atBreak ? "[\\r\\n][\\t ]*" : "") + (pattern.before ? "(?:" + pattern.before + ")" : "");
@@ -8112,7 +8112,7 @@ function compilePattern(pattern) {
   return pattern._compiled;
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/util/container-phrasing.js
+// node_modules/mdast-util-to-markdown/lib/util/container-phrasing.js
 function containerPhrasing(parent, state, info) {
   const indexStack = state.indexStack;
   const children = parent.children || [];
@@ -8171,7 +8171,7 @@ function containerPhrasing(parent, state, info) {
   return results.join("");
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/util/container-flow.js
+// node_modules/mdast-util-to-markdown/lib/util/container-flow.js
 function containerFlow(parent, state, info) {
   const indexStack = state.indexStack;
   const children = parent.children || [];
@@ -8220,7 +8220,7 @@ function between(left, right, parent, state) {
   return "\n\n";
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/util/indent-lines.js
+// node_modules/mdast-util-to-markdown/lib/util/indent-lines.js
 var eol = /\r?\n|\r/g;
 function indentLines(value, map4) {
   const result = [];
@@ -8240,7 +8240,7 @@ function indentLines(value, map4) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/util/safe.js
+// node_modules/mdast-util-to-markdown/lib/util/safe.js
 function safe(state, input, config) {
   const value = (config.before || "") + (input || "") + (config.after || "");
   const positions = [];
@@ -8322,7 +8322,7 @@ function escapeBackslashes(value, after) {
   return results.join("");
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/util/track.js
+// node_modules/mdast-util-to-markdown/lib/util/track.js
 function track(config) {
   const options = config || {};
   const now = options.now || {};
@@ -8346,7 +8346,7 @@ function track(config) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-to-markdown/lib/index.js
+// node_modules/mdast-util-to-markdown/lib/index.js
 function toMarkdown(tree, options) {
   const settings = options || {};
   const state = {
@@ -8421,7 +8421,7 @@ function safeBound(value, config) {
   return safe(this, value, config);
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/mdast-util-gfm-task-list-item/lib/index.js
+// node_modules/mdast-util-gfm-task-list-item/lib/index.js
 function gfmTaskListItemFromMarkdown() {
   return {
     exit: {
@@ -8494,7 +8494,7 @@ function listItemWithTaskListItem(node2, parent, state, info) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-extension-gfm-strikethrough/lib/syntax.js
+// node_modules/micromark-extension-gfm-strikethrough/lib/syntax.js
 function gfmStrikethrough(options) {
   const options_ = options || {};
   let single = options_.singleTilde;
@@ -8588,7 +8588,7 @@ function gfmStrikethrough(options) {
   }
 }
 
-// ../../../../tmp/arb223-next/rich-deps/node_modules/micromark-extension-gfm-task-list-item/lib/syntax.js
+// node_modules/micromark-extension-gfm-task-list-item/lib/syntax.js
 var tasklistCheck = {
   name: "tasklistCheck",
   tokenize: tokenizeTasklistCheck

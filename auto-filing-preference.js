@@ -1,11 +1,14 @@
 (function attachArborAutoFilingPreference(root, factory) {
-  const api = factory();
+  const api = factory("arbor.web.auto-filing.v1.");
+  const suggestions = factory("arbor.web.suggest-folders.v1.");
   if (typeof module === "object" && module.exports) module.exports = api;
-  else root.ArborAutoFilingPreference = api;
-})(globalThis, function createArborAutoFilingPreference() {
+  else {
+    root.ArborAutoFilingPreference = api;
+    root.ArborFolderSuggestionPreference = suggestions;
+  }
+})(globalThis, function createArborAutoFilingPreference(STORAGE_PREFIX) {
   "use strict";
 
-  const STORAGE_PREFIX = "arbor.web.auto-filing.v1.";
   const DEFAULT_ENABLED = true;
 
   function keyForAccount(accountID) {

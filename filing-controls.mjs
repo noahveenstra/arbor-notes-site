@@ -25,7 +25,17 @@ export function filingControls({ contextFor, enabled, active }) {
     const message = document.createElement("span");
     message.textContent = (single ? "Filed in " : move.title + " → ") + move.path;
     row.append(message);
-    if (single) row.append(button("Keep", () => clear(panel)));
+    if (single) {
+      const keep = button("Keep", async () => {
+        keep.disabled = true;
+        try {
+          if (await move.keep()) { clear(panel); return; }
+        } catch { /* The note stays in the folder when iCloud is unavailable. */ }
+        message.textContent = "The note is filed. Choose Keep again to save this choice.";
+        keep.disabled = false;
+      });
+      row.append(keep);
+    }
     const undo = button("Undo", async () => {
       undo.disabled = true;
       let undone = false;

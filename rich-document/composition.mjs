@@ -21,7 +21,7 @@ function preview(document) {
 
 // Discovery keeps the searchable text projection in memory. Opened bodies and unsent edits
 // use the account-scoped journal with the existing sign-out purge prefix.
-export function compositionLibrary({ owner, current, notice, changed, mergeText, preferLocalEdit, canReconcile, paintReconciled, historyAuthor, writeHistory, historyError }) {
+export function compositionLibrary({ owner, current, notice, changed, mergeText, preferLocalEdit, canReconcile, paintReconciled, historyAuthor, writeHistory, historyError, filingRevision }) {
   const prefix = "arbor.web.draft.rich-v1." + encodeURIComponent(owner) + ".";
   const notes = new Map();
   const handles = new Map();
@@ -368,6 +368,9 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
             }
             delete acknowledged.removed;
             persist(acknowledged);
+            if (confirmed.writtenHere && confirmed.shared === false && confirmed.folder && confirmed.folder === row.folder) {
+              filingRevision?.(id,row.revision,confirmed.revision,row.folder,confirmed.createdHere && newFolder !== undefined);
+            }
             row = acknowledged;
             const indexEntry = notes.get("rich-note-" + id);
             if (indexEntry) notes.set(indexEntry.recordName, { ...indexEntry, revision: row.revision });

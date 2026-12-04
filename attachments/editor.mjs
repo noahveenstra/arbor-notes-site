@@ -209,8 +209,33 @@ export function attachmentEditor({ account, note, current, originals, root, pick
   listen(root, "paste", event => {
     if (event.clipboardData?.files.length) { event.preventDefault(); event.stopImmediatePropagation(); add(event.clipboardData.files, blockAtCaret()); }
   }, true);
-  listen(root, "dragover", event => { if (event.dataTransfer?.types.includes("Files")) event.preventDefault(); });
+  let fileDragDepth = 0;
+  const dropFeedback = root.closest(".note-page")?.querySelector("#note-attachment-drop-feedback");
+  function clearFileDropTarget() {
+    fileDragDepth = 0;
+    root.classList.remove("is-file-drop-target");
+    if (dropFeedback) dropFeedback.hidden = true;
+  }
+  listen(root, "dragenter", event => {
+    if (!event.dataTransfer?.types.includes("Files")) return;
+    event.preventDefault();
+    fileDragDepth += 1;
+    root.classList.add("is-file-drop-target");
+    if (dropFeedback) dropFeedback.hidden = false;
+  });
+  listen(root, "dragleave", () => {
+    if (!fileDragDepth) return;
+    fileDragDepth -= 1;
+    if (!fileDragDepth) clearFileDropTarget();
+  });
+  listen(root, "dragover", event => {
+    if (event.dataTransfer?.types.includes("Files")) {
+      event.preventDefault();
+      root.classList.add("is-file-drop-target");
+    }
+  });
   listen(root, "drop", event => {
+    clearFileDropTarget();
     if (!event.dataTransfer?.files.length) return;
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -218,6 +243,8 @@ export function attachmentEditor({ account, note, current, originals, root, pick
     while (point && point.parentNode !== root) point = point.parentNode;
     add(event.dataTransfer.files, point);
   }, true);
+  listen(window, "dragleave", event => { if (!event.relatedTarget) clearFileDropTarget(); });
+  listen(window, "dragend", clearFileDropTarget);
   listen(window, "online", () => { for (const entry of entries.values()) if (entry.failed) queue(entry); });
   attach.hidden = false;
   return {

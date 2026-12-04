@@ -19,9 +19,60 @@ function preview(document) {
   return lines.join("\n").trim();
 }
 
+function renameDocumentTitle(document, title) {
+    const next = JSON.parse(JSON.stringify(document));
+    function firstTitleSource(blocks) {
+      for (const block of blocks || []) {
+        if (Array.isArray(block.runs)) return block;
+        if (block.blocks) {
+          const nested = firstTitleSource(block.blocks);
+          if (nested) return nested;
+        }
+        if (block.items) {
+          for (const item of block.items) {
+            const nested = firstTitleSource(item.blocks);
+            if (nested) return nested;
+          }
+        }
+        if (block.attachmentId && !block.attachmentId.startsWith("web-asset-v1:")) return { attachment: true };
+      }
+      return null;
+    }
+    const sourceBlock = firstTitleSource(next.blocks);
+    if (!sourceBlock || sourceBlock.attachment) {
+      const block = { type: "paragraph", runs: [{ text: title }] };
+      next.blocks.unshift(block);
+      return next;
+    }
+    const block = sourceBlock;
+    const runs = block.runs;
+    const source = runs.map(run => run.text).join("");
+    const newline = source.indexOf("\n");
+    const titleEnd = newline < 0 ? source.length : newline;
+    let offset = 0;
+    let titleMarks;
+    const remainder = [];
+    for (const run of runs) {
+      const start = offset;
+      const end = start + run.text.length;
+      if (!titleMarks && end > start && start < titleEnd) titleMarks = run.marks;
+      if (newline >= 0 && end > newline + 1) {
+        const text = run.text.slice(Math.max(0, newline + 1 - start));
+        if (text) remainder.push({ ...run, text });
+      }
+      offset = end;
+    }
+    block.runs = [{ text: title, ...(titleMarks ? { marks: titleMarks } : {}) }];
+    if (newline >= 0) {
+      block.runs.push({ text: "\n" });
+      block.runs.push(...remainder);
+    }
+    return next;
+  }
+
 // Discovery keeps the searchable text projection in memory. Opened bodies and unsent edits
 // use the account-scoped journal with the existing sign-out purge prefix.
-export function compositionLibrary({ owner, current, notice, changed, mergeText, preferLocalEdit, canReconcile, paintReconciled, historyAuthor, writeHistory, historyError, filingRevision }) {
+export function compositionLibrary({ owner, current, notice, changed, mergeText, preferLocalEdit, canReconcile, paintReconciled, historyAuthor, writeHistory, historyError, filingRevision, readSharedPlacements, moveSharedPlacement }) {
   const prefix = "arbor.web.draft.rich-v1." + encodeURIComponent(owner) + ".";
   const notes = new Map();
   const handles = new Map();
@@ -36,8 +87,11 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
   function summary(row, doc) {
     const name = "rich-note-" + row.id;
     const text = preview(doc);
-    return { rich: true, shared: row.shared, recordName: name, revision: row.revision, title: text.split("\n")[0]?.slice(0, 180) || "Untitled",
-      hasLocation: row.hasLocation, preview: text.slice(0, 240), editorBody: text, folderPath: row.folder || "", createdAt: new Date(row.created), modifiedAt: new Date(row.modified) };
+    return { rich: true, shared: row.shared, filingFolderId: row.filingFolderId,
+      filingPlacementRevision: row.filingPlacementRevision, filingMove: row.filingMove,
+      recordName: name, revision: row.revision, title: text.split("\n")[0]?.slice(0, 180) || "Untitled",
+      hasLocation: row.hasLocation, archived: Boolean(row.archived), archivedAt: row.archivedAt ?? null,
+      preview: text.slice(0, 240), editorBody: text, folderPath: row.folder || "", createdAt: new Date(row.created), modifiedAt: new Date(row.modified) };
   }
   function remember(row, doc) {
     const note = summary(row, doc);
@@ -85,8 +139,15 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
       if (row.removed && !row.sending && row.base === row.draft && !remote.get(name)) continue;
       if (clean && remote.has(name)) {
         const entry = remote.get(name);
+        if (entry?.shared === true) {
+          const next = { ...row, shared: true, folder: entry.folderPath || "", filingFolderId: entry.filingFolderId || "",
+            filingPlacementRevision: entry.filingPlacementRevision || null };
+          if (entry.filingMove) next.filingMove = entry.filingMove;
+          else delete next.filingMove;
+          persist(next);
+        }
         // Notes created before folder paths were synced retain their local folder.
-        if (entry && !entry.hasLocation && !entry.folderPath && row.folder) notes.set(name, { ...entry, folderPath: row.folder });
+        if (entry?.shared !== true && entry && !entry.hasLocation && !entry.folderPath && row.folder) notes.set(name, { ...entry, folderPath: row.folder });
         continue;
       }
       remember(row, decodeDocument(encoder.encode(row.draft)));
@@ -148,10 +209,6 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
         updates.set(name, entry.removed ? null : summary(entry, decodeDocument(entry.body)));
       }
       if (!page.more) {
-        if (cursor && !updates.size && !restarted && !page.missing) {
-          cursor = page.cursor;
-          return;
-        }
         // An acknowledgement may have arrived after this cloud request began.
         // Keep it when the page still describes the older revision.
         for (const [name, entry] of remote) {
@@ -164,6 +221,19 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           remote = updates;
         } else {
           for (const [name, entry] of updates) remote.set(name, entry);
+        }
+        const sharedEntries = [...remote].filter(([, entry]) => entry?.shared === true);
+        if (sharedEntries.length) {
+          const placements = await readSharedPlacements?.(sharedEntries.map(([name]) => name)) || new Map();
+          check();
+          for (const [name, entry] of sharedEntries) {
+            const placement = placements.get(name);
+            const updated = { ...entry, folderPath: placement?.folderPath || "", filingFolderId: placement?.folderId || "",
+              filingPlacementRevision: placement?.recordChangeTag || null,
+              filingMove: placement?.sourceRevision === entry.revision ? placement.moveId : null };
+            remote.set(name, updated);
+            handles.get(name.slice("rich-note-".length))?.applySharedPlacement?.(updated);
+          }
         }
         cursor = page.cursor;
         await rememberRemovals(updates);
@@ -207,9 +277,18 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
         } else if (!row) {
           const note = remote.get("rich-note-" + id);
           if (!note || !connected()) throw new Error("Connect to iCloud to open this rich note.");
-          row = { id, folder: note.folderPath, created: note.createdAt.getTime(), modified: note.modifiedAt.getTime() };
+          row = { id, shared: note.shared, folder: note.folderPath, revision: note.revision,
+            archived: Boolean(note.archived), archivedAt: note.archivedAt ?? null, filingFolderId: note.filingFolderId || "",
+            filingPlacementRevision: note.filingPlacementRevision || null,
+            filingMove: note.filingMove || null, created: note.createdAt.getTime(), modified: note.modifiedAt.getTime() };
         }
         if (row.id !== id) throw new Error("This rich-note journal has a different identity.");
+        const indexed = remote.get("rich-note-" + id);
+        if (indexed?.revision === row.revision) {
+          row.archived = Boolean(indexed.archived);
+          row.archivedAt = indexed.archivedAt ?? null;
+          if (row.shared !== true) row.folder = indexed.folderPath || row.folder || "";
+        }
         const cleanCache = !row.sending && row.base === row.draft;
         const removed = cleanCache && (row.removed || remote.get("rich-note-" + id) === null);
         const missingRevision = cleanCache && !row.revision && row.draft !== empty && connected();
@@ -229,9 +308,11 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           check();
           if (!fresh) throw new Error("The rich note was removed from iCloud. Its cached copy is retained.");
           row.shared = fresh.shared;
+          row.archived = fresh.archived;
+          row.archivedAt = fresh.archivedAt;
           loaded = decodeDocument(fresh.body);
           row.base = row.draft = decoder.decode(fresh.body);
-          if (fresh.path != null) row.folder = fresh.folder;
+          if (fresh.shared !== true && fresh.path != null) row.folder = fresh.folder;
           row.revision = fresh.revision;
           row.modified = fresh.modified ?? row.modified;
           delete row.removed;
@@ -298,7 +379,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
             modified: Math.max(row.modified, fresh.authoredAt ?? row.modified) };
           delete next.filingReceipt;
           delete next.filingMove;
-          if (fresh.path != null) next.folder = fresh.folder;
+          if (fresh.shared !== true && fresh.path != null) next.folder = fresh.folder;
           delete next.sending;
           delete next.sendingAt;
           delete next.sendingSequence;
@@ -358,7 +439,8 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
               delete acknowledged.filingReceipt;
             }
             if (acknowledged.filingMove && !confirmed.writtenHere) delete acknowledged.filingMove;
-            if (confirmed.path != null) acknowledged.folder = confirmed.folder;
+            if (confirmed.shared !== true && confirmed.path != null) acknowledged.folder = confirmed.folder;
+            if (confirmed.shared === true && confirmed.revision !== row.revision) delete acknowledged.filingMove;
             delete acknowledged.sending;
             delete acknowledged.sendingAt;
             delete acknowledged.sendingSequence;
@@ -405,10 +487,11 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           const document = decodeDocument(fresh.body);
           const bytes = decoder.decode(fresh.body);
           if (bytes !== row.draft) checkpointHistory();
-          const next = { ...row, shared: fresh.shared, base: bytes, draft: bytes, revision: fresh.revision, modified: hint.modifiedAt.getTime() };
+          const next = { ...row, shared: fresh.shared, base: bytes, draft: bytes, revision: fresh.revision, modified: hint.modifiedAt.getTime(),
+            archived: fresh.archived, archivedAt: fresh.archivedAt };
           delete next.filingReceipt;
           delete next.filingMove;
-          if (fresh.path != null) next.folder = fresh.folder;
+          if (fresh.shared !== true && fresh.path != null) next.folder = fresh.folder;
           persist(next);
           row = next;
           remote.set(name, summary(row, document));
@@ -423,26 +506,69 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           pendingHistoryRevision: () => row.historyWriter && (row.sending || row.draft !== row.base)
             ? row.historyWriter + ":" + row.historySequence : undefined,
           filingReceipt() { return clean() ? row.filingReceipt : null; },
-          undoRevision(moveId) { return clean() && row.filingMove === moveId ? row.revision : null; },
+          undoRevision(moveId) { return clean() && row.filingMove === moveId ? (row.shared === true ? row.filingPlacementRevision : row.revision) : null; },
+          applySharedPlacement(entry) {
+            if (!current() || row.shared !== true || locationFlight) return;
+            const next = { ...row, folder: entry.folderPath || "", filingFolderId: entry.filingFolderId || "",
+              filingPlacementRevision: entry.filingPlacementRevision || null };
+            if (entry.filingMove) next.filingMove = entry.filingMove;
+            else delete next.filingMove;
+            persist(next);
+            row = next;
+            remember(row, decodeDocument(encoder.encode(row.draft)));
+          },
           async relocate({ revision, from, to, moveId, undo, approvedRevision, allowed, validate }) {
-            const ready = () => clean() && allowed() && row.revision === revision && row.folder === from &&
-              (undo ? row.filingMove === moveId : row.filingReceipt?.revision === revision || approvedRevision === revision && typeof validate === "function");
+            const ready = () => clean() && allowed() && row.folder === from &&
+              (undo ? row.filingMove === moveId && (row.shared === true ? Boolean(row.filingPlacementRevision) : row.revision === revision) :
+                row.revision === revision && (row.filingReceipt?.revision === revision || approvedRevision === revision && typeof validate === "function"));
             if (locationFlight || flight || !ready()) return false;
             locationFlight = (async () => {
-              const saved = await store.moveFolder(id, revision, from, to, ready, validate);
+              const saved = row.shared === true
+                ? await moveSharedPlacement?.({ noteId: "rich-note-" + id, sourceRevision: row.revision, from, to, moveId,
+                  undo: Boolean(undo), allowed: ready, validate })
+                : await store.moveFolder(id, revision, from, to, ready, validate);
+              if (!saved) return false;
               check();
               // Typing can continue after the conditional request leaves the browser.
               // Keep the newest local draft and only advance its location and base tag.
-              const next = { ...row, revision: saved.revision, folder: to, hasLocation: true };
+              const next = { ...row, folder: to, hasLocation: true };
+              if (row.shared === true) {
+                next.filingFolderId = saved.folderId;
+                next.filingPlacementRevision = saved.recordChangeTag;
+              }
+              else next.revision = saved.revision;
               delete next.filingReceipt;
               if (undo) delete next.filingMove; else next.filingMove = moveId;
               persist(next);
               row = next;
               const name = "rich-note-" + id;
-              remote.set(name, summary(row, decodeDocument(saved.body)));
-              remember(row, decodeDocument(encoder.encode(row.draft)));
+              const document = row.shared === true ? decodeDocument(encoder.encode(row.draft)) : decodeDocument(saved.body);
+              remote.set(name, summary(row, document));
+              remember(row, document);
               changed(name);
               return true;
+            })();
+            try { return await locationFlight; }
+            finally { locationFlight = null; }
+          },
+          async setArchived({ revision, archived, archivedAt, allowed, validate }) {
+            const nextArchived = Boolean(archived);
+            const ready = () => clean() && allowed() && row.shared !== true && row.revision === revision &&
+              Boolean(row.archived) !== nextArchived;
+            if (locationFlight || flight || !ready()) return false;
+            locationFlight = (async () => {
+              const saved = await store.setArchived(id, revision, nextArchived, archivedAt, ready, validate);
+              if (!saved) return false;
+              check();
+              const next = { ...row, revision: saved.revision, folder: saved.folder || "", archived: saved.archived, archivedAt: saved.archivedAt };
+              persist(next);
+              row = next;
+              const name = "rich-note-" + id;
+              const document = decodeDocument(encoder.encode(row.draft));
+              remote.set(name, summary(row, document));
+              remember(row, document);
+              changed(name);
+              return { revision: saved.revision, archived: saved.archived, archivedAt: saved.archivedAt };
             })();
             try { return await locationFlight; }
             finally { locationFlight = null; }
@@ -541,6 +667,14 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
       if (existing) return action(existing);
       const handle = await open(id);
       try { return await action(handle); } finally { await handle.close(); }
+    },
+    async renameTitle(id, title, currentDocument) {
+      return this.withFilingHandle(id, handle => {
+        const source = currentDocument || decodeDocument(encoder.encode(handle.currentBody()));
+        const document = renameDocumentTitle(source, String(title || "Untitled").slice(0, 180));
+        const change = handle.edit(document, "rename");
+        return { document, change };
+      });
     },
     connect(authenticatedStore) { check(); store = authenticatedStore; },
     notes, current, prefix, loadIndex, discover, editableDocument, remapTextSelection,

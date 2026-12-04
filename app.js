@@ -24,11 +24,41 @@
   const launchLibrary = window.ArborLaunchLibrary;
   let attachmentModule, richAttachments;
   let richLibrary, richReady, richOwner, activeRichNote, readRichDocument, richInputProblem;
+  let manualOrderOrders = new Map(), manualOrderSyncSignature = "", manualOrderRefreshPromise = null, manualOrderWritePromise = Promise.resolve(), manualOrderAccount = "", manualOrderDrag = null, manualOrderRichReady = false;
+  let manualFolderOrders = new Map(), manualFolderOrderTags = new Map(), manualFolderOrderSyncSignature = "", manualFolderOrderRefreshPromise = null,
+    manualFolderOrderWritePromise = Promise.resolve(), manualFolderOrderAccount = "", folderOrderDrag = null, noteRowDrag = null, noteDragPreviewElement = null;
   const config = window.ARBOR_CLOUDKIT_CONFIG || { demoMode: false };
+  const EDITOR_DIVIDER_MARKER = "────────────";
   const previewMode = new URLSearchParams(window.location.search).get("preview");
   const largeDemoMode = previewMode === "large";
   const metadataFixtureMode = previewMode === "metadata-test";
   const demoMode = Boolean(config.demoMode) || previewMode === "sample" || largeDemoMode || metadataFixtureMode;
+
+  function clearNoteDragPreview() {
+    if (noteDragPreviewElement) noteDragPreviewElement.remove();
+    noteDragPreviewElement = null;
+  }
+
+  function setMultiNoteDragPreview(note, count, dataTransfer) {
+    clearNoteDragPreview();
+    const preview = document.createElement("div");
+    preview.className = "note-drag-preview";
+    preview.setAttribute("aria-hidden", "true");
+    const title = document.createElement("span");
+    title.className = "note-drag-preview-title";
+    title.textContent = note.title || "Untitled";
+    const badge = document.createElement("span");
+    badge.className = "note-drag-preview-count";
+    badge.textContent = count + " notes";
+    preview.append(title, badge);
+    document.body.appendChild(preview);
+    noteDragPreviewElement = preview;
+    if (dataTransfer && typeof dataTransfer.setDragImage === "function") {
+      const bounds = preview.getBoundingClientRect();
+      try { dataTransfer.setDragImage(preview, Math.min(72, bounds.width / 2), bounds.height / 2); }
+      catch (_) { clearNoteDragPreview(); }
+    }
+  }
   const $ = function (id) { return document.getElementById(id); };
   const savedNoteTabs = loadPreference("arbor.web.open-tabs.v1", { recordNames: [], activeRecordName: "" });
   const frame = $("app-frame");
@@ -169,6 +199,13 @@
     openNoteTabs: Array.isArray(savedNoteTabs.recordNames) ? savedNoteTabs.recordNames.filter(function (name) { return typeof name === "string" && name.length <= 256; }).slice(0, 100) : [],
     activeNoteTabName: typeof savedNoteTabs.activeRecordName === "string" ? savedNoteTabs.activeRecordName : "",
     noteHistory: { recordNames: [], index: -1 },
+    browserNavigationOwner: null,
+    browserNavigationSession: "",
+    browserNavigationIndex: -1,
+    browserNavigationPending: null,
+    browserNavigationPendingTimer: 0,
+    browserNavigationHasRestoredSelection: false,
+    browserNoteVisits: new Map(),
     noteRevisions: [],
     nameDictionaryTimer: 0,
     noteHistoryAccountKey: "",
@@ -252,7 +289,7 @@
     accountCacheSuspended: false,
     layout: loadPreference("arbor.web.layout.v1", defaultLayout),
     appearance: loadPreference("arbor.web.appearance.v1", { uiScale: "100", bodyWidth: 70, bodySize: 18, theme: "system", font: "sans", headerFont: "sans", bodyFont: "sans", textSize: "small", margins: "compact" }),
-    preferences: loadPreference("arbor.web.preferences.v1", { tabsEnabled: false, confirmFolderArchive: true, checkGrammarSuggestions: true, checkSentenceCapitalization: true, autoCorrectHighConfidence: true, noteSortOrder: "created-newest", weekStart: 0 }),
+    preferences: loadPreference("arbor.web.preferences.v1", { tabsEnabled: false, confirmFolderArchive: true, checkGrammarSuggestions: true, checkSentenceCapitalization: true, autoCorrectHighConfidence: true, noteSortOrder: "created-newest", manualSortFallbackOrder: "created-newest", weekStart: 0 }),
     accountSettings: loadPreference("arbor.web.account.v1", { name: "" }),
     searchItems: [],
     searchVisits: new Map(),
@@ -355,6 +392,7 @@
   let captureDraft = null;
   let layoutMotionReadyScheduled = false;
   let shortcutCloseTimer = 0;
+  let shortcutHelpInvoker = null;
   let themeTransitionGeneration = 0;
   let noteListTransitionGeneration = 0;
   let activeNoteListTransition = null;
@@ -364,6 +402,7 @@
   let folderActionFromKeyboard = false;
   let folderArchivePendingPath = "";
   let cancelFolderNameRequest = null;
+  let cancelNoteRenameRequest = null;
   const disclosureAnimations = new WeakMap();
   const textSwapAnimations = new WeakMap();
   let libraryWriteChain = Promise.resolve();
@@ -501,6 +540,7 @@
     state.preferences.autoCorrectHighConfidence = state.preferences.autoCorrectHighConfidence !== false;
     state.preferences.weekStart = noteSorting.normalizeWeekStart(state.preferences.weekStart);
     state.preferences.noteSortOrder = noteSorting.normalizeOrder(state.preferences.noteSortOrder);
+    state.preferences.manualSortFallbackOrder = noteSorting.normalizeFallbackOrder(state.preferences.manualSortFallbackOrder);
     state.accountSettings.name = String(state.accountSettings.name || "").slice(0, 80);
     if (!state.accountSettings.nameDictionary || typeof state.accountSettings.nameDictionary !== "object" || Array.isArray(state.accountSettings.nameDictionary)) {
       state.accountSettings.nameDictionary = {};
@@ -641,6 +681,21 @@
     state.libraryLoadSlowMessage = "";
     state.loadRecordsErrorMessage = "";
     richLibrary = richReady = null;
+    manualOrderOrders = new Map();
+    manualOrderSyncSignature = "";
+    manualOrderRefreshPromise = null;
+    manualOrderWritePromise = Promise.resolve();
+    manualOrderAccount = "";
+    manualOrderDrag = null;
+    manualOrderRichReady = false;
+    manualFolderOrders = new Map();
+    manualFolderOrderTags = new Map();
+    manualFolderOrderSyncSignature = "";
+    manualFolderOrderRefreshPromise = null;
+    manualFolderOrderWritePromise = Promise.resolve();
+    manualFolderOrderAccount = "";
+    folderOrderDrag = null;
+    noteRowDrag = null;
     richInputProblem = false;
     state.records = new Map();
     state.noteSaveFlights = new Map();
@@ -724,6 +779,7 @@
     firstFilingHandle = null;
     const session = ++state.accountSession;
     cancelFolderNameRequest?.();
+    cancelNoteRenameRequest?.();
     state.accountCacheSuspended = true;
     state.cacheKey = null;
     state.database = null;
@@ -740,6 +796,7 @@
     state.noteHistory = { recordNames: [], index: -1 };
     state.noteHistoryAccountKey = "";
     resetNoteVersions();
+    beginBrowserNavigationSession("");
     state.noteRevisions = [];
     state.accountSettings = { name: "", nameDictionary: {} };
     state.nativeSchema = false;
@@ -1636,12 +1693,24 @@
     if (banner) banner.hidden = true;
   }
 
-  function showToast(message, isError, persistent) {
+  function showToast(message, isError, persistent, undoAction) {
     const toast = $("toast");
     if (!toast) return;
     const next = String(message || "");
     if (persistent && state.saveProblemMessage === next && toast.textContent === next && toast.classList.contains("is-visible") && toast.classList.contains("is-error")) return;
-    toast.textContent = next;
+    if (undoAction) {
+      toast.replaceChildren(document.createTextNode(next));
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "toast-undo-button";
+      button.textContent = "Undo";
+      button.setAttribute("aria-label", "Undo " + String(undoAction.label || "note change").toLocaleLowerCase());
+      button.addEventListener("click", function () {
+        button.disabled = true;
+        void performHistoryCommand("undo", undoAction);
+      });
+      toast.appendChild(button);
+    } else toast.textContent = next;
     toast.classList.toggle("is-error", Boolean(isError));
     toast.classList.add("is-visible");
     window.clearTimeout(state.toastTimer);
@@ -1651,7 +1720,12 @@
     }
     state.saveProblemMessage = "";
     state.saveProblemRecordName = "";
-    state.toastTimer = window.setTimeout(function () { toast.classList.remove("is-visible"); }, 2800);
+    state.toastTimer = window.setTimeout(function () { toast.classList.remove("is-visible"); }, undoAction ? 5200 : 2800);
+  }
+
+  function showUndoToast(message, undoAction, isError) {
+    if (undoAction && state.undoHistory) showToast(message, isError, false, undoAction);
+    else showToast(message, isError);
   }
 
   function showSetup(message) {
@@ -2179,8 +2253,8 @@
       !browserOffline() && zoneID && accountSessionCurrent(session) && database === state.database &&
       zoneID === state.nativeZoneID && state.nativeZoneExists && accountId && browserLibraryOwner() === accountId;
     if (!current() || !transport?.hasToken()) return null;
-    const [{ openPrivateRichNotes }, { localFilingReceipts }, { importReceiptPrefix }, { privateFilingIds }] = await Promise.all([
-      import("./private-rich-notes.mjs"), import("./note-filing.mjs"), import("./filing-eligibility.mjs"), import("./filing-private.mjs")
+    const [{ openPrivateRichNotes }, { localFilingReceipts }, { importReceiptPrefix }, { privateFilingIds }, { sharedNotePlacements }, { manualNoteOrder, manualFolderOrder, reorderManualNoteIds }] = await Promise.all([
+      import("./private-rich-notes.mjs"), import("./note-filing.mjs"), import("./filing-eligibility.mjs"), import("./filing-private.mjs"), import("./shared-note-placements.mjs"), import("./manual-note-order.mjs")
     ]);
     const [richStore, library] = await Promise.all([openPrivateRichNotes(), prepareRichLibrary()]);
     if (!current() || !library?.current()) return null;
@@ -2196,10 +2270,13 @@
     const feedback = filingFeedback(localStorage, accountId);
     const {placementMarkers} = await import("./filing-markers.mjs");
     const markers = placementMarkers(client,accountId,appleId,current);
+    const sharedPlacements = sharedNotePlacements(client, accountId, appleId, current);
+    const manualOrders = manualNoteOrder(client, accountId, appleId, current);
+    const manualFolders = manualFolderOrder(client, accountId, appleId, current);
     let privateIds;
     const prefix = importReceiptPrefix + encodeURIComponent(accountId) + ".";
     const receipts = () => localFilingReceipts(localStorage, accountId, library.prefix);
-    return { accountId, appleId, current, database, zoneID, native, richStore, richLibrary: library, receipts, feedback, markers, profileCache:filingProfileCache.terms,
+    return { accountId, appleId, current, database, zoneID, native, richStore, richLibrary: library, receipts, feedback, markers, sharedPlacements, manualOrders, manualFolders, reorderManualNoteIds, profileCache:filingProfileCache.terms,
       adaptiveEnabled: config.adaptiveFilingEnabled === true,
       cleanName: cleanFolderName,
       async ownsFolder(folder, op) {
@@ -2707,6 +2784,10 @@
     return Boolean(fieldValue(record, "archivedAt")) || /^Archive\//i.test(recordPath(record));
   }
 
+  function noteIsArchived(note) {
+    return Boolean(note && (note.archived || isArchived(note.record)));
+  }
+
   function settingsAccountName() {
     if (state.accountSettings.name.trim()) return state.accountSettings.name.trim();
     const given = state.user && state.user.nameComponents && state.user.nameComponents.givenName;
@@ -2944,16 +3025,306 @@
   }
 
   function clearFolderDropTarget() {
-    $("folder-tree").querySelector(".is-drop-target")?.classList.remove("is-drop-target");
+    $("folder-tree").querySelectorAll(".is-drop-target, .is-folder-drop-before, .is-folder-drop-after, .is-folder-nest-target, .is-folder-drop-invalid")
+      .forEach(row => row.classList.remove("is-drop-target", "is-folder-drop-before", "is-folder-drop-after", "is-folder-nest-target", "is-folder-drop-invalid"));
+    document.querySelectorAll(".is-note-drop-target").forEach(row => row.classList.remove("is-note-drop-target"));
+  }
+
+  function noteDragContext(event) {
+    if (!Array.from(event.dataTransfer?.types || []).includes("text/arbor-note")) return null;
+    const recordName = noteRowDrag?.recordName || event.dataTransfer.getData("text/arbor-note");
+    if (!recordName) return null;
+    let draggedNames = noteRowDrag?.recordNames || [];
+    if (!draggedNames.length) {
+      try {
+        const parsed = JSON.parse(event.dataTransfer.getData("text/arbor-note-selection") || "[]");
+        if (Array.isArray(parsed)) draggedNames = parsed.filter(name => typeof name === "string");
+      } catch { /* Invalid selection metadata falls back to the dragged note. */ }
+    }
+    const selection = noteSelection.snapshot();
+    const selected = new Set(selection.selectedIds);
+    const isSelection = Boolean(noteRowDrag?.selected && selection.active && draggedNames.includes(recordName) &&
+      draggedNames.length === selected.size && draggedNames.every(name => selected.has(name)));
+    return { recordName: recordName, recordNames: isSelection ? draggedNames : [recordName], isSelection: isSelection };
+  }
+
+  function noteDropHasValidDestination(drag, destination, folderPath) {
+    if (!drag || state.noteSelectionBusy) return false;
+    const notes = allLibraryNotes();
+    return drag.recordNames.some(function (recordName) {
+      const note = notes.find(item => item.recordName === recordName);
+      if (!note || noteIsArchived(note)) return false;
+      if (destination === "archive") return Boolean(state.database && !state.accountCacheSuspended && (!note.rich || note.shared !== true));
+      if (note.rich && config.adaptiveFilingEnabled !== true) return false;
+      if (folderPath && !state.folders.some(folder => folder.path === folderPath)) return false;
+      return (note.folderPath || "") !== (folderPath || "");
+    });
+  }
+
+  function updateNoteDropTarget(event, element, destination, folderPath) {
+    const drag = noteDragContext(event);
+    if (!noteDropHasValidDestination(drag, destination, folderPath)) {
+      document.querySelectorAll(".is-note-drop-target").forEach(target => target.classList.remove("is-note-drop-target"));
+      return false;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    document.querySelectorAll(".is-note-drop-target").forEach(target => {
+      if (target !== element) target.classList.remove("is-note-drop-target");
+    });
+    element.classList.add("is-note-drop-target");
+    return true;
+  }
+
+  function finishNoteDrop(event, destination, folderPath) {
+    const drag = noteDragContext(event);
+    if (!noteDropHasValidDestination(drag, destination, folderPath)) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    clearFolderDropTarget();
+    if (drag.isSelection) {
+      if (destination === "archive") void confirmDeleteSelectedNotes();
+      else void confirmMoveSelectedNotes(folderPath || "");
+    } else if (destination === "archive") {
+      void archiveCurrentNote(drag.recordName);
+    } else {
+      void moveNote(drag.recordName, folderPath || "");
+    }
+    return true;
+  }
+
+  const ROOT_FOLDER_ORDER_ID = "$root";
+  function folderOrderIdentity(folder) {
+    return folder.uuid ? String(folder.uuid) : "path:" + folder.path;
+  }
+
+  function folderOrderParentId(folder) {
+    const parent = parentPath(folder.path);
+    if (!parent) return ROOT_FOLDER_ORDER_ID;
+    const parentFolder = state.folders.find(item => item.path === parent);
+    return parentFolder ? folderOrderIdentity(parentFolder) : "path:" + parent;
+  }
+
+  function manualFolderOrderGroups() {
+    const groups = new Map();
+    state.folders.forEach(folder => {
+      const parentId = folderOrderParentId(folder);
+      if (!groups.has(parentId)) groups.set(parentId, []);
+      groups.get(parentId).push(folder);
+    });
+    return groups;
+  }
+
+  function manualFolderOrderSignature(groups = manualFolderOrderGroups()) {
+    return JSON.stringify(Array.from(groups, ([parentId, folders]) => [parentId, folders.map(folderOrderIdentity)])
+      .sort((left, right) => left[0].localeCompare(right[0])));
+  }
+
+  function orderedFoldersForTree() {
+    const groups = manualFolderOrderGroups();
+    const ordered = [];
+    const seen = new Set();
+    function visit(parentId) {
+      const children = (groups.get(parentId) || []).slice();
+      const order = manualFolderOrders.get(parentId) || [];
+      const rank = new Map(order.map((id, index) => [id, index]));
+      children.sort((left, right) => {
+        const leftRank = rank.get(folderOrderIdentity(left)) ?? Number.MAX_SAFE_INTEGER;
+        const rightRank = rank.get(folderOrderIdentity(right)) ?? Number.MAX_SAFE_INTEGER;
+        return leftRank - rightRank || left.path.localeCompare(right.path, undefined, { sensitivity: "base" });
+      });
+      children.forEach(folder => {
+        if (seen.has(folder.path)) return;
+        seen.add(folder.path);
+        ordered.push(folder);
+        visit(folderOrderIdentity(folder));
+      });
+    }
+    visit(ROOT_FOLDER_ORDER_ID);
+    state.folders.forEach(folder => { if (!seen.has(folder.path)) ordered.push(folder); });
+    return ordered;
+  }
+
+  function refreshManualFolderOrders(force = false) {
+    if (state.demo || state.loadingRecords || state.prepareInitialNotes || !browserLibraryOwner()) return Promise.resolve();
+    const groups = manualFolderOrderGroups();
+    const signature = manualFolderOrderSignature(groups);
+    if (!force && signature === manualFolderOrderSyncSignature) return Promise.resolve();
+    if (manualFolderOrderRefreshPromise) return manualFolderOrderRefreshPromise;
+    manualFolderOrderRefreshPromise = (async () => {
+      const context = await filingContext();
+      if (!context?.current()) return;
+      if (manualFolderOrderAccount !== context.accountId) {
+        manualFolderOrders = new Map();
+        manualFolderOrderTags = new Map();
+        manualFolderOrderAccount = context.accountId;
+      }
+      const stored = await context.manualFolders.read(Array.from(groups.keys()));
+      const next = new Map();
+      const nextTags = new Map();
+      for (const [parentId, folders] of groups) {
+        const fallback = folders.map(folderOrderIdentity);
+        const existing = stored.get(parentId);
+        if (!existing) { nextTags.set(parentId, null); continue; }
+        const saved = await context.manualFolders.reconcile(parentId, fallback, fallback, existing);
+        if (!context.current() || browserLibraryOwner() !== context.accountId) return;
+        next.set(parentId, saved.order);
+        nextTags.set(parentId, saved.recordChangeTag);
+      }
+      manualFolderOrders = next;
+      manualFolderOrderTags = nextTags;
+      manualFolderOrderAccount = context.accountId;
+      manualFolderOrderSyncSignature = signature;
+      renderFolderTree();
+    })().catch(error => {
+      manualFolderOrderSyncSignature = signature;
+      if (!state.demo && browserLibraryOwner()) showToast(readableError(error), true);
+    }).finally(() => { manualFolderOrderRefreshPromise = null; });
+    return manualFolderOrderRefreshPromise;
+  }
+
+  function persistManualFolderOrder(parentId, order, movedFolderId) {
+    const nextOrder = order.slice();
+    manualFolderOrders.set(parentId, nextOrder);
+    manualFolderOrderSyncSignature = manualFolderOrderSignature();
+    renderFolderTree();
+    manualFolderOrderWritePromise = manualFolderOrderWritePromise.catch(() => {}).then(async () => {
+      if (manualFolderOrderRefreshPromise) await manualFolderOrderRefreshPromise;
+      const context = await filingContext();
+      if (!context?.current()) throw new Error("Manual folder order is unavailable while this library is offline.");
+      if (!manualFolderOrderTags.has(parentId)) {
+        await refreshManualFolderOrders(true);
+        if (manualFolderOrderRefreshPromise) await manualFolderOrderRefreshPromise;
+      }
+      const expectedTag = manualFolderOrderTags.get(parentId) ?? null;
+      const saved = await context.manualFolders.write(parentId, nextOrder, expectedTag);
+      if (!context.current() || browserLibraryOwner() !== context.accountId) return;
+      manualFolderOrders.set(parentId, saved.order);
+      manualFolderOrderTags.set(parentId, saved.recordChangeTag);
+      manualFolderOrderSyncSignature = manualFolderOrderSignature();
+      if (movedFolderId) {
+        const folder = state.folders.find(item => folderOrderIdentity(item) === movedFolderId);
+        const position = saved.order.indexOf(movedFolderId) + 1;
+        $("app-status").textContent = "Moved " + (folder?.path.split("/").pop() || "folder") +
+          " to position " + position + " of " + saved.order.length + ".";
+      }
+      renderFolderTree();
+    }).catch(error => {
+      manualFolderOrderSyncSignature = "";
+      if (browserLibraryOwner()) showToast(readableError(error), true);
+      void refreshManualFolderOrders(true);
+    });
+    return manualFolderOrderWritePromise;
+  }
+
+  function folderOrderForParent(parentId) {
+    const current = (manualFolderOrderGroups().get(parentId) || []).map(folderOrderIdentity);
+    const saved = manualFolderOrders.get(parentId) || [];
+    const present = new Set(current);
+    return [...saved.filter(id => present.has(id)), ...current.filter(id => !saved.includes(id))];
+  }
+
+  function folderDropZone(event, row) {
+    const bounds = row.getBoundingClientRect();
+    const fraction = (event.clientY - bounds.top) / Math.max(bounds.height, 1);
+    if (fraction < 0.25) return "before";
+    if (fraction > 0.75) return "after";
+    return "nest";
+  }
+
+  function updateFolderDropTarget(event, row) {
+    if (!folderOrderDrag || !Array.from(event.dataTransfer?.types || []).includes("text/arbor-folder")) return false;
+    const source = state.folders.find(item => item.path === folderOrderDrag.sourcePath);
+    const target = state.folders.find(item => item.path === row.dataset.folderPath);
+    if (!source || !target) return false;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    clearFolderDropTarget();
+    if (folderPathIsWithin(target.path, source.path)) {
+      row.classList.add("is-folder-drop-invalid");
+      return true;
+    }
+    const zone = folderDropZone(event, row);
+    if (zone === "nest") row.classList.add("is-folder-nest-target");
+    else row.classList.add(zone === "before" ? "is-folder-drop-before" : "is-folder-drop-after");
+    return true;
+  }
+
+  async function completeFolderDrop(targetPath, event) {
+    const source = state.folders.find(item => item.path === folderOrderDrag?.sourcePath);
+    if (!source) return;
+    if (!targetPath) {
+      const sourceName = source.path.split("/").pop();
+      const moved = await moveFolder(source.path, "", false);
+      if (moved) $("app-status").textContent = "Moved " + sourceName + " to the top level.";
+      return;
+    }
+    const target = state.folders.find(item => item.path === targetPath);
+    if (!target) return;
+    if (folderPathIsWithin(target.path, source.path)) {
+      showToast("A folder can’t be moved into itself or one of its subfolders.", true);
+      return;
+    }
+    const zone = folderDropZone(event, folderRowAt(targetPath));
+    if (zone === "nest") {
+      const sourceName = source.path.split("/").pop();
+      const targetName = target.path.split("/").pop();
+      if (await moveFolder(source.path, target.path, false)) {
+        $("app-status").textContent = "Moved " + sourceName + " into " + targetName + ".";
+        void refreshManualFolderOrders(true);
+      }
+      return;
+    }
+    await refreshManualFolderOrders(true);
+    const currentSource = state.folders.find(item => source.uuid && item.uuid === source.uuid) ||
+      state.folders.find(item => item.path === source.path);
+    const currentTarget = state.folders.find(item => target.uuid && item.uuid === target.uuid) ||
+      state.folders.find(item => item.path === targetPath);
+    if (!currentSource || !currentTarget) return;
+    const { reorderManualNoteIds } = await import("./manual-note-order.mjs");
+    const sourceId = folderOrderIdentity(currentSource);
+    const targetId = folderOrderIdentity(currentTarget);
+    const targetParent = parentPath(currentTarget.path);
+    if (parentPath(currentSource.path) === targetParent) {
+      const parentId = folderOrderParentId(currentSource);
+      const order = folderOrderForParent(parentId);
+      const remaining = order.filter(id => id !== sourceId);
+      const targetIndex = remaining.indexOf(targetId);
+      if (targetIndex < 0) return;
+      const beforeId = remaining[zone === "before" ? targetIndex : targetIndex + 1] || null;
+      const next = reorderManualNoteIds(order, [sourceId], beforeId);
+      if (next.some((id, index) => id !== order[index])) void persistManualFolderOrder(parentId, next, sourceId);
+      return;
+    }
+    const sourceName = currentSource.path.split("/").pop();
+    const nextPath = uniqueDestinationPath(targetParent, sourceName, currentSource.path);
+    if (!await moveFolder(currentSource.path, targetParent, false)) return;
+    await refreshManualFolderOrders(true);
+    const movedFolder = state.folders.find(item => item.path === nextPath) ||
+      state.folders.find(item => currentSource.uuid && item.uuid === currentSource.uuid);
+    const finalTarget = state.folders.find(item => currentTarget.uuid && item.uuid === currentTarget.uuid) ||
+      state.folders.find(item => item.path === targetPath);
+    if (!movedFolder || !finalTarget) return;
+    const parentId = folderOrderParentId(movedFolder);
+    const order = folderOrderForParent(parentId);
+    const movingId = folderOrderIdentity(movedFolder);
+    const currentTargetId = folderOrderIdentity(finalTarget);
+    const remaining = order.filter(id => id !== movingId);
+    const targetIndex = remaining.indexOf(currentTargetId);
+    if (targetIndex < 0) return;
+    const beforeId = remaining[zone === "before" ? targetIndex : targetIndex + 1] || null;
+    const next = reorderManualNoteIds(order, [movingId], beforeId);
+    if (next.some((id, index) => id !== order[index])) void persistManualFolderOrder(parentId, next, movingId);
   }
 
   function renderFolderTree() {
     const nav = $("folder-tree");
     nav.replaceChildren();
+    void refreshManualFolderOrders();
     const selectedExists = state.selectedFolder === "" || state.folders.some(function (folder) { return folder.path === state.selectedFolder; });
     if (!selectedExists) state.selectedFolder = "";
 
-    state.folders.forEach(function (folder) {
+    orderedFoldersForTree().forEach(function (folder) {
       const depth = folder.path.split("/").length - 1;
       const label = folder.path.split("/").pop();
       const row = document.createElement("button");
@@ -2962,9 +3333,11 @@
       row.style.paddingLeft = String(9 + depth * 15) + "px";
       row.dataset.folderPath = folder.path;
       row.setAttribute("aria-label", "Open folder " + folder.path);
-      row.title = label;
+      row.title = label + " · Double-click to rename";
       row.setAttribute("aria-haspopup", "menu");
       row.setAttribute("aria-controls", "folder-context-menu");
+      row.setAttribute("aria-expanded", "false");
+      row.draggable = true;
       if (state.selectedFolder === folder.path) row.setAttribute("aria-current", "page");
       row.appendChild(folderIcon());
       const name = document.createElement("span");
@@ -2972,15 +3345,40 @@
       name.textContent = label;
       row.appendChild(name);
 
-      const count = state.notes.filter(function (note) {
-        return !isArchived(note.record) && (note.folderPath === folder.path || note.folderPath.indexOf(folder.path + "/") === 0);
+      const count = allLibraryNotes().filter(function (note) {
+        return !noteIsArchived(note) && (note.folderPath === folder.path || note.folderPath.indexOf(folder.path + "/") === 0);
       }).length;
       const countElement = document.createElement("span");
       countElement.className = "folder-row-count";
       countElement.textContent = count;
       row.appendChild(countElement);
+      const more = document.createElement("button");
+      more.type = "button";
+      more.className = "folder-row-more-actions";
+      more.setAttribute("aria-label", "More actions for folder " + label);
+      more.setAttribute("aria-haspopup", "menu");
+      more.setAttribute("aria-controls", "folder-context-menu");
+      more.setAttribute("aria-expanded", "false");
+      more.title = "More actions for folder " + label;
+      more.textContent = "⋯";
+      more.addEventListener("click", function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        const bounds = more.getBoundingClientRect();
+        openFolderContextMenu(folder.path, bounds.left, bounds.bottom, more);
+      });
 
-      row.addEventListener("click", function () {
+      let labelClickTimer = 0;
+      let lastPointerType = "";
+      let touchPress = null;
+      let suppressTouchClick = false;
+      function cancelTouchPress(event) {
+        if (event && touchPress && event.pointerId !== touchPress.pointerId) return;
+        if (touchPress) window.clearTimeout(touchPress.timer);
+        touchPress = null;
+      }
+      function openFolderRow() {
+        if (!row.isConnected) return;
         state.noteSelectionNavigationRevision += 1;
         flushSave().finally(function () {
           state.showingArchive = false;
@@ -2993,10 +3391,48 @@
           renderAll();
           closeMobileNavigation();
         });
+      }
+      row.addEventListener("pointerdown", function (event) {
+        lastPointerType = event.pointerType;
+        suppressTouchClick = false;
+        if (event.pointerType !== "touch" || !event.isPrimary) return;
+        cancelTouchPress();
+        touchPress = { pointerId: event.pointerId, x: event.clientX, y: event.clientY,
+          timer: window.setTimeout(function () {
+            if (!row.isConnected || !touchPress) return;
+            suppressTouchClick = true;
+            openFolderContextMenu(folder.path, touchPress.x, touchPress.y, row);
+          }, 500) };
+      });
+      row.addEventListener("pointermove", function (event) {
+        if (touchPress && event.pointerId === touchPress.pointerId && Math.hypot(event.clientX - touchPress.x, event.clientY - touchPress.y) > 8) cancelTouchPress(event);
+      });
+      row.addEventListener("pointercancel", cancelTouchPress);
+      row.addEventListener("pointerup", cancelTouchPress);
+      row.addEventListener("click", function (event) {
+        if (!suppressTouchClick || event.detail === 0) return;
+        suppressTouchClick = false;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }, true);
+      row.addEventListener("click", function (event) {
+        if (!event.target.closest(".folder-row-label") || event.detail === 0 || lastPointerType === "touch") { openFolderRow(); return; }
+        window.clearTimeout(labelClickTimer);
+        if (event.detail > 1) return;
+        labelClickTimer = window.setTimeout(openFolderRow, 500);
+      });
+      row.addEventListener("dblclick", function (event) {
+        if (!event.target.closest(".folder-row-label") || lastPointerType === "touch") return;
+        event.preventDefault();
+        window.clearTimeout(labelClickTimer);
+        if (row.isConnected) void renameFolder(folder.path, false);
       });
       row.addEventListener("contextmenu", function (event) {
+        if (suppressTouchClick) return;
         event.preventDefault();
         event.stopPropagation();
+        if (event.pointerType === "touch") suppressTouchClick = true;
+        cancelTouchPress();
         openFolderContextMenu(folder.path, event.clientX, event.clientY, row);
       });
       row.addEventListener("blur", function () { row.classList.remove("is-pointer-focus"); });
@@ -3007,27 +3443,50 @@
         const rect = row.getBoundingClientRect();
         openFolderContextMenu(folder.path, rect.left + 16, rect.bottom - 8, row, true);
       });
+      row.addEventListener("dragstart", function (event) {
+        folderOrderDrag = { sourcePath: folder.path, sourceId: folderOrderIdentity(folder) };
+        row.classList.add("is-folder-dragging");
+        event.dataTransfer.setData("text/arbor-folder", folder.path);
+        event.dataTransfer.effectAllowed = "move";
+      });
+      row.addEventListener("dragend", function () {
+        row.classList.remove("is-folder-dragging");
+        folderOrderDrag = null;
+        clearFolderDropTarget();
+        $("all-notes-button").classList.remove("is-folder-root-drop");
+      });
       row.addEventListener("dragover", function (event) {
-        if (!Array.from(event.dataTransfer?.types || []).includes("text/arbor-note")) return;
-        event.preventDefault();
-        if (!row.classList.contains("is-drop-target")) clearFolderDropTarget();
-        row.classList.add("is-drop-target");
+        if (updateFolderDropTarget(event, row)) return;
+        if (updateNoteDropTarget(event, row, "folder", folder.path)) return;
+        clearFolderDropTarget();
       });
-      row.addEventListener("dragleave", function () { row.classList.remove("is-drop-target"); });
+      row.addEventListener("dragleave", function (event) {
+        if (!event.relatedTarget || !row.contains(event.relatedTarget)) {
+          row.classList.remove("is-drop-target", "is-note-drop-target", "is-folder-drop-before", "is-folder-drop-after", "is-folder-nest-target", "is-folder-drop-invalid");
+        }
+      });
       row.addEventListener("drop", function (event) {
-        event.preventDefault();
-        row.classList.remove("is-drop-target");
-        const recordName = event.dataTransfer.getData("text/arbor-note");
-        if (recordName) moveNote(recordName, folder.path);
+        if (Array.from(event.dataTransfer?.types || []).includes("text/arbor-folder")) {
+          event.preventDefault();
+          event.stopPropagation();
+          clearFolderDropTarget();
+          void completeFolderDrop(folder.path, event);
+          return;
+        }
+        if (!finishNoteDrop(event, "folder", folder.path)) row.classList.remove("is-drop-target", "is-note-drop-target");
       });
-      nav.appendChild(row);
+      const container = document.createElement("div");
+      container.className = "folder-row-container";
+      container.dataset.folderPath = folder.path;
+      container.append(row, more);
+      nav.appendChild(container);
     });
   }
 
   function noteVisible(note) {
     if (state.pendingArchiveIDs.has(note.recordName)) return false;
     if (state.pendingNewNoteRecords.has(note.recordName) && note.title === "Untitled" && !String(note.editorBody || "")) return false;
-    if (state.showingArchive !== isArchived(note.record)) return false;
+    if (state.showingArchive !== noteIsArchived(note)) return false;
     if (state.showingArchive) return true;
     if (state.showingUnfiled) return !note.folderPath;
     if (state.selectedFolder && !(note.folderPath === state.selectedFolder || note.folderPath.indexOf(state.selectedFolder + "/") === 0)) return false;
@@ -3037,7 +3496,8 @@
   function bindNoteCardMenu(card, recordName) {
     let touch = null;
     let suppressTouchClick = false;
-    function cancelPress() {
+    function cancelPress(event) {
+      if (event && touch && event.pointerId !== touch.pointerId) return;
       if (touch) window.clearTimeout(touch.timer);
       touch = null;
     }
@@ -3047,17 +3507,17 @@
       openNoteContextMenu(recordName, x, y, card);
     }
     card.addEventListener("pointerdown", function (event) {
-      if (event.pointerType !== "touch" || !event.isPrimary) return;
+      if (event.target.closest(".note-row-favorite, .note-row-select-control, .note-row-more-actions") || event.pointerType !== "touch" || !event.isPrimary) return;
       cancelPress();
       suppressTouchClick = false;
-      touch = { x: event.clientX, y: event.clientY, timer: window.setTimeout(function () {
+      touch = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, timer: window.setTimeout(function () {
         if (!card.isConnected || !touch) return;
         suppressTouchClick = true;
         openAt(touch.x, touch.y);
       }, 500) };
     });
     card.addEventListener("pointermove", function (event) {
-      if (touch && Math.hypot(event.clientX - touch.x, event.clientY - touch.y) > 8) cancelPress();
+      if (touch && event.pointerId === touch.pointerId && Math.hypot(event.clientX - touch.x, event.clientY - touch.y) > 8) cancelPress(event);
     });
     card.addEventListener("pointercancel", cancelPress);
     card.addEventListener("pointerup", cancelPress);
@@ -3068,6 +3528,7 @@
       event.stopImmediatePropagation();
     }, true);
     card.addEventListener("contextmenu", function (event) {
+      if (event.target.closest(".note-row-favorite, .note-row-select-control, .note-row-more-actions")) return;
       event.preventDefault();
       if (suppressTouchClick && (touch || event.pointerType === "touch")) return;
       if (touch || event.pointerType === "touch") suppressTouchClick = true;
@@ -3083,33 +3544,60 @@
   }
 
   function renderNoteCard(note) {
-    const card = document.createElement("button");
+    const card = document.createElement("div");
     const cursor = note.recordName === state.listCursor;
-    card.type = "button";
     card.id = "note-row-" + String(note.recordName).replace(/[^A-Za-z0-9_-]/g, "");
     card.className = "note-card note-row" + (note.recordName === state.selectedRecordName ? " is-selected" : "") + (cursor ? " is-cursor" : "") + (state.noteSelectionSelectedIDs.has(note.recordName) ? " is-batch-selected" : "");
     card.draggable = true;
     card.dataset.recordName = note.recordName;
     card.tabIndex = cursor ? 0 : -1;
-    card.setAttribute("role", "option");
-    card.setAttribute("aria-selected", state.noteSelectionSelectedIDs.has(note.recordName) ? "true" : (cursor ? "true" : "false"));
+    card.setAttribute("role", "group");
+    card.setAttribute("aria-label", note.title || "Untitled");
     card.setAttribute("aria-haspopup", "menu");
     card.setAttribute("aria-controls", "note-context-menu");
     card.addEventListener("dragstart", function (event) {
+      if (event.target.closest(".note-row-favorite, .note-row-select-control, .note-row-more-actions") || document.elementFromPoint(event.clientX, event.clientY)?.closest(".note-row-favorite, .note-row-select-control, .note-row-more-actions")) {
+        event.preventDefault();
+        return;
+      }
+      clearNoteDragPreview();
       card.classList.add("is-dragging");
       event.dataTransfer.setData("text/arbor-note", note.recordName);
+      const selection = noteSelection.snapshot();
+      let moving = [note.recordName];
+      const selected = selection.active && selection.selectedIds.includes(note.recordName);
+      if (selected) {
+        moving = orderedVisibleNotes().filter(item => selection.selectedIds.includes(item.recordName))
+          .map(item => item.recordName);
+        event.dataTransfer.setData("text/arbor-note-selection", JSON.stringify(moving));
+      }
+      noteRowDrag = { recordName: note.recordName, recordNames: moving, selected: selected };
+      beginManualOrderDrag(note, event);
+      if (moving.length > 1) setMultiNoteDragPreview(note, moving.length, event.dataTransfer);
       event.dataTransfer.effectAllowed = "move";
     });
     card.addEventListener("dragend", function () {
       card.classList.remove("is-dragging");
+      clearNoteDragPreview();
+      noteRowDrag = null;
+      manualOrderDrag = null;
+      clearManualDropIndicator();
       clearFolderDropTarget();
     });
-    card.addEventListener("click", function (event) {
-      if (note.rich) { openNote(note.recordName); return; }
+    let titleClickTimer = 0;
+    let lastPointerType = "";
+    function activateNoteCard(event) {
+      if (event.target.closest(".note-row-favorite, .note-row-select-control, .note-row-more-actions")) return;
+      if (note.rich && !noteSelection.snapshot().active && !event.shiftKey &&
+          !(event.metaKey || (event.ctrlKey && !shortcutPlatformIsApple()))) {
+        openNote(note.recordName);
+        return;
+      }
       if (noteSelection.snapshot().active) {
         if (state.noteSelectionBusy) return;
         state.listCursor = note.recordName;
         noteSelection.toggle(note.recordName, event.shiftKey);
+        announceNoteSelection();
         renderNoteSelectionControls(orderedVisibleNotes());
         applyListCursor();
       } else if (event.shiftKey) {
@@ -3119,15 +3607,43 @@
       } else {
         openNote(note.recordName);
       }
+    }
+    card.addEventListener("pointerdown", event => { lastPointerType = event.pointerType; });
+    card.addEventListener("click", function (event) {
+      if (event.target.closest(".note-row-favorite, .note-row-select-control, .note-row-more-actions")) return;
+      if (!event.target.closest(".note-row-title") || event.detail === 0 || lastPointerType === "touch") { activateNoteCard(event); return; }
+      window.clearTimeout(titleClickTimer);
+      if (event.detail > 1) return;
+      const activation = {
+        target: event.target,
+        shiftKey: event.shiftKey,
+        metaKey: event.metaKey,
+        ctrlKey: event.ctrlKey
+      };
+      titleClickTimer = window.setTimeout(function () {
+        if (card.isConnected) activateNoteCard(activation);
+      }, 500);
     });
-    if (note.rich && (config.adaptiveFilingEnabled !== true || note.shared !== false)) {
+    card.addEventListener("dblclick", function (event) {
+      if (!event.target.closest(".note-row-title") || lastPointerType === "touch") return;
+      event.preventDefault();
+      event.stopPropagation();
+      window.clearTimeout(titleClickTimer);
+      if (card.isConnected) void renameNoteFromList(note.recordName, card);
+    });
+    card.addEventListener("keydown", function (event) {
+      if (event.target !== card || (event.key !== "Enter" && event.key !== " ")) return;
+      event.preventDefault();
+      card.click();
+    });
+    if (note.rich && config.adaptiveFilingEnabled !== true) {
       card.draggable = false;
-      card.removeAttribute("aria-haspopup");
-      card.removeAttribute("aria-controls");
-    } else bindNoteCardMenu(card, note.recordName);
+    }
+    bindNoteCardMenu(card, note.recordName);
 
     const title = document.createElement("span");
     title.className = "note-card-title note-row-title";
+    title.title = "Double-click to rename";
     const preview = document.createElement("span");
     preview.className = "note-card-preview";
     const date = document.createElement("span");
@@ -3135,17 +3651,97 @@
     const excerpt = document.createElement("span");
     excerpt.className = "note-row-excerpt";
     preview.append(date, " ", excerpt);
-    card.append(title, preview);
+    const favorite = document.createElement("button");
+    favorite.type = "button";
+    favorite.className = "note-row-favorite";
+    favorite.draggable = false;
+    favorite.setAttribute("aria-pressed", String(Boolean(note.starred)));
+    favorite.addEventListener("click", function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!favorite.disabled) void toggleStar(note.recordName);
+    });
+    const favoriteIcon = document.createElement("span");
+    favoriteIcon.className = "note-row-favorite-icon";
+    favoriteIcon.setAttribute("aria-hidden", "true");
+    favorite.appendChild(favoriteIcon);
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "note-row-more-actions";
+    more.draggable = false;
+    more.tabIndex = cursor ? 0 : -1;
+    more.setAttribute("aria-haspopup", "menu");
+    more.setAttribute("aria-controls", "note-context-menu");
+    more.setAttribute("aria-expanded", "false");
+    more.textContent = "⋯";
+    more.setAttribute("aria-label", "More actions for " + (note.title || "Untitled"));
+    more.addEventListener("click", function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      const bounds = more.getBoundingClientRect();
+      state.listCursor = note.recordName;
+      applyListCursor();
+      openNoteContextMenu(note.recordName, bounds.left, bounds.bottom, more);
+    });
+    const selectControl = document.createElement("label");
+    selectControl.className = "note-row-select-control";
+    const checkbox = document.createElement("input");
+    checkbox.className = "note-row-select";
+    checkbox.type = "checkbox";
+    checkbox.tabIndex = 0;
+    let extendRange = false;
+    selectControl.addEventListener("pointerdown", event => { extendRange = event.shiftKey; });
+    checkbox.addEventListener("keydown", event => {
+      if (event.key === " ") extendRange = event.shiftKey;
+    });
+    checkbox.addEventListener("change", function () {
+      const checked = checkbox.checked;
+      const range = extendRange;
+      extendRange = false;
+      if (state.noteSelectionBusy) {
+        checkbox.checked = state.noteSelectionSelectedIDs.has(note.recordName);
+        return;
+      }
+      if (!noteSelection.snapshot().active) {
+        if (checked) enterNoteSelection(note.recordName);
+        return;
+      }
+      state.listCursor = note.recordName;
+      noteSelection.toggle(note.recordName, range);
+      announceNoteSelection();
+      renderNoteSelectionControls(orderedVisibleNotes());
+      applyListCursor();
+    });
+    selectControl.appendChild(checkbox);
+    card.append(selectControl, title, preview, favorite, more);
     return card;
   }
 
   function updateNoteCard(card, note, dateField) {
     const title = card.querySelector(".note-row-title");
     if (title.textContent !== note.title) title.textContent = note.title;
+    card.setAttribute("aria-label", note.title || "Untitled");
     renderNotePreview(card.querySelector(".note-row-excerpt"), note);
     const date = card.querySelector(".note-row-date");
     const dateText = formatDate(note[dateField]);
     if (date.textContent !== dateText) date.textContent = dateText;
+
+    const select = card.querySelector(".note-row-select");
+    if (select) {
+      select.dataset.noteTitle = note.title || "Untitled";
+      select.checked = state.noteSelectionSelectedIDs.has(note.recordName);
+      select.disabled = Boolean(state.noteSelectionBusy);
+      const selectLabel = (select.checked ? "Deselect " : "Select ") + (note.title || "Untitled");
+      select.setAttribute("aria-label", selectLabel);
+      select.setAttribute("aria-checked", String(select.checked));
+      select.title = selectLabel;
+    }
+    const more = card.querySelector(".note-row-more-actions");
+    if (more) {
+      const label = "More actions for " + (note.title || "Untitled");
+      more.setAttribute("aria-label", label);
+      more.title = label;
+    }
 
     if (card.dataset.folderPath !== note.folderPath) {
       card.dataset.folderPath = note.folderPath;
@@ -3162,21 +3758,233 @@
       }
     }
 
-    const star = card.querySelector(".card-star");
-    if (!note.starred) star?.remove();
-    else if (!star) {
-      const indicator = document.createElement("span");
-      indicator.className = "card-star";
-      indicator.textContent = "★";
-      indicator.setAttribute("aria-label", "Starred");
-      card.appendChild(indicator);
+    card.querySelector(".card-star")?.remove();
+    const favorite = card.querySelector(".note-row-favorite");
+    if (favorite) {
+      const titleText = note.title || "Untitled";
+      const label = (note.starred ? "Unpin " : "Pin ") + titleText;
+      favorite.setAttribute("aria-label", label);
+      favorite.setAttribute("title", label);
+      favorite.setAttribute("aria-pressed", String(Boolean(note.starred)));
+      favorite.disabled = Boolean(state.nativeSchema || note.rich || noteIsArchived(note) || !state.database || state.accountCacheSuspended);
+      const icon = favorite.querySelector(".note-row-favorite-icon");
+      if (icon) icon.textContent = note.starred ? "★" : "☆";
+      favorite.classList.toggle("is-pinned", Boolean(note.starred));
     }
   }
 
   function orderedVisibleNotes() {
-    const notes = richLibrary?.current() && !noteSelection.snapshot().active
-      ? state.notes.concat(Array.from(richLibrary.notes.values())) : state.notes;
-    return noteSorting.sortNotes(notes.filter(noteVisible), state.preferences.noteSortOrder);
+    const notes = richLibrary?.current() ? allLibraryNotes() : state.notes;
+    return noteSorting.sortNotes(notes.filter(noteVisible), state.preferences.noteSortOrder, manualOrderSortState());
+  }
+
+  function allLibraryNotes() {
+    const rich = richLibrary?.current() ? Array.from(richLibrary.notes.values()).map(note => {
+      if (note.shared !== true || !note.filingFolderId) return note;
+      const folder = state.folders.find(item => item.uuid === note.filingFolderId);
+      return { ...note, folderPath: folder?.path || "" };
+    }) : [];
+    return state.notes.concat(rich);
+  }
+
+  function manualOrderFolder(note) {
+    if (noteIsArchived(note)) return { id: "__archive__", path: "Archive" };
+    const path = note.folderPath || "";
+    const folder = path && state.folders.find(item => item.path === path);
+    return { id: folder?.uuid || "", path };
+  }
+
+  function manualOrderSortState() {
+    return { orders: manualOrderOrders, fallbackOrder: state.preferences.manualSortFallbackOrder, folderFor: manualOrderFolder };
+  }
+
+  function manualOrderGroups() {
+    const groups = new Map();
+    for (const note of allLibraryNotes()) {
+      const folder = manualOrderFolder(note);
+      if (!groups.has(folder.id)) groups.set(folder.id, []);
+      groups.get(folder.id).push(note);
+    }
+    for (const [folderId, notes] of groups) {
+      groups.set(folderId, noteSorting.sortNotes(notes, state.preferences.manualSortFallbackOrder));
+    }
+    return groups;
+  }
+
+  function manualOrderSignature(groups = manualOrderGroups()) {
+    return JSON.stringify(Array.from(groups, ([folderId, notes]) => [folderId, notes.map(note => note.recordName)])
+      .sort((left, right) => left[0].localeCompare(right[0])));
+  }
+
+  function manualOrderIds(folderId) {
+    const saved = manualOrderOrders.get(folderId);
+    if (Array.isArray(saved)) return saved.slice();
+    return (manualOrderGroups().get(folderId) || []).map(note => note.recordName);
+  }
+
+  function persistManualOrder(folderId, order, movedRecordName, moveAnnouncement) {
+    const nextOrder = order.slice();
+    manualOrderOrders.set(folderId, nextOrder);
+    manualOrderSyncSignature = manualOrderSignature();
+    renderNotes();
+    manualOrderWritePromise = manualOrderWritePromise.catch(() => {}).then(async () => {
+      if (manualOrderRefreshPromise) await manualOrderRefreshPromise;
+      const context = await filingContext();
+      if (!context?.current() || state.preferences.noteSortOrder !== "manual") throw new Error("Manual order is unavailable while this library is offline.");
+      const latest = (await context.manualOrders.read([folderId])).get(folderId);
+      const saved = await context.manualOrders.write(folderId, nextOrder, latest?.recordChangeTag ?? null);
+      if (!context.current() || browserLibraryOwner() !== context.accountId || state.preferences.noteSortOrder !== "manual") return;
+      manualOrderOrders.set(folderId, saved.order);
+      manualOrderSyncSignature = manualOrderSignature();
+      if (movedRecordName) {
+        const notes = allLibraryNotes();
+        const note = notes.find(item => item.recordName === movedRecordName);
+        const position = saved.order.indexOf(movedRecordName) + 1;
+        $("app-status").textContent = moveAnnouncement || ("Moved " + (note?.title || "note") + " to position " + position + " of " + saved.order.length + ".");
+      }
+      renderNotes();
+    }).catch(error => {
+      manualOrderSyncSignature = "";
+      if (browserLibraryOwner()) showToast(readableError(error), true);
+      void refreshManualOrders(true);
+    });
+    return manualOrderWritePromise;
+  }
+
+  function manualOrderMoveContext(recordName) {
+    const note = allLibraryNotes().find(item => item.recordName === recordName);
+    if (!note || noteIsArchived(note) || state.preferences.noteSortOrder !== "manual") return null;
+    const folderId = manualOrderFolder(note).id;
+    const selection = noteSelection.snapshot();
+    const selected = selection.active && state.noteSelectionSelectedIDs.has(recordName);
+    const moving = selected
+      ? orderedVisibleNotes().filter(item => state.noteSelectionSelectedIDs.has(item.recordName) && manualOrderFolder(item).id === folderId).map(item => item.recordName)
+      : [recordName];
+    const order = manualOrderIds(folderId);
+    const movingNames = order.filter(id => moving.includes(id));
+    if (!movingNames.length) return null;
+    const movingSet = new Set(movingNames);
+    const indexes = order.map((id, index) => movingSet.has(id) ? index : -1).filter(index => index >= 0);
+    return { note, folderId, order, moving: movingNames, firstIndex: Math.min(...indexes), lastIndex: Math.max(...indexes), selected };
+  }
+
+  function manualOrderCanMove(context, delta) {
+    return Boolean(context && (delta < 0 ? context.firstIndex > 0 : context.lastIndex < context.order.length - 1));
+  }
+
+  function moveManualNote(recordName, delta) {
+    const context = manualOrderMoveContext(recordName);
+    if (!context || !manualOrderCanMove(context, delta)) return;
+    if (browserOffline() || !browserLibraryOwner()) {
+      showToast("Connect to your iCloud account to change Manual order.", true);
+      return;
+    }
+    const movingSet = new Set(context.moving);
+    const beforeId = delta < 0 ? context.order[context.firstIndex - 1] : context.order[context.lastIndex + 2] || null;
+    const direction = delta < 0 ? "earlier" : "later";
+    const announcement = context.moving.length > 1
+      ? "Moved " + context.moving.length + " selected notes " + direction + "."
+      : "Moved " + (context.note.title || "note") + " " + direction + ".";
+    void import("./manual-note-order.mjs").then(module => {
+      if (state.preferences.noteSortOrder !== "manual") return;
+      return persistManualOrder(context.folderId, module.reorderManualNoteIds(context.order, Array.from(movingSet), beforeId), recordName, announcement);
+    }).catch(error => showToast(readableError(error), true));
+  }
+
+  function clearManualDropIndicator() {
+    $("note-list").querySelectorAll(".is-manual-drop-before, .is-manual-drop-after").forEach(row => {
+      row.classList.remove("is-manual-drop-before", "is-manual-drop-after");
+    });
+  }
+
+  function beginManualOrderDrag(note, event) {
+    manualOrderDrag = null;
+    if (state.preferences.noteSortOrder !== "manual") return;
+    const folderId = manualOrderFolder(note).id;
+    const selected = noteSelection.snapshot().active && state.noteSelectionSelectedIDs.has(note.recordName);
+    const moving = selected
+      ? orderedVisibleNotes().filter(item => state.noteSelectionSelectedIDs.has(item.recordName) && manualOrderFolder(item).id === folderId).map(item => item.recordName)
+      : [note.recordName];
+    manualOrderDrag = { folderId, recordNames: moving.length ? moving : [note.recordName] };
+    event.dataTransfer.setData("text/arbor-manual-note-order", JSON.stringify(manualOrderDrag.recordNames));
+  }
+
+  function updateManualOrderDropTarget(event) {
+    if (!manualOrderDrag || state.preferences.noteSortOrder !== "manual" ||
+        !Array.from(event.dataTransfer?.types || []).includes("text/arbor-manual-note-order")) {
+      clearManualDropIndicator();
+      return;
+    }
+    const row = event.target.closest(".note-row");
+    const target = row && allLibraryNotes().find(note => note.recordName === row.dataset.recordName);
+    if (!row || !target || manualOrderFolder(target).id !== manualOrderDrag.folderId || manualOrderDrag.recordNames.includes(target.recordName)) {
+      clearManualDropIndicator();
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    clearManualDropIndicator();
+    const before = event.clientY < row.getBoundingClientRect().top + row.offsetHeight / 2;
+    row.classList.add(before ? "is-manual-drop-before" : "is-manual-drop-after");
+  }
+
+  function finishManualOrderDrop(event) {
+    if (!manualOrderDrag || state.preferences.noteSortOrder !== "manual" ||
+        !Array.from(event.dataTransfer?.types || []).includes("text/arbor-manual-note-order")) return;
+    const row = event.target.closest(".note-row");
+    const target = row && allLibraryNotes().find(note => note.recordName === row.dataset.recordName);
+    if (!row || !target || manualOrderFolder(target).id !== manualOrderDrag.folderId || manualOrderDrag.recordNames.includes(target.recordName)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const folderId = manualOrderDrag.folderId;
+    const order = manualOrderIds(folderId);
+    const remaining = order.filter(id => !manualOrderDrag.recordNames.includes(id));
+    const targetIndex = remaining.indexOf(target.recordName);
+    if (targetIndex < 0) return;
+    const before = event.clientY < row.getBoundingClientRect().top + row.offsetHeight / 2;
+    const beforeId = remaining[before ? targetIndex : targetIndex + 1] || null;
+    const movedName = manualOrderDrag.recordNames[0];
+    const movingNames = manualOrderDrag.recordNames.slice();
+    void import("./manual-note-order.mjs").then(module => {
+      if (state.preferences.noteSortOrder !== "manual") return;
+      const next = module.reorderManualNoteIds(order, movingNames, beforeId);
+      if (next.every((id, index) => id === order[index])) return;
+      const announcement = movingNames.length > 1 ? "Moved " + movingNames.length + " selected notes in Manual order." : undefined;
+      return persistManualOrder(folderId, next, movedName, announcement);
+    }).catch(error => showToast(readableError(error), true));
+  }
+
+  function refreshManualOrders(force = false) {
+    if (state.preferences.noteSortOrder !== "manual" || state.demo || state.loadingRecords || state.prepareInitialNotes ||
+        !manualOrderRichReady || !browserLibraryOwner()) return Promise.resolve();
+    const groups = manualOrderGroups();
+    const signature = manualOrderSignature(groups);
+    if (!force && signature === manualOrderSyncSignature) return Promise.resolve();
+    if (manualOrderRefreshPromise) return manualOrderRefreshPromise;
+    manualOrderRefreshPromise = (async () => {
+      const context = await filingContext();
+      if (!context?.current()) return;
+      if (manualOrderAccount !== context.accountId) {
+        manualOrderOrders = new Map();
+        manualOrderAccount = context.accountId;
+      }
+      const stored = await context.manualOrders.read(Array.from(groups.keys()));
+      const next = new Map();
+      for (const [folderId, notes] of groups) {
+        const ids = notes.map(note => note.recordName);
+        const saved = await context.manualOrders.reconcile(folderId, ids, ids, stored.get(folderId));
+        if (!context.current() || state.preferences.noteSortOrder !== "manual" || browserLibraryOwner() !== context.accountId) return;
+        next.set(folderId, saved.order);
+      }
+      manualOrderOrders = next;
+      manualOrderAccount = context.accountId;
+      manualOrderSyncSignature = signature;
+      renderNotes();
+    })().catch(error => {
+      manualOrderSyncSignature = signature;
+      if (!state.demo && browserLibraryOwner()) showToast(readableError(error), true);
+    }).finally(() => { manualOrderRefreshPromise = null; });
+    return manualOrderRefreshPromise;
   }
 
   function currentNoteSelectionScope(visible) {
@@ -3187,7 +3995,7 @@
     return {
       key: owner + "\u001f" + String(state.accountSession) + "\u001f" + "library\u001f" + (archive ? "archive" : state.showingUnfiled ? "unfiled" : "notes") + "\u001f" + folder,
       label: label,
-      ids: (visible || orderedVisibleNotes()).filter(note => !note.rich).map(function (note) { return note.recordName; })
+      ids: (visible || orderedVisibleNotes()).map(function (note) { return note.recordName; })
     };
   }
 
@@ -3199,17 +4007,61 @@
     if (scopeChanged && state.actionMenuSelection) closeNoteActions(false);
     const selection = noteSelection.snapshot();
     state.noteSelectionSelectedIDs = new Set(selection.selectedIds);
+    updateMoveFolderControl();
     const list = $("note-list");
-    if (selection.active) list.setAttribute("aria-multiselectable", "true");
-    else {
-      list.removeAttribute("aria-multiselectable");
-      state.noteSelectionResult = "";
+    const enter = $("note-selection-enter");
+    enter.hidden = Boolean(state.searchPage);
+    enter.disabled = Boolean(state.searchPage || !scope.ids.length || state.noteSelectionBusy);
+    enter.setAttribute("aria-pressed", String(selection.active));
+    enter.textContent = selection.active ? "Done" : "Select";
+    const actionBar = $("note-selection-actions");
+    actionBar.hidden = !selection.active || Boolean(state.searchPage);
+    list.classList.toggle("is-note-selecting", selection.active);
+    const headerControl = $("note-selection-select-all-control");
+    const headerSelectAll = $("note-selection-select-all-checkbox");
+    const selectedCount = selection.selectedIds.length;
+    const allSelected = scope.ids.length > 0 && selectedCount === scope.ids.length;
+    const partiallySelected = selectedCount > 0 && !allSelected;
+    headerSelectAll.checked = allSelected;
+    headerSelectAll.indeterminate = partiallySelected;
+    headerSelectAll.disabled = state.noteSelectionBusy || !scope.ids.length || Boolean(state.searchPage);
+    headerControl.hidden = Boolean(state.searchPage) || !scope.ids.length;
+    headerSelectAll.setAttribute("aria-checked", partiallySelected ? "mixed" : String(allSelected));
+    headerSelectAll.setAttribute("aria-label", partiallySelected
+      ? "Select all notes, " + selectedCount + " of " + scope.ids.length + " selected"
+      : (allSelected ? "Clear selection of all notes" : "Select all notes"));
+    list.querySelectorAll(".note-row-select").forEach(function (checkbox) {
+      const selected = selection.selectedIds.includes(checkbox.closest(".note-row")?.dataset.recordName);
+      checkbox.checked = selected;
+      checkbox.disabled = state.noteSelectionBusy;
+      const label = (selected ? "Deselect " : "Select ") + (checkbox.dataset.noteTitle || "note");
+      checkbox.setAttribute("aria-label", label);
+      checkbox.setAttribute("aria-checked", String(selected));
+      checkbox.title = label;
+    });
+    const canMutate = Boolean(state.database && !state.accountCacheSuspended && !state.showingArchive);
+    for (const id of ["note-selection-action-move", "note-selection-action-new-folder", "note-selection-action-archive"]) {
+      const button = $(id);
+      button.hidden = Boolean(state.showingArchive);
+      button.disabled = state.noteSelectionBusy || !selection.selectedIds.length || !canMutate;
     }
+    const selectAll = $("note-selection-action-select-all");
+    selectAll.hidden = !scope.ids.length || selection.selectedIds.length === scope.ids.length;
+    selectAll.disabled = state.noteSelectionBusy || !scope.ids.length;
+    if (!selection.active) state.noteSelectionResult = "";
     renderNoteSelectionResult();
   }
 
   function renderNoteSelectionResult() {
     $("note-selection-result").textContent = state.noteSelectionResult;
+  }
+
+  function announceNoteSelection(allSelected) {
+    const count = noteSelection.snapshot().selectedIds.length;
+    if (!count) state.noteSelectionResult = "No notes selected.";
+    else if (allSelected) state.noteSelectionResult = "All " + count + " " + (count === 1 ? "note" : "notes") + " selected.";
+    else state.noteSelectionResult = count + " " + (count === 1 ? "note" : "notes") + " selected.";
+    renderNoteSelectionResult();
   }
 
   function syncListCursor(visible) {
@@ -3224,21 +4076,17 @@
     const list = $("note-list");
     if (!list) return;
     let active = null;
-    const selecting = list.getAttribute("aria-multiselectable") === "true";
     list.querySelectorAll(".note-card").forEach(function (card) {
       const on = card.dataset.recordName === state.listCursor;
       const batchSelected = state.noteSelectionSelectedIDs.has(card.dataset.recordName);
       card.tabIndex = on ? 0 : -1;
+      const more = card.querySelector(".note-row-more-actions");
+      if (more) more.tabIndex = on ? 0 : -1;
       card.classList.toggle("is-cursor", on);
       card.classList.toggle("is-selected", card.dataset.recordName === (activeRichNote ? "rich-note-" + activeRichNote.id : state.selectedRecordName));
       card.classList.toggle("is-batch-selected", batchSelected);
-      card.setAttribute("aria-selected", selecting
-        ? (batchSelected ? "true" : "false")
-        : (on ? "true" : "false"));
       if (on) active = card;
     });
-    if (active) list.setAttribute("aria-activedescendant", active.id);
-    else list.removeAttribute("aria-activedescendant");
     return active;
   }
 
@@ -3258,6 +4106,7 @@
   }
 
   function renderNotes() {
+    if (state.preferences.noteSortOrder === "manual") void refreshManualOrders();
     refreshProposals();
     renderOpenNoteTabs();
     const list = $("note-list");
@@ -3453,7 +4302,63 @@
     if (section) list.appendChild(section);
   }
 
+  function renderNoteLocation() {
+    const nav = $("note-location");
+    if (!nav) return;
+    const recordName = activeRichNote ? "rich-note-" + activeRichNote.id : state.selectedRecordName;
+    const note = recordName && allLibraryNotes().find(item => item.recordName === recordName);
+    nav.replaceChildren();
+    nav.hidden = !note;
+    if (!note) return;
+    function separator() {
+      const element = document.createElement("span");
+      element.className = "note-location-separator";
+      element.setAttribute("aria-hidden", "true");
+      element.textContent = "›";
+      nav.appendChild(element);
+    }
+    function link(label, kind, path) {
+      if (nav.childElementCount) separator();
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      button.dataset.locationKind = kind;
+      if (path) button.dataset.locationPath = path;
+      nav.appendChild(button);
+    }
+    if (noteIsArchived(note)) link("Archive", "archive");
+    else if (note.folderPath) {
+      const parts = note.folderPath.split("/").filter(Boolean);
+      parts.forEach((part, index) => link(part, "folder", parts.slice(0, index + 1).join("/")));
+    } else link("All Notes", "all");
+    separator();
+    const current = document.createElement("span");
+    current.className = "note-location-current";
+    current.textContent = note.title || "Untitled";
+    current.setAttribute("aria-current", "page");
+    nav.appendChild(current);
+  }
+
+  function navigateNoteLocation(kind, path) {
+    state.noteSelectionNavigationRevision += 1;
+    flushSave().finally(function () {
+      closeSearchResults(false);
+      collapseSearchField({ clear: true, restoreFocus: false });
+      state.showingArchive = kind === "archive";
+      state.showingUnfiled = false;
+      state.selectedFolder = kind === "folder" ? path : "";
+      if (!state.preferences.tabsEnabled) {
+        state.selectedRecordName = null;
+        selectNote(null);
+      }
+      renderAll();
+      closeMobileNavigation();
+    });
+  }
+
   function renderOpenNoteTabs() {
+    renderNoteLocation();
+    updateMoveFolderControl();
     const strip = $("note-tab-strip");
     if (!strip) return;
     let historyControls = strip.querySelector(".note-history-controls");
@@ -3645,20 +4550,20 @@
       ? (state.activeNoteTabName || state.openNoteTabs[state.openNoteTabs.length - 1] || historyName)
       : historyName;
     const hiddenTarget = window.ArborNoteHistory.shouldSuppressRestoredSelection(
-      Array.from(notesByName.values(), note => ({ recordName: note.recordName, archived: isArchived(note.record) })),
+      Array.from(notesByName.values(), note => ({ recordName: note.recordName, archived: noteIsArchived(note) })),
       preferredName,
       state.restoreHiddenNoteName
     );
     state.openNoteTabs = state.openNoteTabs.filter(function (recordName, index, list) {
       const note = notesByName.get(recordName);
-      return (invitedNoteTabs.has(recordName) || (note && !isArchived(note.record))) && list.indexOf(recordName) === index;
+      return (invitedNoteTabs.has(recordName) || (note && !noteIsArchived(note))) && list.indexOf(recordName) === index;
     });
     if (!state.preferences.tabsEnabled) {
       state.openNoteTabs = [];
       state.activeNoteTabName = "";
       persistOpenNoteTabs();
       const historyNote = notesByName.get(historyName);
-      if (historyNote && isArchived(historyNote.record)) state.restoreHiddenNoteName = historyName;
+      if (historyNote && noteIsArchived(historyNote)) state.restoreHiddenNoteName = historyName;
       return { note: null, hidden: hiddenTarget };
     }
     if (hiddenTarget) {
@@ -3670,11 +4575,11 @@
     }
     state.restoreHiddenNoteName = "";
     let note = notesByName.get(state.activeNoteTabName);
-    if (note && isArchived(note.record)) note = null;
+    if (note && noteIsArchived(note)) note = null;
     if (!note) note = notesByName.get(state.openNoteTabs[state.openNoteTabs.length - 1]);
-    if (note && isArchived(note.record)) note = null;
-    if (!note) note = noteSorting.sortNotes(state.notes.filter(function (item) { return !isArchived(item.record); }), state.preferences.noteSortOrder)[0] || null;
-    if (note && isArchived(note.record)) note = null;
+    if (note && noteIsArchived(note)) note = null;
+    if (!note) note = noteSorting.sortNotes(allLibraryNotes().filter(function (item) { return !noteIsArchived(item); }), state.preferences.noteSortOrder, manualOrderSortState())[0] || null;
+    if (note && noteIsArchived(note)) note = null;
     if (note) {
       if (!state.openNoteTabs.includes(note.recordName)) state.openNoteTabs.push(note.recordName);
       state.activeNoteTabName = note.recordName;
@@ -4401,6 +5306,8 @@
     syncNoteFontChoices("settings", "body", state.appearance.bodyFont);
     const noteSortOrder = $("note-sort-order");
     if (noteSortOrder) noteSortOrder.value = state.preferences.noteSortOrder;
+    const headerNoteSortOrder = $("note-sort-order-header");
+    if (headerNoteSortOrder) headerNoteSortOrder.value = state.preferences.noteSortOrder;
     $("week-start").value = String(state.preferences.weekStart);
     const name = $("settings-display-name");
     if (name && document.activeElement !== name) name.value = settingsAccountName();
@@ -4461,8 +5368,10 @@
   }
 
   function loadNoteHistory(accountKey) {
-    if (state.noteHistoryAccountKey !== accountKey) resetNoteVersions();
-    state.noteHistoryAccountKey = String(accountKey || "");
+    const owner = String(accountKey || "");
+    if (state.noteHistoryAccountKey !== owner) resetNoteVersions();
+    beginBrowserNavigationSession(owner);
+    state.noteHistoryAccountKey = owner;
     state.noteHistory = window.ArborNoteHistory.load(localStorage, state.noteHistoryAccountKey);
     state.noteRevisions = noteRevisionStore ? noteRevisionStore.load(localStorage, state.noteHistoryAccountKey) : [];
     renderOpenNoteTabs();
@@ -4473,10 +5382,90 @@
     state.noteHistory = window.ArborNoteHistory.save(localStorage, state.noteHistoryAccountKey, state.noteHistory);
   }
 
+  const BROWSER_NAVIGATION_STATE_KEYS = ["arborNavigationSession", "arborNavigationEntry", "arborNavigationIndex", "arborNoteVisit", "arborSearchVisit", "view"];
+
+  function browserHistoryState() {
+    const current = window.history.state;
+    return current && typeof current === "object" ? current : {};
+  }
+
+  function makeBrowserNavigationState(view, values) {
+    const next = { ...browserHistoryState() };
+    BROWSER_NAVIGATION_STATE_KEYS.forEach(key => { delete next[key]; });
+    next.arborNavigationSession = state.browserNavigationSession;
+    next.arborNavigationEntry = crypto.randomUUID();
+    next.arborNavigationIndex = state.browserNavigationIndex;
+    next.view = view;
+    if (values) Object.assign(next, values);
+    return next;
+  }
+
+  function beginBrowserNavigationSession(owner) {
+    const normalizedOwner = String(owner || "");
+    if (state.browserNavigationOwner === normalizedOwner && state.browserNavigationSession) return;
+    state.browserNavigationOwner = normalizedOwner;
+    state.browserNavigationSession = crypto.randomUUID();
+    state.browserNavigationIndex = 0;
+    window.clearTimeout(state.browserNavigationPendingTimer);
+    state.browserNavigationPendingTimer = 0;
+    state.browserNavigationPending = null;
+    state.browserNavigationHasRestoredSelection = false;
+    state.browserNoteVisits.clear();
+    state.searchVisits.clear();
+    window.history.replaceState(makeBrowserNavigationState("list", { arborNavigationIndex: 0 }), "");
+  }
+
+  function ensureBrowserNavigationSession() {
+    if (!state.browserNavigationSession) beginBrowserNavigationSession(state.noteHistoryAccountKey || "");
+  }
+
+  function trackCurrentBrowserNoteVisit(recordName, historyIndex) {
+    const entry = browserHistoryState();
+    if (entry.arborNavigationSession !== state.browserNavigationSession || entry.view !== "note" || !entry.arborNoteVisit) return;
+    state.browserNoteVisits.set(entry.arborNoteVisit, {
+      recordName,
+      historyIndex,
+      browserIndex: Number.isInteger(entry.arborNavigationIndex) ? entry.arborNavigationIndex : state.browserNavigationIndex
+    });
+  }
+
+  function recordBrowserNoteVisit(recordName, historyIndex, options) {
+    ensureBrowserNavigationSession();
+    state.browserNavigationHasRestoredSelection = true;
+    const current = browserHistoryState();
+    if (options?.skipBrowserHistory) {
+      trackCurrentBrowserNoteVisit(recordName, historyIndex);
+      return;
+    }
+    if (current.arborNavigationSession === state.browserNavigationSession && current.view === "note" && current.arborNoteVisit) {
+      const existing = state.browserNoteVisits.get(current.arborNoteVisit);
+      if (existing?.recordName === recordName) {
+        trackCurrentBrowserNoteVisit(recordName, historyIndex);
+        return;
+      }
+    }
+    const currentIndex = current.arborNavigationSession === state.browserNavigationSession && Number.isInteger(current.arborNavigationIndex)
+      ? current.arborNavigationIndex : state.browserNavigationIndex;
+    const narrow = window.matchMedia("(max-width: 760px)").matches;
+    const replaceMobileNote = narrow && current.arborNavigationSession === state.browserNavigationSession && current.view === "note";
+    const browserIndex = replaceMobileNote ? currentIndex : currentIndex + 1;
+    for (const [key, visit] of state.browserNoteVisits) {
+      if (visit.browserIndex >= browserIndex) state.browserNoteVisits.delete(key);
+    }
+    state.browserNavigationIndex = browserIndex;
+    const noteVisitKey = crypto.randomUUID();
+    const nextValues = { arborNavigationIndex: browserIndex, arborNoteVisit: noteVisitKey };
+    const next = makeBrowserNavigationState("note", nextValues);
+    if (replaceMobileNote) window.history.replaceState(next, "");
+    else window.history.pushState(next, "");
+    state.browserNoteVisits.set(noteVisitKey, { recordName, historyIndex, browserIndex, entryId: next.arborNavigationEntry });
+  }
+
   function recordNoteHistory(recordName) {
     if (!state.noteHistoryAccountKey || !recordName) return;
     state.noteHistory = window.ArborNoteHistory.visit(state.noteHistory, recordName);
     persistNoteHistory();
+    return state.noteHistory.index;
   }
 
   function resetNoteVersions() {
@@ -4785,7 +5774,7 @@
     const recordName = state.noteHistory.recordNames[state.noteHistory.index];
     const note = (richLibrary?.current() && richLibrary.notes.get(recordName)) ||
       state.notes.find(function (item) { return item.recordName === recordName; });
-    return note && !isArchived(note.record) ? note : null;
+    return note && !noteIsArchived(note) ? note : null;
   }
 
   async function navigateNoteHistory(offset) {
@@ -4801,10 +5790,31 @@
         targetIndex = state.noteHistory.index + offset;
         continue;
       }
+      const currentEntry = browserHistoryState();
+      const currentBrowserIndex = currentEntry.arborNavigationSession === state.browserNavigationSession && Number.isInteger(currentEntry.arborNavigationIndex)
+        ? currentEntry.arborNavigationIndex : state.browserNavigationIndex;
+      const matchingVisits = Array.from(state.browserNoteVisits.entries())
+        .filter(entry => entry[1].historyIndex === targetIndex)
+        .map(entry => ({ key: entry[0], ...entry[1] }))
+        .filter(entry => entry.browserIndex !== currentBrowserIndex)
+        .sort((a, b) => Math.abs(a.browserIndex - currentBrowserIndex) - Math.abs(b.browserIndex - currentBrowserIndex));
+      const browserTarget = matchingVisits.find(entry => offset < 0 ? entry.browserIndex < currentBrowserIndex : entry.browserIndex > currentBrowserIndex);
+      if (browserTarget) {
+        const browserDelta = browserTarget.browserIndex - currentBrowserIndex;
+        state.browserNavigationPending = browserTarget.entryId;
+        window.clearTimeout(state.browserNavigationPendingTimer);
+        state.browserNavigationPendingTimer = window.setTimeout(function () {
+          state.browserNavigationPending = null;
+          state.browserNavigationPendingTimer = 0;
+        }, 3000);
+        window.history.go(browserDelta);
+        return true;
+      }
       const opened = await openNote(recordName, { skipHistory: true });
       if (!opened) return false;
       state.noteHistory.index = targetIndex;
       persistNoteHistory();
+      recordBrowserNoteVisit(recordName, targetIndex, { skipBrowserHistory: true });
       renderOpenNoteTabs();
       return true;
     }
@@ -4951,17 +5961,12 @@
   }
 
   function searchCorpus() {
-    const notes = state.notes.filter(note => !isArchived(note.record)).map(searchableDocument);
-    if (richLibrary?.current()) {
-      for (const rich of richLibrary.notes.values()) notes.push(searchableDocument(rich));
-    }
-    return notes;
+    return allLibraryNotes().filter(note => note.rich || !isArchived(note.record)).map(searchableDocument);
   }
 
   function refreshLexicalIndex(changedNoteID) {
     if (changedNoteID) {
-      const note = (richLibrary?.current() && richLibrary.notes.get(changedNoteID)) ||
-        state.notes.find(function (entry) { return entry.recordName === changedNoteID; });
+      const note = allLibraryNotes().find(function (entry) { return entry.recordName === changedNoteID; });
       if (note) { refreshLexicalNote(note); return; }
       if (lexicalIndex) lexicalIndex.remove(changedNoteID);
     } else if (lexicalIndex) lexicalIndex.sync(searchCorpus());
@@ -4971,7 +5976,7 @@
   function refreshLexicalNote(note) {
     if (!note) return;
     if (lexicalIndex) {
-      if (isArchived(note.record)) lexicalIndex.remove(note.recordName);
+      if (noteIsArchived(note)) lexicalIndex.remove(note.recordName);
       else lexicalIndex.upsert(searchableDocument(note));
     }
     requestSemanticPreparation();
@@ -5602,6 +6607,26 @@
     const ready = import("./rich-document/composition.mjs").then(adapter => {
       if (!current()) return;
       richLibrary = adapter.compositionLibrary({ owner, current,
+        async readSharedPlacements(noteIds) {
+          const context = await filingContext();
+          if (!context?.current()) throw new Error("Reconnect to read your shared note folders.");
+          const placements = await context.sharedPlacements.read(noteIds);
+          return new Map([...placements].map(([id, placement]) => {
+            const folder = placement?.folderId && state.folders.find(item => item.uuid === placement.folderId);
+            return [id, placement && { ...placement, folderPath: folder?.path || "" }];
+          }));
+        },
+        async moveSharedPlacement(operation) {
+          const context = await filingContext();
+          if (!context?.current()) throw new Error("Reconnect to move this note.");
+          const fromFolder = operation.from && state.folders.find(folder => folder.path === operation.from);
+          const toFolder = operation.to && state.folders.find(folder => folder.path === operation.to);
+          if (operation.from && !fromFolder || operation.to && !toFolder) throw new Error("The destination folder is no longer available.");
+          const validate = async () => (!operation.from || state.folders.some(folder => folder.path === operation.from && folder.uuid === fromFolder?.uuid)) &&
+            (!operation.to || state.folders.some(folder => folder.path === operation.to && folder.uuid === toFolder?.uuid)) &&
+            (!operation.validate || await operation.validate());
+          return context.sharedPlacements.relocate({ ...operation, fromFolderId: fromFolder?.uuid || "", toFolderId: toFolder?.uuid || "", validate });
+        },
         historyAuthor: accountDisplayName,
         filingRevision: (id, before, after, folder, created) => {
           if (current()) void rememberFilingRevision("rich-note-" + id,before,after,folder,created,state.accountSession);
@@ -5627,6 +6652,7 @@
         },
         notice: message => showToast(message, true),
         changed: name => {
+          manualOrderRichReady = true;
           if (activeRichNote && !richLibrary.notes.has("rich-note-" + activeRichNote.id)) selectNote(null);
           refreshLexicalIndex(name);
           renderNotes();
@@ -5646,7 +6672,15 @@
   async function openRichComposition(id, folder, request, options) {
     const owner = browserLibraryOwner();
     try {
-      if (activeRichNote?.id === id) return true;
+      if (activeRichNote?.id === id) {
+        const name = "rich-note-" + id;
+        state.listCursor = name;
+        prepareNoteTabOpen(name, options?.tabIntent);
+        const historyIndex = options?.skipHistory ? state.noteHistory.index : recordNoteHistory(name);
+        recordBrowserNoteVisit(name, historyIndex, options);
+        if (window.matchMedia("(max-width: 760px)").matches) frame.classList.add("mobile-note-open", "mobile-editor-open");
+        return true;
+      }
       if (!(await prepareEditorNavigation())) return false;
       const library = await prepareRichLibrary();
       if (!library?.current() || owner !== browserLibraryOwner()) throw new Error("The private rich-note store is unavailable.");
@@ -5669,7 +6703,8 @@
       const note = library.notes.get(name);
       state.listCursor = name;
       prepareNoteTabOpen(name, folder !== undefined ? "new" : options?.tabIntent);
-      if (!options?.skipHistory) recordNoteHistory(name);
+      const historyIndex = options?.skipHistory ? state.noteHistory.index : recordNoteHistory(name);
+      recordBrowserNoteVisit(name, historyIndex, options);
       state.showingArchive = false;
       $("empty-state").hidden = true;
       $("note-workspace").hidden = false;
@@ -5706,6 +6741,7 @@
       richInputProblem = false;
       const note = richLibrary.notes.get("rich-note-" + activeRichNote.id);
       if ($("note-title").value !== note.title) { $("note-title").value = note.title; fitTitle(); }
+      renderNoteLocation();
       return true;
     } catch (error) {
       richInputProblem = true;
@@ -5851,39 +6887,17 @@
     }
   }
 
-  let searchInvoker = null;
-
-  function sizeSearchField() {
-    const input = $("global-search-input");
-    const measure = $("search-measure");
-    measure.textContent = input.value || input.placeholder;
-    $("search-form").style.setProperty("--search-text-width", measure.offsetWidth + "px");
-  }
-
-  function openSearch(invoker = document.activeElement) {
+  function openSearch() {
     if ($("search-dialog").open) closeSearchResults(false);
     const input = $("global-search-input");
-    if (input.hidden) searchInvoker = invoker;
     closeMobileNavigation();
-    input.hidden = false;
-    sizeSearchField();
-    $("search-open").setAttribute("aria-expanded", "true");
     input.focus({ preventScroll: true });
   }
 
   function collapseSearchField({ clear = false, restoreFocus = true } = {}) {
     const input = $("global-search-input");
-    input.hidden = true;
-    if (clear) {
-      input.value = "";
-      $("search-measure").textContent = "";
-    }
-    $("search-open").setAttribute("aria-expanded", "false");
-    if (restoreFocus) {
-      const target = searchInvoker?.getClientRects().length && !searchInvoker.closest("[inert]") ? searchInvoker : $("search-open");
-      target.focus({ preventScroll: true });
-    }
-    searchInvoker = null;
+    if (clear) input.value = "";
+    if (restoreFocus) input.focus({ preventScroll: true });
   }
 
   function positionSearchResults() {
@@ -5949,27 +6963,107 @@
   // Browser history contains only an opaque key. Terms and note identities
   // stay in this tab and are discarded on library or account changes.
   function rememberSearchVisit(recordName) {
+    ensureBrowserNavigationSession();
     const key = crypto.randomUUID();
     const query = state.searchQuery;
     if (state.searchVisits.size >= 32) state.searchVisits.delete(state.searchVisits.keys().next().value);
     state.searchVisits.set(key, { query, recordName });
-    window.history.replaceState({ ...window.history.state, arborSearchVisit: key, view: "results" }, "");
-    window.history.pushState({ ...window.history.state, view: "note" }, "");
+    const current = browserHistoryState();
+    const browserIndex = current.arborNavigationSession === state.browserNavigationSession && Number.isInteger(current.arborNavigationIndex)
+      ? current.arborNavigationIndex : state.browserNavigationIndex;
+    for (const [visitKey, browserVisit] of state.browserNoteVisits) {
+      if (browserVisit.browserIndex >= browserIndex) state.browserNoteVisits.delete(visitKey);
+    }
+    state.browserNavigationIndex = browserIndex;
+    window.history.replaceState(makeBrowserNavigationState("results", { arborSearchVisit: key, arborNavigationIndex: browserIndex }), "");
+    state.browserNavigationIndex = browserIndex + 1;
+    const noteVisitKey = crypto.randomUUID();
+    const noteEntry = makeBrowserNavigationState("note", {
+      arborNavigationIndex: state.browserNavigationIndex,
+      arborSearchVisit: key,
+      arborNoteVisit: noteVisitKey
+    });
+    window.history.pushState(noteEntry, "");
+    state.browserNoteVisits.set(noteVisitKey, {
+      recordName, historyIndex: state.noteHistory.index, browserIndex: state.browserNavigationIndex, entryId: noteEntry.arborNavigationEntry
+    });
   }
 
   window.addEventListener("popstate", function (event) {
     const entry = event.state;
-    const visit = entry && state.searchVisits.get(entry.arborSearchVisit);
-    if (!visit) return;
-    if (entry.view === "note") {
-      openSearchResult(visit.recordName, true);
+    if (!entry || entry.arborNavigationSession !== state.browserNavigationSession) {
+      state.browserNavigationIndex = 0;
+      window.history.replaceState(makeBrowserNavigationState("list", { arborNavigationIndex: 0 }), "");
+      if (window.matchMedia("(max-width: 760px)").matches) frame.classList.remove("mobile-note-open", "mobile-editor-open");
+      else if (state.selectedRecordName) void prepareEditorNavigation().then(canLeave => { if (canLeave) selectNote(null); });
       return;
     }
-    openSearch();
-    $("global-search-input").value = visit.query;
-    sizeSearchField();
-    state.searchRestoreSelection = visit;
-    openSearchResults(visit.query);
+    const previousIndex = state.browserNavigationIndex;
+    const nextIndex = Number.isInteger(entry.arborNavigationIndex) ? entry.arborNavigationIndex : previousIndex;
+    const direction = Math.sign(nextIndex - previousIndex);
+    const programmatic = state.browserNavigationPending === entry.arborNavigationEntry;
+    if (state.browserNavigationPending) {
+      window.clearTimeout(state.browserNavigationPendingTimer);
+      state.browserNavigationPendingTimer = 0;
+      state.browserNavigationPending = null;
+    }
+    state.browserNavigationIndex = nextIndex;
+    const narrow = window.matchMedia("(max-width: 760px)").matches;
+    if (!programmatic && narrow && direction < 0 && entry.view === "note") {
+      window.history.back();
+      return;
+    }
+    const visit = entry && state.searchVisits.get(entry.arborSearchVisit);
+    if (visit && entry.view === "note") {
+      const noteVisit = state.browserNoteVisits.get(entry.arborNoteVisit);
+      if (noteVisit) {
+        state.noteHistory.index = noteVisit.historyIndex;
+        persistNoteHistory();
+      }
+      const opened = openSearchResult(visit.recordName, true);
+      if (noteVisit && opened && typeof opened.then === "function") {
+        opened.then(function (result) {
+          if (result) trackCurrentBrowserNoteVisit(noteVisit.recordName, noteVisit.historyIndex);
+        });
+      }
+      return;
+    }
+    if (visit && entry.view === "results") {
+      openSearch();
+      $("global-search-input").value = visit.query;
+      state.searchRestoreSelection = visit;
+      openSearchResults(visit.query);
+      return;
+    }
+    if (entry.view === "note") {
+      const noteVisit = state.browserNoteVisits.get(entry.arborNoteVisit);
+      if (!noteVisit) return;
+      const previousHistoryIndex = state.noteHistory.index;
+      state.noteHistory.index = noteVisit.historyIndex;
+      persistNoteHistory();
+      openNote(noteVisit.recordName, { skipHistory: true, skipBrowserHistory: true }).then(function (opened) {
+        if (!opened) {
+          state.noteHistory.index = previousHistoryIndex;
+          persistNoteHistory();
+          if (direction > 0) window.history.back();
+          else window.history.forward();
+          return;
+        }
+        state.noteHistory.index = noteVisit.historyIndex;
+        persistNoteHistory();
+        trackCurrentBrowserNoteVisit(noteVisit.recordName, noteVisit.historyIndex);
+        renderOpenNoteTabs();
+      });
+      return;
+    }
+    if (entry.view === "list") {
+      void prepareEditorNavigation().then(function (canLeave) {
+        if (!canLeave) { window.history.forward(); return; }
+        state.browserNavigationHasRestoredSelection = true;
+        if (narrow) frame.classList.remove("mobile-note-open", "mobile-editor-open");
+        else if (state.selectedRecordName) selectNote(null);
+      });
+    }
   });
 
   function openSearchResult(recordName, fromHistory) {
@@ -5983,7 +7077,7 @@
     state.showingArchive = false;
     state.showingUnfiled = false;
     state.selectedFolder = "";
-    openNote(recordName).then(async function (opened) {
+    return openNote(recordName, { skipHistory: Boolean(fromHistory), skipBrowserHistory: true }).then(async function (opened) {
       if (!opened || !candidate || !accountSessionCurrent(session)) { renderAll(); return; }
       const note = state.notes.find(function (item) { return item.recordName === recordName; });
       if (!note || !accountSessionCurrent(session)) { renderAll(); return; }
@@ -6007,7 +7101,7 @@
       const resolved = await index.resolvePassageAnchor(anchor, {
         exists: true,
         noteId: recordName,
-        archived: isArchived(note.record),
+        archived: noteIsArchived(note),
         body: body
       });
       if (!accountSessionCurrent(session) || state.selectedRecordName !== recordName || $("search-dialog").open) return;
@@ -6052,6 +7146,13 @@
   function renderEditableMarkdown(body, markdown) {
     body.dataset.richFooter = state.nativeSchema ? "" : splitRichMarkdown(markdown).footer;
     body.innerHTML = markdownHTML(markdown, !state.nativeSchema) || "<p><br></p>";
+    Array.from(body.children).forEach(function (block) {
+      if (block.tagName === "P" && block.textContent === EDITOR_DIVIDER_MARKER) {
+        block.dataset.arborDivider = "true";
+        block.setAttribute("role", "separator");
+        block.setAttribute("aria-label", "Divider");
+      }
+    });
   }
 
   function placeEditorCaretAtEnd(body) {
@@ -7300,7 +8401,26 @@
     }
   }
 
-  function applyRichFormat(command) {
+  let savedHeadingSelection = null;
+  let savedFormattingSelection = null;
+  let savedInsertSelection = null;
+
+  function syncHeadingLevelControl() {
+    const control = $("editor-heading-level");
+    const body = $("note-body");
+    const selection = window.getSelection();
+    if (!control || !body || !selection?.anchorNode || !body.contains(selection.anchorNode)) return;
+    const block = editorBlockForNode(body, selection.anchorNode);
+    control.value = /^H[1-6]$/.test(block.tagName) ? block.tagName.toLowerCase() : "p";
+  }
+
+  function updateEditorToolbarViewport() {
+    const viewport = window.visualViewport;
+    const inset = viewport ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0;
+    document.documentElement.style.setProperty("--editor-keyboard-inset", Math.round(inset) + "px");
+  }
+
+  function applyRichFormat(command, value) {
     const body = $("note-body");
     const selection = window.getSelection();
     body.focus();
@@ -7308,7 +8428,32 @@
       body.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "formatRemove", data: null }));
       return;
     }
-    if (command === "checklist") {
+    if (command === "divider") {
+      let insertAfter = selection?.anchorNode && body.contains(selection.anchorNode)
+        ? editorBlockForNode(body, selection.anchorNode) : body;
+      while (insertAfter !== body && insertAfter.parentElement !== body) insertAfter = insertAfter.parentElement;
+      if (insertAfter !== body && insertAfter.matches("p") && !insertAfter.textContent.trim() && body.children.length === 1) {
+        insertAfter.remove();
+        insertAfter = body;
+      }
+      const divider = document.createElement("p");
+      divider.dataset.arborDivider = "true";
+      divider.setAttribute("role", "separator");
+      divider.setAttribute("aria-label", "Divider");
+      divider.textContent = EDITOR_DIVIDER_MARKER;
+      const following = document.createElement("p");
+      following.append(document.createElement("br"));
+      if (insertAfter === body) body.append(divider, following);
+      else insertAfter.after(divider, following);
+      const range = document.createRange();
+      range.setStart(following, 0);
+      range.collapse(true);
+      selection.removeAllRanges();
+      selection.addRange(range);
+    } else if (command === "heading") {
+      const tag = /^h[1-6]$/.test(String(value || "")) ? String(value) : "p";
+      document.execCommand("formatBlock", false, tag);
+    } else if (command === "checklist") {
       const anchor = selection && selection.anchorNode;
       const element = anchor && (anchor.nodeType === Node.ELEMENT_NODE ? anchor : anchor.parentElement);
       const existing = element && element.closest ? element.closest("ul") : null;
@@ -7335,6 +8480,7 @@
       selection.removeAllRanges(); const updated = document.createRange(); updated.selectNodeContents(code); selection.addRange(updated);
     } else document.execCommand(command, false);
     scheduleSave();
+    syncHeadingLevelControl();
   }
 
   function resetHardReturnFormatting(body) {
@@ -7381,6 +8527,10 @@
     inspectorSelection = null;
     cancelAutomaticSpellingContextRequests();
     state.autoCorrectionReturnBoundary = null;
+    savedHeadingSelection = null;
+    savedFormattingSelection = null;
+    savedInsertSelection = null;
+    if ($("editor-heading-level")) $("editor-heading-level").value = "p";
     if (state.editor) { state.editor.destroy(); state.editor = null; }
     const container = $("rich-editor"); container.replaceChildren();
     const body = createNoteBody();
@@ -9621,9 +10771,13 @@
       selectNote(null);
       return;
     }
-    if (state.selectedRecordName === note.recordName && state.editor && noteEditInProgress(note.recordName)) return;
+    if (state.selectedRecordName === note.recordName && state.editor && noteEditInProgress(note.recordName)) {
+      if (!state.browserNavigationHasRestoredSelection) recordBrowserNoteVisit(note.recordName, state.noteHistory.index);
+      return;
+    }
     if (noteEditInProgress(state.selectedRecordName) && state.selectedRecordName !== note.recordName) return;
     selectNote(note);
+    if (!state.browserNavigationHasRestoredSelection) recordBrowserNoteVisit(note.recordName, state.noteHistory.index);
   }
 
   function renderNoteBodySkeleton(message, note) {
@@ -9880,6 +11034,8 @@
       prepareNoteTabOpen(recordName, tabIntent);
       renderOpenNoteTabs();
       if (window.matchMedia("(max-width: 760px)").matches) frame.classList.add("mobile-note-open", "mobile-editor-open");
+      const historyIndex = options?.skipHistory ? state.noteHistory.index : recordNoteHistory(recordName);
+      recordBrowserNoteVisit(recordName, historyIndex, options);
       applyListCursor(); return true;
     }
     try {
@@ -9896,8 +11052,9 @@
       const note = state.notes.find(function (item) { return item.recordName === recordName; });
       if (!note) return false;
       prepareNoteTabOpen(recordName, tabIntent);
-      if (!options || !options.skipHistory) recordNoteHistory(recordName);
+      const historyIndex = options?.skipHistory ? state.noteHistory.index : recordNoteHistory(recordName);
       selectNote(note, !state.skipNextListTransition);
+      recordBrowserNoteVisit(recordName, historyIndex, options);
       return true;
     } catch (error) { showToast(readableError(error), true); }
     return false;
@@ -10111,8 +11268,8 @@
   function selectLoadedLibraryNote() {
     if (launchingInvitation || sharedPage) return;
     const restoredState = restoreOpenTabsForLoadedNotes();
-    const first = noteSorting.sortNotes(state.notes.filter(function (note) { return !isArchived(note.record); }), state.preferences.noteSortOrder)[0];
-    const current = state.notes.find(function (note) { return note.recordName === state.selectedRecordName && !isArchived(note.record); });
+    const first = noteSorting.sortNotes(allLibraryNotes().filter(function (note) { return !noteIsArchived(note); }), state.preferences.noteSortOrder, manualOrderSortState())[0];
+    const current = allLibraryNotes().find(function (note) { return note.recordName === state.selectedRecordName && !noteIsArchived(note); });
     if (state.preferences.tabsEnabled && restoredState.note) selectRestoredNote(restoredState.note);
     else if (restoredState.hidden) selectRestoredNote(null);
     else if (!state.preferences.tabsEnabled && currentNoteFromHistory()) selectRestoredNote(currentNoteFromHistory());
@@ -10640,7 +11797,7 @@
     const sorted = noteSorting.sortNotes(state.notes, state.preferences.noteSortOrder);
     const active = [];
     const archived = [];
-    for (const note of sorted) (isArchived(note.record) ? archived : active).push(note);
+    for (const note of sorted) (noteIsArchived(note) ? archived : active).push(note);
     return active.concat(archived);
   }
 
@@ -10737,7 +11894,7 @@
   }
 
   async function prepareFirstNotes(session, updateProgress) {
-    const notes = orderedLibraryNotes().filter(function (note) { return !isArchived(note.record); }).slice(0, FIRST_READY_NOTES);
+    const notes = orderedLibraryNotes().filter(function (note) { return !noteIsArchived(note); }).slice(0, FIRST_READY_NOTES);
     const showProgress = function () {
       const ready = notes.filter(function (note) { return state.bodyCache.has(note.recordName); }).length;
       updateProgress(ready, notes.length);
@@ -10830,6 +11987,7 @@
           state.shortcutBindings = window.ArborShortcuts
             ? window.ArborShortcuts.resolveShortcutBindings(state.shortcutOperations)
             : [];
+          refreshShortcutTooltipMetadata();
           state.shortcutSyncStatus = "Loading shortcut preferences…";
           state.shortcutSyncError = null;
         }
@@ -11765,13 +12923,13 @@
     }
     setConnection(metadataFixtureMode ? "Synthetic metadata fixture · resets on reload" : (largeDemoMode ? LARGE_DEMO_NOTE_COUNT + " fictional notes · resets on reload" : "Sample data · resets on reload"), false);
     renderAll();
-    const first = noteSorting.sortNotes(state.notes.filter(function (note) { return !isArchived(note.record); }), state.preferences.noteSortOrder)[0];
+    const first = noteSorting.sortNotes(allLibraryNotes().filter(function (note) { return !noteIsArchived(note); }), state.preferences.noteSortOrder, manualOrderSortState())[0];
     const restoredState = restoreOpenTabsForLoadedNotes();
     if (metadataFixtureMode) selectNote(null);
-    else if (state.preferences.tabsEnabled && restoredState.note) selectNote(restoredState.note);
+    else if (state.preferences.tabsEnabled && restoredState.note) selectRestoredNote(restoredState.note);
     else if (restoredState.hidden) selectNote(null);
-    else if (currentNoteFromHistory()) selectNote(currentNoteFromHistory());
-    else if (first && !metadataFixtureMode) selectNote(first);
+    else if (currentNoteFromHistory()) selectRestoredNote(currentNoteFromHistory());
+    else if (first && !metadataFixtureMode) selectRestoredNote(first);
     reconcileDisplayNameDictionary();
   }
 
@@ -12630,7 +13788,8 @@
         state.editorHistoryBaseline = nextEditorState;
         const pendingNavigation = state.pendingNewNoteNavigation.get(recordName);
         if (pendingNavigation && !pendingNavigation.historyRecorded) {
-          recordNoteHistory(recordName);
+          const historyIndex = recordNoteHistory(recordName);
+          recordBrowserNoteVisit(recordName, historyIndex);
           pendingNavigation.historyRecorded = true;
         }
       } else if (!state.replayingHistory && previousEditorState &&
@@ -13992,6 +15151,120 @@
     return truncatePathComponent(cleaned, 255, 120).trimEnd();
   }
 
+  function requestNoteTitle(currentTitle, invoker) {
+    const dialog = $("note-rename-dialog");
+    if (dialog.open) return Promise.resolve(null);
+    const form = $("note-rename-form");
+    const input = $("note-rename-name");
+    const error = $("note-rename-error");
+    const cancelButton = $("note-rename-cancel");
+    input.value = currentTitle || "";
+    input.removeAttribute("aria-invalid");
+    error.textContent = "";
+    return new Promise(function (resolve) {
+      function finish(value) {
+        form.removeEventListener("submit", submit);
+        input.removeEventListener("input", clearError);
+        dialog.removeEventListener("cancel", cancel);
+        cancelButton.removeEventListener("click", cancel);
+        cancelNoteRenameRequest = null;
+        dialog.close();
+        if (invoker?.isConnected) invoker.focus({ preventScroll: true });
+        resolve(value);
+      }
+      function clearError() {
+        input.removeAttribute("aria-invalid");
+        error.textContent = "";
+      }
+      function cancel(event) {
+        event?.preventDefault();
+        finish(null);
+      }
+      function submit(event) {
+        event.preventDefault();
+        const title = String(input.value || "").trim();
+        if (title) {
+          finish(title.slice(0, 180));
+          return;
+        }
+        input.setAttribute("aria-invalid", "true");
+        error.textContent = "Enter a note title.";
+        input.focus();
+      }
+      cancelNoteRenameRequest = cancel;
+      form.addEventListener("submit", submit);
+      input.addEventListener("input", clearError);
+      dialog.addEventListener("cancel", cancel);
+      cancelButton.addEventListener("click", cancel);
+      dialog.showModal();
+      input.focus();
+      input.select();
+    });
+  }
+
+  async function renameNoteFromList(recordName, invoker) {
+    const note = allLibraryNotes().find(item => item.recordName === recordName);
+    if (!note) return;
+    const title = await requestNoteTitle(note.title, invoker);
+    if (title === null) return;
+    const cleaned = normalizedTitle(title).slice(0, 180) || "Untitled";
+    if (cleaned === note.title) return;
+    try {
+      await renameNoteTitle(recordName, cleaned);
+      const row = document.getElementById("note-row-" + String(recordName).replace(/[^A-Za-z0-9_-]/g, ""));
+      row?.focus({ preventScroll: true });
+    } catch (error) {
+      showToast(readableError(error), true);
+    }
+  }
+
+  async function renameNoteTitle(recordName, requestedTitle) {
+    if (!state.database || state.accountCacheSuspended) throw new Error("Sign in with Apple to rename this note.");
+    const session = state.accountSession;
+    const title = normalizedTitle(requestedTitle).slice(0, 180) || "Untitled";
+    if (recordName.startsWith("rich-note-")) {
+      const id = recordName.slice("rich-note-".length);
+      let currentDocument;
+      if (activeRichNote?.id === id) {
+        if (!persistRichInput()) throw new Error("Finish saving this note before renaming it.");
+        currentDocument = readRichDocument();
+      }
+      const library = await prepareRichLibrary();
+      if (!accountSessionCurrent(session) || !library?.current()) throw new Error("The private rich-note store is unavailable.");
+      const result = await library.renameTitle(id, title, currentDocument);
+      if (!accountSessionCurrent(session)) return;
+      if (activeRichNote?.id === id && result.change) {
+        activeRichNote.document = result.document;
+        state.editor?.replaceRichDocument(result.document);
+        recordUndoAction({ kind: "rich-editor", target: recordName, ...result.change, label: "Rename note", groupKey: "" });
+      }
+      renderNotes();
+      return;
+    }
+    await flushSave();
+    if (!accountSessionCurrent(session)) return;
+    if (state.dirty && state.selectedRecordName === recordName) throw new Error("Save this note before renaming it.");
+    let note = state.notes.find(item => item.recordName === recordName);
+    const record = state.records.get(recordName);
+    if (!note || !record) throw new Error("This note is no longer available.");
+    const body = await ensureWebTextBody(note);
+    if (!accountSessionCurrent(session)) return;
+    const latest = state.records.get(recordName);
+    if (!latest) throw new Error("This note is no longer available.");
+    const content = isNativeModelRecord(latest, "CapturedNote")
+      ? { title, body: body }
+      : title + "\n\n" + body;
+    const saved = await saveRecord(latest, content, { editedAt: Date.now() });
+    if (!accountSessionCurrent(session)) return;
+    if (state.selectedRecordName === recordName) {
+      state.selectedRecord = saved;
+      $("note-title").value = title;
+      fitTitle();
+      if (!isNativeModelRecord(saved, "CapturedNote")) syncDuplicateTitleHeading($("note-body"), title);
+    }
+    renderNotes();
+  }
+
   function uniqueFolderName(name, taken) {
     let candidate = truncatePathComponent(name, 255);
     for (let index = 2; taken.has(candidate.toLocaleLowerCase()); index++) {
@@ -14390,18 +15663,18 @@
   async function moveFolder(path, parent, fromKeyboard) {
     const session = state.accountSession;
     await flushSave();
-    if (!accountSessionCurrent(session)) return;
+    if (!accountSessionCurrent(session)) return false;
     const folder = state.folders.find(function (item) { return item.path === path; });
-    if (!folder || !state.database || (parent && !state.folders.some(function (item) { return item.path === parent; }))) return;
-    if (folderPathIsWithin(parent, path)) { showToast("A folder can’t be moved inside itself.", true); return; }
-    if (parentPath(path) === parent) return;
+    if (!folder || !state.database || (parent && !state.folders.some(function (item) { return item.path === parent; }))) return false;
+    if (folderPathIsWithin(parent, path)) { showToast("A folder can’t be moved inside itself.", true); return false; }
+    if (parentPath(path) === parent) return false;
     const target = uniqueDestinationPath(parent, path.split("/").pop(), path);
     const navigationBefore = navigationSnapshot();
     const navigationAfter = Object.assign({}, navigationBefore);
     if (navigationAfter.folder && folderPathIsWithin(navigationAfter.folder, path)) navigationAfter.folder = target + navigationAfter.folder.slice(path.length);
     const updates = [];
     if (state.nativeSchema) {
-      if (!folder.record) { showToast("This folder can’t be moved in this iCloud schema.", true); return; }
+      if (!folder.record) { showToast("This folder can’t be moved in this iCloud schema.", true); return false; }
       const newParent = state.folders.find(function (item) { return item.path === parent; });
       const fields = ["parentID", "name"];
       updates.push({ record: folderPatchRecord(folder.record, fields, { parentID: newParent ? newParent.uuid : null, name: target.split("/").pop() }), beforeRecord: cloneRecord(folder.record), fields: fields });
@@ -14410,9 +15683,11 @@
     }
     const success = await commitFolderMutation("Move folder", path, updates, [], navigationBefore, navigationAfter);
     if (success) {
+      renderAll();
       focusFolderRow(folderRowAt(target), fromKeyboard);
       showToast("Folder moved.");
     }
+    return Boolean(success);
   }
 
   function openFolderArchiveConfirmation(path) {
@@ -14483,6 +15758,39 @@
       try {
         const c = await filingContext();
         if (!c?.current() || !isCurrent()) throw Error("Reconnect to move this note.");
+        const richNote = allLibraryNotes().find(note => note.recordName === recordName);
+        const navigationBefore = navigationSnapshot();
+        if (richNote?.shared === true) {
+          const id = recordName.slice("rich-note-".length);
+          const to = folderPath || "";
+          const from = richNote.folderPath || "";
+          const destination = to && state.folders.find(folder => folder.path === to);
+          if (to && !destination) throw Error("The destination folder is no longer available.");
+          if (from === to) return { ok: true, skipped: true };
+          const source = await c.richStore.read(id);
+          if (!source || source.shared !== true || source.archived || source.revision !== richNote.revision) {
+            throw Error("The note changed. Review its current folder.");
+          }
+          const moveId = crypto.randomUUID(), active = () => isCurrent() && c.current();
+          const validate = async () => {
+            if (!active() || (to && !state.folders.some(folder => folder.path === to))) return false;
+            const fresh = await c.richStore.read(id);
+            return active() && fresh?.shared === true && !fresh.archived && fresh.revision === source.revision;
+          };
+          const saved = await c.richLibrary.withFilingHandle(id, async handle =>
+            await handle.relocate({ revision: source.revision, approvedRevision: source.revision, from, to, moveId, allowed: active, validate }) &&
+            handle.undoRevision(moveId));
+          if (!saved) throw Error("The note changed. Review its current folder.");
+          renderAll();
+          const undoAction = {
+            kind: "rich-note-location", target: recordName, label: "Move note", shared: true,
+            from: from, to: to, moveId: moveId, movedRevision: source.revision,
+            movedPlacementRevision: saved, navigationBefore: navigationBefore, navigationAfter: navigationSnapshot(), updatedAt: Date.now()
+          };
+          if (!settings.deferHistory) recordUndoAction(undoAction);
+          if (!settings.silent) showUndoToast("Note moved to " + (to || "All Notes") + ".", undoAction);
+          return { ok: true, undoAction: undoAction };
+        }
         const {filingSnapshot} = await import("./filing-snapshot.mjs");
         const lib = await filingSnapshot({...c,noteIds:new Set([recordName])});
         const source = lib.sources.get(recordName);
@@ -14503,7 +15811,14 @@
           if (destination) await c.markers.record(recordName,saved,destination.id,"manual",moveId).catch(()=>false);
         }
         renderAll();
-        return {ok:true};
+        const undoAction = {
+          kind: "rich-note-location", target: recordName, label: "Move note", shared: false,
+          from: from || "", to: folderPath || "", moveId: moveId, movedRevision: saved,
+          navigationBefore: navigationBefore, navigationAfter: navigationSnapshot(), updatedAt: Date.now()
+        };
+        if (!settings.deferHistory) recordUndoAction(undoAction);
+        if (!settings.silent) showUndoToast("Note moved to " + (folderPath || "All Notes") + ".", undoAction);
+        return {ok:true,undoAction:undoAction};
       } catch (error) {
         if (isCurrent() && !settings.silent) showToast(readableError(error),true);
         return {ok:false,error:readableError(error)};
@@ -14544,9 +15859,11 @@
         if (!isCurrent()) return { ok: false, error: "The account or source collection changed before the move finished." };
         renderAll();
         void rememberPlacement(saved);
-      recordPatchHistory(recordName, "Move note", fields, beforePatch, patchForRecord(saved, fields), navigationBefore, navigationSnapshot());
-        if (!settings.silent) showToast("Note moved to " + (folderPath || "All Notes") + ".");
-        return { ok: true };
+        const undoAction = patchMatches(beforePatch, patchForRecord(saved, fields), fields) ? null :
+          makeRecordPatchAction(recordName, "Move note", fields, beforePatch, patchForRecord(saved, fields), navigationBefore, navigationSnapshot());
+        if (undoAction && !settings.deferHistory) recordUndoAction(undoAction);
+        if (!settings.silent) undoAction ? showUndoToast("Note moved to " + (folderPath || "All Notes") + ".", undoAction) : showToast("Note moved.");
+        return { ok: true, undoAction: undoAction };
       }
       const filename = note.path.split("/").pop();
       const baseName = filename.replace(/\.md$/i, "");
@@ -14559,9 +15876,71 @@
       if (!isCurrent()) return { ok: false, error: "The account or source collection changed before the move finished." };
       renderAll();
       void rememberPlacement(saved);
-      recordPatchHistory(recordName, "Move note", fields, beforePatch, patchForRecord(saved, fields), navigationBefore, navigationSnapshot());
-      if (!settings.silent) showToast("Note moved to " + (folderPath || "All Notes") + ".");
-      return { ok: true };
+      const undoAction = patchMatches(beforePatch, patchForRecord(saved, fields), fields) ? null :
+        makeRecordPatchAction(recordName, "Move note", fields, beforePatch, patchForRecord(saved, fields), navigationBefore, navigationSnapshot());
+      if (undoAction && !settings.deferHistory) recordUndoAction(undoAction);
+      if (!settings.silent) undoAction ? showUndoToast("Note moved to " + (folderPath || "All Notes") + ".", undoAction) : showToast("Note moved.");
+      return { ok: true, undoAction: undoAction };
+    } catch (error) {
+      const message = readableError(error);
+      if (!settings.silent && isCurrent()) showToast(message, true);
+      return { ok: false, error: message };
+    }
+  }
+
+  async function setRichNoteArchived(recordName, archived, options) {
+    const settings = options || {};
+    const operationContext = settings.operationContext || null;
+    const session = operationContext ? operationContext.session : state.accountSession;
+    const isCurrent = () => operationContext ? noteSelectionBatchContextCurrent(operationContext) : accountSessionCurrent(session);
+    let note = allLibraryNotes().find(item => item.recordName === recordName && item.rich);
+    if (!note || note.shared === true || !isCurrent()) return { ok: false, error: "The private rich note is no longer available in this account." };
+    const navigationBefore = navigationSnapshot();
+    try {
+      if (!operationContext) await flushSave();
+      if (!isCurrent()) return { ok: false, error: "The account or source collection changed before archiving finished." };
+      if (state.dirty || state.saveFlightCount > 0) throw new Error("Sync the open edit before changing this note's archive state.");
+      const filing = await filingContext();
+      if (!filing?.current() || !richLibrary?.current()) throw new Error("Reconnect to archive this rich note.");
+      const id = recordName.slice("rich-note-".length);
+      if (activeRichNote?.id === id) {
+        await activeRichNote.sync();
+        if (!isCurrent() || activeRichNote.pendingHistoryRevision()) throw new Error("Sync the open edit before changing this note's archive state.");
+        note = allLibraryNotes().find(item => item.recordName === recordName && item.rich);
+      }
+      const source = await filing.richStore.read(id);
+      const beforeArchived = Boolean(source?.archived);
+      if (!note || !source || source.shared || source.revision !== note.revision || beforeArchived === Boolean(archived)) {
+        throw new Error("The note changed. Review its current archive status.");
+      }
+      const archivedAt = archived ? Date.now() : null;
+      const active = () => isCurrent() && filing.current() && richLibrary?.current();
+      const validate = async () => {
+        const fresh = await filing.richStore.read(id);
+        return active() && fresh?.shared === false && fresh.revision === source.revision && Boolean(fresh.archived) === beforeArchived;
+      };
+      const saved = await filing.richLibrary.withFilingHandle(id, handle =>
+        handle.setArchived({ revision: source.revision, archived: Boolean(archived), archivedAt, allowed: active, validate }));
+      if (!saved || !active()) throw new Error("The note changed. Review its current archive status.");
+      if (state.listCursor === recordName) state.listCursor = null;
+      if (state.selectedRecordName === recordName && !state.preferences.tabsEnabled) {
+        state.selectedRecordName = null;
+        selectNote(null);
+      }
+      if (!operationContext) renderAll();
+      const undoAction = {
+        kind: "rich-note-archive", target: recordName, label: archived ? "Archive note" : "Restore note",
+        beforeArchived: beforeArchived, afterArchived: Boolean(archived),
+        beforeRevision: source.revision, afterRevision: saved.revision,
+        beforeArchivedAt: source.archivedAt ?? null, afterArchivedAt: saved.archivedAt ?? null,
+        navigationBefore: navigationBefore, navigationAfter: navigationSnapshot(), updatedAt: Date.now()
+      };
+      if (!settings.deferHistory) recordUndoAction(undoAction);
+      if (!settings.silent) {
+        if (archived) showUndoToast("Note moved to Archive.", undoAction);
+        else showToast("Note restored from Archive.");
+      }
+      return { ok: true, undoAction: undoAction };
     } catch (error) {
       const message = readableError(error);
       if (!settings.silent && isCurrent()) showToast(message, true);
@@ -14573,6 +15952,7 @@
     const settings = options || {};
     const operationContext = settings.operationContext || null;
     const name = typeof recordName === "string" ? recordName : (state.selectedRecordName || state.listCursor);
+    if (richLibrary?.current() && richLibrary.notes.has(name)) return setRichNoteArchived(name, true, settings);
     let note = state.notes.find(function (item) { return item.recordName === name; });
     const session = operationContext ? operationContext.session : state.accountSession;
     const isCurrent = function () {
@@ -14600,9 +15980,11 @@
         selectNote(null);
       }
       renderAll();
-      recordPatchHistory(name, "Archive note", fields, beforePatch, patchForRecord(saved, fields), navigationBefore, navigationSnapshot());
-      if (!settings.silent) showToast("Note moved to Archive.");
-      return { ok: true };
+      const undoAction = patchMatches(beforePatch, patchForRecord(saved, fields), fields) ? null :
+        makeRecordPatchAction(name, "Archive note", fields, beforePatch, patchForRecord(saved, fields), navigationBefore, navigationSnapshot());
+      if (undoAction && !settings.deferHistory) recordUndoAction(undoAction);
+      if (!settings.silent) undoAction ? showUndoToast("Note moved to Archive.", undoAction) : showToast("Note moved to Archive.");
+      return { ok: true, undoAction: undoAction };
     } catch (error) {
       const message = readableError(error);
       if (!settings.silent && isCurrent()) showToast(message, true);
@@ -14614,6 +15996,15 @@
     if (state.noteSelectionBusy) return;
     const visible = orderedVisibleNotes();
     const scope = currentNoteSelectionScope(visible);
+    if (!recordName) {
+      if (!scope.ids.length) return;
+      noteSelection.enter(scope);
+      state.noteSelectionResult = "Selection mode. No notes selected.";
+      state.noteSelectionSelectedIDs = new Set();
+      renderNoteSelectionControls(visible);
+      applyListCursor();
+      return;
+    }
     const target = rangeEnd || recordName;
     if (!scope.ids.includes(target)) return;
     const anchor = scope.ids.includes(recordName) ? recordName : target;
@@ -14621,19 +16012,22 @@
     noteSelection.toggle(anchor, false);
     if (target !== anchor) noteSelection.extendTo(target);
     state.listCursor = target;
-    state.noteSelectionResult = "";
+    announceNoteSelection();
     state.noteSelectionSelectedIDs = new Set();
     renderNoteSelectionControls(visible);
     applyListCursor();
   }
 
-  function exitNoteSelection() {
+  function exitNoteSelection(announce) {
     if (state.noteSelectionBusy) return;
     noteSelection.exit();
     state.noteSelectionResult = "";
     state.noteSelectionSelectedIDs = new Set();
-    renderNoteSelectionControls(orderedVisibleNotes());
-    applyListCursor();
+    renderNotes();
+    if (announce) {
+      state.noteSelectionResult = "Selection ended.";
+      renderNoteSelectionResult();
+    }
   }
 
   function captureNoteMetadataContext(batch) {
@@ -14751,10 +16145,23 @@
     const navigationBefore = navigationSnapshot();
     const results = [];
     const confirmed = [];
-    for (let index = 0; index < recordNames.length && isCurrent(); index += ARCHIVE_BATCH_SIZE) {
+    const historyActions = [];
+    const richRecordNames = recordNames.filter(recordName => richLibrary?.current() && richLibrary.notes.has(recordName));
+    for (const recordName of richRecordNames) {
+      if (!isCurrent()) break;
+      const result = await setRichNoteArchived(recordName, true, { silent: true, deferHistory: true, operationContext: batch });
+      if (!isCurrent()) break;
+      if (!result.ok) results.push({ recordName: recordName, status: "failed", error: result.error });
+      else {
+        historyActions.push(result.undoAction);
+        results.push({ recordName: recordName, status: "succeeded", undoAction: result.undoAction });
+      }
+    }
+    const legacyRecordNames = recordNames.filter(recordName => !richRecordNames.includes(recordName));
+    for (let index = 0; index < legacyRecordNames.length && isCurrent(); index += ARCHIVE_BATCH_SIZE) {
       const before = new Map();
       const operations = [];
-      for (const recordName of recordNames.slice(index, index + ARCHIVE_BATCH_SIZE)) {
+      for (const recordName of legacyRecordNames.slice(index, index + ARCHIVE_BATCH_SIZE)) {
         try {
           if (browserOffline()) throw new Error("You are offline. Reconnect to archive this note.");
           const record = state.records.get(recordName);
@@ -14788,7 +16195,7 @@
         }
       }
     }
-    if (!noteMetadataAccountContextCurrent(batch) || !confirmed.length) return results;
+    if (!noteMetadataAccountContextCurrent(batch)) return results;
 
     const archived = new Set();
     const history = [];
@@ -14799,21 +16206,24 @@
       archived.add(saved.recordName);
       if (!outcome.recovered) history.push({ original: original, saved: saved });
     }
-    if (!archived.size) return results;
-    if (archived.has(state.listCursor)) state.listCursor = null;
-    if (archived.has(state.selectedRecordName)) {
-      state.selectedRecord = state.records.get(state.selectedRecordName);
-      if (!state.preferences.tabsEnabled && !noteEditInProgress(state.selectedRecordName)) selectNote(null);
+    if (archived.size) {
+      if (archived.has(state.listCursor)) state.listCursor = null;
+      if (archived.has(state.selectedRecordName)) {
+        state.selectedRecord = state.records.get(state.selectedRecordName);
+        if (!state.preferences.tabsEnabled && !noteEditInProgress(state.selectedRecordName)) selectNote(null);
+      }
+      syncDerivedCollections();
+      scheduleLibraryCacheWrite();
     }
-    syncDerivedCollections();
-    scheduleLibraryCacheWrite();
     if (history.length) {
       const navigationAfter = navigationSnapshot();
-      recordUndoAction(history.map(function ({ original, saved }) {
+      const actions = history.map(function ({ original, saved }) {
         return makeRecordPatchAction(saved.recordName, "Archive note", fields,
           patchForRecord(original, fields), patchForRecord(saved, fields), navigationBefore, navigationAfter);
-      }));
+      });
+      historyActions.push(...actions);
     }
+    if (historyActions.length) results.undoAction = makeNoteBatchHistoryAction(historyActions, "Archive notes", navigationBefore, navigationSnapshot());
     return results;
   }
 
@@ -14836,15 +16246,14 @@
       noteSelection.exit();
       state.noteSelectionSelectedIDs = new Set();
       state.noteSelectionResult = "";
-      renderNoteSelectionControls(orderedVisibleNotes());
+      renderNotes();
       return false;
     }
     if (exitSelection) {
       noteSelection.exit();
       state.noteSelectionSelectedIDs = new Set();
       state.noteSelectionResult = "";
-      renderNoteSelectionControls(orderedVisibleNotes());
-      applyListCursor();
+      renderNotes();
     } else {
       renderNoteSelectionControls(orderedVisibleNotes());
     }
@@ -14856,7 +16265,10 @@
     const captured = batch.selection;
     const recordNames = captured.selectedIds.slice();
     if (!recordNames.length || !batch.database || state.noteSelectionBusy || !noteSelectionBatchContextCurrent(batch)) return;
-    const originalNotes = new Map(state.notes.map(function (note) { return [note.recordName, note.title]; }));
+    const originalNotes = new Map(allLibraryNotes().map(function (note) { return [note.recordName, note.title]; }));
+    const navigationBefore = navigationSnapshot();
+    const undoItems = [];
+    let undoAction = null;
     const status = action.applyBatch ? "" : action.label + " 0 of " + recordNames.length + " notes…";
     const operation = beginNoteSelectionOperation(batch, status, action.applyBatch);
     if (!operation) return;
@@ -14886,13 +16298,15 @@
         await state.realtimeSyncPromise;
         if (!noteSelectionBatchContextCurrent(batch)) return;
         results = await action.applyBatch(recordNames, batch);
+        undoAction = results.undoAction || null;
       } else {
         let completed = 0;
         results = await runSnapshotBatch(recordNames, async function (recordName) {
           if (!noteSelectionBatchContextCurrent(batch)) return { ok: false, error: "The account or source collection changed." };
-          const note = state.notes.find(function (item) { return item.recordName === recordName; });
+          const note = allLibraryNotes().find(function (item) { return item.recordName === recordName; });
           if (!note) return { ok: false, error: "The note is no longer available in this account." };
           const result = await action.apply(recordName, note, batch);
+          if (result && result.undoAction) undoItems.push(result.undoAction);
           if (noteSelectionBatchContextCurrent(batch)) {
             state.noteSelectionResult = action.label + " " + ++completed + " of " + recordNames.length + " notes…";
             renderNoteSelectionResult();
@@ -14910,6 +16324,8 @@
         }
         return;
       }
+      if (!undoAction && undoItems.length) undoAction = makeNoteBatchHistoryAction(undoItems, action.successLabel + " notes", navigationBefore, navigationSnapshot());
+      if (undoAction) recordUndoAction(undoAction);
       const successful = results.filter(function (result) { return result.status === "succeeded"; });
       const unchanged = results.filter(function (result) { return result.status === "unchanged"; });
       const failed = results.filter(function (result) { return result.status === "failed"; });
@@ -14929,8 +16345,14 @@
       }
 
       if (operation.optimisticArchive) {
-        if (failed.length === 1) summary = "1 note couldn't be archived and is back in the list.";
-        if (failed.length > 1) summary = failed.length + " notes couldn't be archived and are back in the list.";
+        summary = "Archived " + successful.length + " selected notes.";
+        if (failed.length) {
+          summary += " " + failed.length + (failed.length === 1 ? " note couldn't be archived and stayed in the list: " : " notes couldn't be archived and stayed in the list: ");
+          summary += failed.slice(0, 3).map(function (result) {
+            return (originalNotes.get(result.recordName) || result.recordName) + ": " + result.error;
+          }).join(" ");
+          if (failed.length > 3) summary += " " + (failed.length - 3) + " more remain selected.";
+        }
       } else {
         summary = action.successLabel + " " + successful.length + " of " + recordNames.length + " selected notes to " + destinationLabel + ".";
         if (unchanged.length) summary += " " + unchanged.length + " were already there.";
@@ -14956,7 +16378,9 @@
         refreshZoneRecords(batch.session);
       }
     }
-    if (operationStillCurrent && summary) showToast(summary, summaryIsError);
+    if (operationStillCurrent && summary) undoAction
+      ? showUndoToast(summary, undoAction, summaryIsError)
+      : showToast(summary, summaryIsError);
   }
 
   async function confirmMoveSelectedNotes(folderPath) {
@@ -14982,7 +16406,7 @@
       successLabel: "Moved",
       apply: function (recordName, note, operationContext) {
         if (note.folderPath === folderPath) return Promise.resolve({ ok: true, skipped: true });
-        return moveNote(recordName, folderPath, { silent: true, operationContext: operationContext });
+        return moveNote(recordName, folderPath, { silent: true, deferHistory: true, operationContext: operationContext });
       }
     }, destination, batch);
   }
@@ -15033,7 +16457,7 @@
       successLabel: "Moved",
       apply: function (recordName, note, operationContext) {
         if (note.folderPath === folderPath) return Promise.resolve({ ok: true, skipped: true });
-        return moveNote(recordName, folderPath, { silent: true, operationContext: operationContext });
+        return moveNote(recordName, folderPath, { silent: true, deferHistory: true, operationContext: operationContext });
       }
     }, "new folder " + folderPath, batch);
   }
@@ -15062,8 +16486,13 @@
 
   async function restoreArchivedNote(recordName) {
     const name = typeof recordName === "string" ? recordName : state.actionMenuRecordName;
+    const richNote = richLibrary?.current() && richLibrary.notes.get(name);
+    if (richNote?.archived) {
+      await setRichNoteArchived(name, false);
+      return;
+    }
     let note = state.notes.find(function (item) { return item.recordName === name; });
-    if (!note || !isArchived(note.record) || !state.database) return;
+    if (!note || !noteIsArchived(note) || !state.database) return;
     const context = captureNoteMetadataContext();
     const navigationBefore = navigationSnapshot();
     try {
@@ -15071,7 +16500,7 @@
       if (!noteMetadataContextCurrent(context)) return;
       if (state.dirty) throw new Error("Your latest edit is still on this browser. Sync it before restoring this note.");
       note = state.notes.find(function (item) { return item.recordName === name; });
-      if (!note || !isArchived(note.record)) return;
+      if (!note || !noteIsArchived(note)) return;
       const changes = noteMetadata.noteArchiveChanges(note.record.recordType, note.path, null);
       const fields = Object.keys(changes);
       const beforePatch = patchForRecord(note.record, fields);
@@ -15135,17 +16564,27 @@
     const commandRunning = Boolean(state.historyCommandPromise);
     const undo = $("undo-action-button");
     const redo = $("redo-action-button");
-    if (undo) {
-      const pendingCreate = pendingListCreationIsNext(history);
-      undo.disabled = unavailable || commandRunning || !history || (!history.canUndo && !pendingCreate);
-      undo.title = pendingCreate ? "Undo Create note" : history && history.undoLabel ? "Undo " + history.undoLabel : "Undo";
-      undo.setAttribute("aria-label", undo.title);
-    }
-    if (redo) {
-      redo.disabled = unavailable || commandRunning || !history || !history.canRedo;
-      redo.title = history && history.redoLabel ? "Redo " + history.redoLabel : "Redo";
-      redo.setAttribute("aria-label", redo.title);
-    }
+    const editorUndo = $("undo-editor-button");
+    const editorRedo = $("redo-editor-button");
+    const pendingCreate = pendingListCreationIsNext(history);
+    const undoDisabled = unavailable || commandRunning || !history || (!history.canUndo && !pendingCreate);
+    const redoDisabled = unavailable || commandRunning || !history || !history.canRedo;
+    const undoTitle = pendingCreate ? "Undo Create note" : history && history.undoLabel ? "Undo " + history.undoLabel : "Undo";
+    const redoTitle = history && history.redoLabel ? "Redo " + history.redoLabel : "Redo";
+    const apple = shortcutPlatformIsApple();
+    const undoBinding = state.shortcutBindings.find(item => item.id === "undo");
+    const redoBinding = state.shortcutBindings.find(item => item.id === "redo");
+    [[undo, undoDisabled, undoTitle, "Undo", undoBinding], [editorUndo, undoDisabled, undoTitle, "Undo", undoBinding],
+      [redo, redoDisabled, redoTitle, "Redo", redoBinding], [editorRedo, redoDisabled, redoTitle, "Redo", redoBinding]]
+      .forEach(function ([button, disabled, title, label, binding]) {
+        if (!button) return;
+        button.disabled = disabled;
+        button.title = title;
+        button.setAttribute("aria-label", label);
+        const ariaKeys = binding ? shortcutAriaKeys(binding, apple) : "";
+        if (ariaKeys) button.setAttribute("aria-keyshortcuts", ariaKeys);
+        else button.removeAttribute("aria-keyshortcuts");
+      });
   }
 
   function historyValuesEqual(left, right) {
@@ -15167,7 +16606,7 @@
     state.showingArchive = Boolean(target.archive);
     state.showingUnfiled = !!target.unfiled && !state.showingArchive && !state.selectedFolder;
     closeNoteActions();
-    const note = target.note && state.notes.find(function (item) { return item.recordName === target.note && !isArchived(item.record); });
+    const note = target.note && allLibraryNotes().find(function (item) { return item.recordName === target.note && !noteIsArchived(item); });
     state.selectedRecordName = note ? note.recordName : null;
     renderAll();
     selectNote(note || null);
@@ -15210,7 +16649,10 @@
     applyLayout();
     applyAppearanceWithMotion();
     syncSettingsControls();
-    if (previousNoteSortOrder !== state.preferences.noteSortOrder || previousWeekStart !== state.preferences.weekStart) renderNotes();
+    if (previousNoteSortOrder !== state.preferences.noteSortOrder || previousWeekStart !== state.preferences.weekStart) {
+      manualOrderSyncSignature = "";
+      renderNotes();
+    }
   }
 
   function historyContextCurrent(context) {
@@ -15292,9 +16734,31 @@
     };
   }
 
+  function makeNoteBatchHistoryAction(actions, label, navigationBefore, navigationAfter) {
+    const items = (actions || []).filter(Boolean);
+    if (!items.length) return null;
+    if (items.length === 1) return items[0];
+    const target = "note-batch:" + crypto.randomUUID();
+    const before = navigationBefore || items[0].navigationBefore || navigationSnapshot();
+    const after = navigationAfter || items[items.length - 1].navigationAfter || navigationSnapshot();
+    if (items.every(item => item.kind === "record-patch")) {
+      return {
+        kind: "folder-change", target: target, label: label || "Move notes",
+        patches: items.map(item => ({ recordName: item.target, fields: item.fields.slice(), before: item.before, after: item.after })),
+        deletedRecords: [], navigationBefore: before, navigationAfter: after, updatedAt: Date.now()
+      };
+    }
+    return {
+      kind: "note-batch", target: target, label: label || "Move notes", actions: items,
+      navigationBefore: before, navigationAfter: after, updatedAt: Date.now()
+    };
+  }
+
   function recordPatchHistory(recordName, label, fields, before, after, navigationBefore, navigationAfter) {
-    if (patchMatches(before, after, fields)) return;
-    recordUndoAction(makeRecordPatchAction(recordName, label, fields, before, after, navigationBefore, navigationAfter));
+    if (patchMatches(before, after, fields)) return null;
+    const action = makeRecordPatchAction(recordName, label, fields, before, after, navigationBefore, navigationAfter);
+    recordUndoAction(action);
+    return action;
   }
 
   async function historyConflict(action, message) {
@@ -15437,6 +16901,102 @@
     restoreHistoryNavigation(navigation);
   }
 
+  async function applyRichNoteLocationHistory(action, direction, context) {
+    assertHistoryContext(context);
+    const id = action.target.slice("rich-note-".length);
+    const recordName = action.target;
+    const note = allLibraryNotes().find(item => item.recordName === recordName && item.rich);
+    const undoing = direction === "undo";
+    const expectedFolder = undoing ? action.to : action.from;
+    const desiredFolder = undoing ? action.from : action.to;
+    const expectedRevision = note?.shared ? action.movedRevision : (undoing ? action.movedRevision : action.undoRevision);
+    const expectedPlacementRevision = note?.shared ? (undoing ? action.movedPlacementRevision : action.undoPlacementRevision) : null;
+    if (!note || note.folderPath !== expectedFolder || !expectedRevision || note.revision !== expectedRevision ||
+        note.shared && (!expectedPlacementRevision || note.filingPlacementRevision !== expectedPlacementRevision)) {
+      return historyConflict(action, "This rich note changed since it was moved. Its undo history was cleared to protect the newer location.");
+    }
+    const filing = await filingContext();
+    if (!filing?.current() || !richLibrary?.current()) throw new Error("Reconnect to undo this rich-note move.");
+    const moveId = undoing ? action.moveId : crypto.randomUUID();
+    const active = () => historyContextCurrent(context) && filing.current() && richLibrary?.current();
+    const validate = async () => {
+      const fresh = await filing.richStore.read(id);
+      if (!active() || !fresh || fresh.archived || fresh.shared !== Boolean(note.shared) || fresh.revision !== note.revision) return false;
+      if (!note.shared) return fresh.folder === expectedFolder;
+      const placements = await filing.sharedPlacements.read([recordName]);
+      const placement = placements.get(recordName);
+      const folderId = expectedFolder && state.folders.find(folder => folder.path === expectedFolder)?.uuid || "";
+      return active() && placement?.recordChangeTag === expectedPlacementRevision && placement.folderId === folderId &&
+        (undoing ? placement.moveId === action.moveId : !placement.moveId);
+    };
+    let moved;
+    try {
+      moved = await filing.richLibrary.withFilingHandle(id, async handle =>
+        await handle.relocate({ revision: expectedRevision, from: expectedFolder, to: desiredFolder, moveId,
+          undo: undoing, approvedRevision: expectedRevision, allowed: active, validate }));
+    } catch (error) {
+      return historyConflict(action, readableError(error));
+    }
+    if (!moved || !active()) return historyConflict(action, "This rich note changed in iCloud. Its undo history was cleared to protect the newer location.");
+    const updated = richLibrary.notes.get(recordName);
+    if (!updated || updated.folderPath !== desiredFolder) {
+      return historyConflict(action, "The rich-note location could not be confirmed. Its undo history was cleared.");
+    }
+    if (note.shared) {
+      if (!updated.filingPlacementRevision) return historyConflict(action, "The rich-note location could not be confirmed. Its undo history was cleared.");
+      if (undoing) action.undoPlacementRevision = updated.filingPlacementRevision;
+      else {
+        action.moveId = moveId;
+        action.movedPlacementRevision = updated.filingPlacementRevision;
+        delete action.undoPlacementRevision;
+      }
+    } else if (undoing) {
+      if (!updated.revision) return historyConflict(action, "The rich-note location could not be confirmed. Its undo history was cleared.");
+      action.undoRevision = updated.revision;
+    } else {
+      if (!updated.revision) return historyConflict(action, "The rich-note location could not be confirmed. Its undo history was cleared.");
+      action.moveId = moveId;
+      action.movedRevision = updated.revision;
+      delete action.undoRevision;
+    }
+    renderAll();
+  }
+
+  async function applyRichNoteArchiveHistory(action, direction, context) {
+    assertHistoryContext(context);
+    const note = allLibraryNotes().find(item => item.recordName === action.target && item.rich && item.shared !== true);
+    const undoing = direction === "undo";
+    const expectedArchived = undoing ? action.afterArchived : action.beforeArchived;
+    const desiredArchived = undoing ? action.beforeArchived : action.afterArchived;
+    const expectedRevision = undoing ? action.afterRevision : action.undoRevision;
+    if (!note || noteIsArchived(note) !== Boolean(expectedArchived) || !expectedRevision || note.revision !== expectedRevision) {
+      return historyConflict(action, "This rich note changed since its archive state changed. Its undo history was cleared to protect the newer version.");
+    }
+    const filing = await filingContext();
+    if (!filing?.current() || !richLibrary?.current()) throw new Error("Reconnect to undo this rich-note archive change.");
+    const id = action.target.slice("rich-note-".length);
+    const active = () => historyContextCurrent(context) && filing.current() && richLibrary?.current();
+    const archivedAt = desiredArchived ? (undoing ? action.beforeArchivedAt : action.afterArchivedAt) : null;
+    const validate = async () => {
+      const fresh = await filing.richStore.read(id);
+      return active() && fresh?.shared === false && fresh.revision === expectedRevision && Boolean(fresh.archived) === Boolean(expectedArchived);
+    };
+    let saved;
+    try {
+      saved = await filing.richLibrary.withFilingHandle(id, handle =>
+        handle.setArchived({ revision: expectedRevision, archived: Boolean(desiredArchived), archivedAt, allowed: active, validate }));
+    } catch (error) {
+      return historyConflict(action, readableError(error));
+    }
+    if (!saved || !active()) return historyConflict(action, "This rich note changed in iCloud. Its archive undo was stopped to protect the newer version.");
+    if (undoing) action.undoRevision = saved.revision;
+    else {
+      action.afterRevision = saved.revision;
+      delete action.undoRevision;
+    }
+    restoreHistoryNavigation(undoing ? action.navigationBefore : action.navigationAfter);
+  }
+
   async function applyFolderChangeHistory(action, direction, context) {
     assertHistoryContext(context);
     const expectedKey = direction === "undo" ? "after" : "before";
@@ -15550,7 +17110,7 @@
     const folder = state.folders.find(function (item) { return item.uuid === signature.id || item.path === signature.path; });
     if (!folder) return false;
     const prefix = folder.path + "/";
-    return state.notes.some(function (note) { return note.folderPath === folder.path || note.folderPath.indexOf(prefix) === 0; }) ||
+    return allLibraryNotes().some(function (note) { return note.folderPath === folder.path || note.folderPath.indexOf(prefix) === 0; }) ||
       state.folders.some(function (item) { return item.path !== folder.path && item.path.indexOf(prefix) === 0; });
   }
 
@@ -15646,6 +17206,71 @@
     }
   }
 
+  async function applyNoteBatchHistory(action, direction, context) {
+    assertHistoryContext(context);
+    const entries = direction === "undo" ? action.actions.slice().reverse() : action.actions;
+    const richEntries = entries.filter(entry => entry.kind === "rich-note-location" || entry.kind === "rich-note-archive");
+    let filing = null;
+    if (richEntries.length) {
+      filing = await filingContext();
+      if (!filing?.current() || !richLibrary?.current()) throw new Error("Reconnect to undo this note batch.");
+    }
+    for (const entry of entries) {
+      assertHistoryContext(context);
+      if (entry.kind === "record-patch") {
+        const latest = await fetchLatestHistoryRecord(entry.target, context);
+        assertHistoryContext(context);
+        if (!latest) return historyConflict(action, "A note changed before the batch could be undone. No selected note changes were replayed.");
+        const current = patchForRecord(latest, entry.fields);
+        const expected = direction === "undo" ? entry.after : entry.before;
+        const desired = direction === "undo" ? entry.before : entry.after;
+        if (!patchMatches(current, expected, entry.fields) && !patchMatches(current, desired, entry.fields)) {
+          return historyConflict(action, "A note changed before the batch could be undone. No selected note changes were replayed.");
+        }
+      } else if (entry.kind === "rich-note-location") {
+        const note = allLibraryNotes().find(item => item.recordName === entry.target && item.rich);
+        const undoing = direction === "undo";
+        const expectedFolder = undoing ? entry.to : entry.from;
+        const revision = note?.shared ? entry.movedRevision : undoing ? entry.movedRevision : entry.undoRevision;
+        const placementRevision = note?.shared ? undoing ? entry.movedPlacementRevision : entry.undoPlacementRevision : null;
+        const fresh = await filing.richStore.read(entry.target.slice("rich-note-".length));
+        assertHistoryContext(context);
+        if (!note || !fresh || fresh.archived || fresh.revision !== revision || note.revision !== revision || note.folderPath !== expectedFolder ||
+            fresh.shared !== Boolean(note.shared)) {
+          return historyConflict(action, "A rich note changed before the batch could be undone. No selected note changes were replayed.");
+        }
+        if (note.shared) {
+          const placements = await filing.sharedPlacements.read([entry.target]);
+          assertHistoryContext(context);
+          const placement = placements.get(entry.target);
+          const folderId = expectedFolder && state.folders.find(folder => folder.path === expectedFolder)?.uuid || "";
+          if (!placementRevision || placement?.recordChangeTag !== placementRevision || placement.folderId !== folderId ||
+              (undoing ? placement.moveId !== entry.moveId : Boolean(placement.moveId))) {
+            return historyConflict(action, "A shared note folder changed before the batch could be undone. No selected note changes were replayed.");
+          }
+        }
+      } else if (entry.kind === "rich-note-archive") {
+        const undoing = direction === "undo";
+        const expectedArchived = undoing ? entry.afterArchived : entry.beforeArchived;
+        const revision = undoing ? entry.afterRevision : entry.undoRevision;
+        const fresh = await filing.richStore.read(entry.target.slice("rich-note-".length));
+        assertHistoryContext(context);
+        if (!fresh || fresh.shared || fresh.revision !== revision || Boolean(fresh.archived) !== Boolean(expectedArchived)) {
+          return historyConflict(action, "A rich note archive state changed before the batch could be undone. No selected note changes were replayed.");
+        }
+      }
+    }
+    try {
+      for (const entry of entries) {
+        assertHistoryContext(context);
+        await applyHistoryAction(entry, direction, context);
+      }
+    } catch (error) {
+      return historyConflict(action, readableError(error));
+    }
+    restoreHistoryNavigation(direction === "undo" ? action.navigationBefore : action.navigationAfter);
+  }
+
   async function applyHistoryAction(action, direction, context) {
     assertHistoryContext(context);
     if (action.kind === "rich-editor") {
@@ -15663,6 +17288,9 @@
     if (action.kind === "editor") return applyEditorHistory(action, direction, context);
     if (action.kind === "record-patch") return applyRecordPatchHistory(action, direction, context);
     if (action.kind === "folder-change") return applyFolderChangeHistory(action, direction, context);
+    if (action.kind === "note-batch") return applyNoteBatchHistory(action, direction, context);
+    if (action.kind === "rich-note-location") return applyRichNoteLocationHistory(action, direction, context);
+    if (action.kind === "rich-note-archive") return applyRichNoteArchiveHistory(action, direction, context);
     if (action.kind === "created-record") return applyCreatedRecordHistory(action, direction, context);
     if (action.kind === "preferences") {
       applyPreferences(direction === "undo" ? action.before : action.after);
@@ -15671,7 +17299,11 @@
     throw new Error("Arbor cannot replay this action yet.");
   }
 
-  function performHistoryCommand(direction) {
+  function historyActionMatches(left, right) {
+    return Boolean(left && right && left.target === right.target && left.updatedAt === right.updatedAt && left.label === right.label);
+  }
+
+  function performHistoryCommand(direction, expectedUndoAction) {
     if (sharedPage) { sharedNoteDialog?.undoRedo(direction); return; }
     const requestedHistory = state.undoHistory;
     const requestedSession = state.accountSession;
@@ -15706,6 +17338,10 @@
         }
         const action = direction === "undo" ? history.peekUndo() : history.peekRedo();
         if (!action) return false;
+        if (direction === "undo" && expectedUndoAction && !historyActionMatches(action, expectedUndoAction)) {
+          showToast("A newer change replaced this Undo option.");
+          return false;
+        }
         if (direction === "undo") await history.undo(apply);
         else await history.redo(apply);
         if (action) showToast((direction === "undo" ? "Undid " : "Redid ") + String(action.label || "change").toLocaleLowerCase() + ".");
@@ -15928,6 +17564,113 @@
     updateUndoControls();
   }
 
+  let shortcutTooltipTimer = null;
+  let shortcutTooltipButton = null;
+
+  function shortcutAriaKeys(binding, apple) {
+    if (!binding) return "";
+    const parts = [];
+    if (!binding.plain) {
+      parts.push(apple ? "Meta" : "Control");
+      if (binding.alt) parts.push("Alt");
+      if (binding.shift || (apple && binding.appleShift)) parts.push("Shift");
+    }
+    const key = String(binding.key || "");
+    if (!key) return "";
+    parts.push(key.length === 1 ? key.toUpperCase() : key);
+    return parts.join("+");
+  }
+
+  function shortcutTooltipDetails(button) {
+    const api = window.ArborShortcuts;
+    const apple = shortcutPlatformIsApple();
+    const label = button.dataset.tooltipLabel || button.getAttribute("aria-label") || "";
+    const shortcutId = button.dataset.tooltipShortcutId;
+    if (shortcutId && api) {
+      const binding = state.shortcutBindings.find(item => item.id === shortcutId);
+      if (!binding) return { label, shortcut: "", ariaKeys: "" };
+      return {
+        label,
+        shortcut: api.formatShortcut(binding, apple),
+        ariaKeys: shortcutAriaKeys(binding, apple)
+      };
+    }
+    const keys = apple ? button.dataset.tooltipAppleKeys : button.dataset.tooltipOtherKeys;
+    const display = apple ? button.dataset.tooltipAppleDisplay : button.dataset.tooltipOtherDisplay;
+    return { label, shortcut: display || "", ariaKeys: keys || "" };
+  }
+
+  function refreshShortcutTooltipMetadata() {
+    document.querySelectorAll("[data-shortcut-tooltip]").forEach(function (button) {
+      const details = shortcutTooltipDetails(button);
+      if (!button.hasAttribute("aria-label") && details.label) button.setAttribute("aria-label", details.label);
+      if (details.ariaKeys) button.setAttribute("aria-keyshortcuts", details.ariaKeys);
+      else button.removeAttribute("aria-keyshortcuts");
+      button.removeAttribute("title");
+    });
+  }
+
+  function hideShortcutTooltip() {
+    if (shortcutTooltipTimer) window.clearTimeout(shortcutTooltipTimer);
+    shortcutTooltipTimer = null;
+    const tooltip = $("arbor-shortcut-tooltip");
+    if (shortcutTooltipButton?.getAttribute("aria-describedby") === "arbor-shortcut-tooltip") {
+      shortcutTooltipButton.removeAttribute("aria-describedby");
+    }
+    shortcutTooltipButton = null;
+    if (tooltip) tooltip.remove();
+  }
+
+  function showShortcutTooltip(button) {
+    if (!button?.isConnected) return;
+    const details = shortcutTooltipDetails(button);
+    if (!details.label) return;
+    hideShortcutTooltip();
+    const tooltip = document.createElement("div");
+    tooltip.id = "arbor-shortcut-tooltip";
+    tooltip.className = "arbor-shortcut-tooltip";
+    tooltip.setAttribute("role", "tooltip");
+    tooltip.textContent = details.label + (details.shortcut ? "  " + details.shortcut : "");
+    document.body.appendChild(tooltip);
+    const rect = button.getBoundingClientRect();
+    const center = Math.min(Math.max(rect.left + rect.width / 2, 12), window.innerWidth - 12);
+    tooltip.style.left = center + "px";
+    tooltip.style.top = Math.max(8, rect.top - 8) + "px";
+    tooltip.classList.add("is-visible");
+    button.setAttribute("aria-describedby", tooltip.id);
+    shortcutTooltipButton = button;
+  }
+
+  function wireShortcutTooltips() {
+    refreshShortcutTooltipMetadata();
+    function schedule(button) {
+      if (shortcutTooltipTimer) window.clearTimeout(shortcutTooltipTimer);
+      shortcutTooltipTimer = window.setTimeout(function () { showShortcutTooltip(button); }, 350);
+    }
+    document.addEventListener("pointerover", function (event) {
+      if (event.pointerType === "touch") return;
+      const button = event.target.closest?.("[data-shortcut-tooltip]");
+      if (!button || button.contains(event.relatedTarget)) return;
+      schedule(button);
+    });
+    document.addEventListener("pointerout", function (event) {
+      const button = event.target.closest?.("[data-shortcut-tooltip]");
+      if (button && !button.contains(event.relatedTarget)) hideShortcutTooltip();
+    });
+    document.addEventListener("focusin", function (event) {
+      const button = event.target.closest?.("[data-shortcut-tooltip]");
+      if (button?.matches(":focus-visible")) schedule(button);
+    });
+    document.addEventListener("focusout", function (event) {
+      const button = event.target.closest?.("[data-shortcut-tooltip]");
+      if (button && !button.contains(event.relatedTarget)) hideShortcutTooltip();
+    });
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && shortcutTooltipButton) hideShortcutTooltip();
+    }, true);
+    window.addEventListener("scroll", hideShortcutTooltip, true);
+  }
+
   function shortcutPlatformIsApple() {
     const api = window.ArborShortcuts;
     return Boolean(api && api.usesCommandModifier((navigator.platform || "") + " " + (navigator.userAgent || "")));
@@ -15949,6 +17692,7 @@
     const api = window.ArborShortcuts;
     const list = $("settings-shortcut-rows");
     if (!api || !list) return;
+    refreshShortcutTooltipMetadata();
     const apple = shortcutPlatformIsApple();
     const query = String($("settings-shortcut-search") && $("settings-shortcut-search").value || "").trim().toLowerCase();
     list.replaceChildren();
@@ -15993,6 +17737,8 @@
     const api = window.ArborShortcuts;
     state.shortcutOperations = keyboardShortcutPreferences.normalizeOperations(operations);
     state.shortcutBindings = api ? api.resolveShortcutBindings(state.shortcutOperations) : [];
+    refreshShortcutTooltipMetadata();
+    updateUndoControls();
     persistShortcutOperations();
     renderSettingsShortcuts();
   }
@@ -16051,6 +17797,7 @@
     renderShortcutHelp();
     const dialog = $("shortcut-help");
     if (!dialog.open) {
+      shortcutHelpInvoker = document.activeElement;
       window.clearTimeout(shortcutCloseTimer);
       shortcutCloseTimer = 0;
       dialog.classList.remove("is-closing");
@@ -16102,7 +17849,11 @@
     setMotionVisibility($("note-context-menu"), false);
     const trigger = $("note-actions-button");
     if (trigger) trigger.setAttribute("aria-expanded", String(Boolean($("about-note-panel") && $("about-note-panel").classList.contains("is-open"))));
-    document.querySelectorAll(".note-row[aria-expanded='true']").forEach(function (row) { row.setAttribute("aria-expanded", "false"); });
+    $("note-move-folder-button")?.setAttribute("aria-expanded", "false");
+    document.querySelectorAll(".note-row[aria-expanded='true']").forEach(function (row) {
+      row.setAttribute("aria-expanded", "false");
+      row.querySelector(".note-row-more-actions")?.setAttribute("aria-expanded", "false");
+    });
     const invoker = state.actionMenuInvoker;
     state.actionMenuRecordName = null;
     state.actionMenuInvoker = null;
@@ -16111,11 +17862,11 @@
   }
 
   function openNoteActionMenu(recordName, clientX, clientY, invoker) {
-    const note = state.notes.find(function (item) { return item.recordName === recordName; });
+    const note = allLibraryNotes().find(function (item) { return item.recordName === recordName; });
     if (!note) return;
     closeNoteActions(false);
     const menu = $("note-action-menu");
-    const archived = isArchived(note.record);
+    const archived = noteIsArchived(note);
     state.actionMenuRecordName = recordName;
     state.actionMenuInvoker = invoker || document.activeElement;
     $("note-open-button").hidden = state.selectedRecordName === recordName;
@@ -16127,6 +17878,7 @@
     $("star-button").hidden = state.nativeSchema || archived;
     $("star-button").classList.toggle("is-starred", note.starred);
     $("star-button").textContent = note.starred ? "Unstar note" : "Star note";
+    $("archive-note-button").hidden = note.rich && note.shared === true;
     $("archive-note-button").textContent = archived ? "Restore from Archive" : "Move to Archive";
     $("archive-note-button").setAttribute("aria-label", archived ? "Restore note from Archive" : "Move note to Archive");
     setMotionVisibility(menu, true);
@@ -16140,7 +17892,10 @@
     const firstControl = Array.from(menu.querySelectorAll("select, button")).find(function (control) { return control.getClientRects().length > 0; });
     if (firstControl) firstControl.focus();
     const row = document.getElementById("note-row-" + String(recordName).replace(/[^A-Za-z0-9_-]/g, ""));
-    if (row) row.setAttribute("aria-expanded", "true");
+    if (row) {
+      row.setAttribute("aria-expanded", "true");
+      row.querySelector(".note-row-more-actions")?.setAttribute("aria-expanded", "true");
+    }
     if (state.selectedRecordName === recordName) $("note-actions-button").setAttribute("aria-expanded", String(Boolean($("about-note-panel") && $("about-note-panel").classList.contains("is-open"))));
   }
 
@@ -16156,6 +17911,7 @@
         trigger.focus();
       }
     }
+    $("note-move-folder-button")?.setAttribute("aria-expanded", "false");
   }
 
   function coverNoteContextMenu(covered) {
@@ -16213,6 +17969,8 @@
     if (!trigger || trigger.hidden || !submenu || $("note-context-menu").hidden) return;
     if (!focusFirst && window.matchMedia("(any-pointer: coarse)").matches) return;
     trigger.setAttribute("aria-expanded", "true");
+    const headerTrigger = $("note-move-folder-button");
+    if (headerTrigger && !headerTrigger.hidden && state.actionMenuInvoker === headerTrigger) headerTrigger.setAttribute("aria-expanded", "true");
     setMotionVisibility(submenu, true);
     if (!positionFolderSubmenu(focusFirst)) {
       closeFolderSubmenu(false);
@@ -16232,6 +17990,8 @@
     $("folder-context-move").setAttribute("aria-expanded", "false");
     setMotionVisibility(menu, false);
     const invoker = folderActionInvoker;
+    const invokerRow = invoker?.closest?.(".folder-row-container");
+    if (invokerRow) invokerRow.querySelectorAll('[aria-haspopup="menu"]').forEach(function (item) { item.setAttribute("aria-expanded", "false"); });
     folderActionPath = "";
     folderActionInvoker = null;
     if (restoreFocus) focusFolderRow(invoker, folderActionFromKeyboard);
@@ -16287,11 +18047,11 @@
       const leaf = folder.path.split("/").pop();
       leafNames.set(leaf, (leafNames.get(leaf) || 0) + 1);
     });
-    const destinations = [{ path: "", label: "All Notes", depth: 0, count: state.notes.filter(function (note) { return !isArchived(note.record) && !note.folderPath; }).length }].concat(folders.map(function (folder) {
+    const destinations = [{ path: "", label: "All Notes", depth: 0, count: allLibraryNotes().filter(function (note) { return !noteIsArchived(note) && !note.folderPath; }).length }].concat(folders.map(function (folder) {
       const depth = Math.max(0, folder.path.split("/").length - 1);
       const leaf = folder.path.split("/").pop();
-      const count = state.notes.filter(function (note) {
-        return !isArchived(note.record) && (note.folderPath === folder.path || note.folderPath.indexOf(folder.path + "/") === 0);
+      const count = allLibraryNotes().filter(function (note) {
+        return !noteIsArchived(note) && (note.folderPath === folder.path || note.folderPath.indexOf(folder.path + "/") === 0);
       }).length;
       return { path: folder.path, label: leafNames.get(leaf) > 1 ? folder.path : leaf, depth: depth, count: count };
     }));
@@ -16335,6 +18095,8 @@
     closeFolderContextMenu(false);
     folderActionPath = path || "";
     folderActionInvoker = invoker || document.activeElement;
+    const invokerRow = folderActionInvoker?.closest?.(".folder-row-container");
+    if (invokerRow) invokerRow.querySelectorAll('[aria-haspopup="menu"]').forEach(function (item) { item.setAttribute("aria-expanded", "true"); });
     folderActionFromKeyboard = fromKeyboard;
     const menu = $("folder-context-menu");
     const hasFolder = Boolean(folderActionPath);
@@ -16359,16 +18121,19 @@
 
   function openNoteContextMenu(recordName, clientX, clientY, invoker) {
     const note = state.notes.find(function (item) { return item.recordName === recordName; }) ||
-      (config.adaptiveFilingEnabled === true && richLibrary?.notes.get(recordName));
-    if (!note || note.rich && note.shared !== false) return;
+      allLibraryNotes().find(item => item.recordName === recordName);
+    if (!note) return;
     closeNoteActions(false);
     const menu = $("note-context-menu");
     const submenu = $("note-folder-submenu");
     const folderButton = $("context-move-folder");
     const archiveButton = $("context-archive-note");
     const openButton = $("context-open-note");
-    const archived = isArchived(note.record);
-    const fromRail = Boolean(invoker && invoker.classList.contains("note-card"));
+    const moveEarlierButton = $("context-move-note-earlier");
+    const moveLaterButton = $("context-move-note-later");
+    const archived = noteIsArchived(note);
+    const invokerRow = invoker?.classList?.contains("note-card") ? invoker : invoker?.closest?.(".note-card");
+    const fromRail = Boolean(invokerRow);
     const selected = fromRail && state.noteSelectionSelectedIDs.has(recordName);
     if (fromRail && !selected && noteSelection.snapshot().active) {
       if (state.noteSelectionBusy) return;
@@ -16379,11 +18144,26 @@
     state.actionMenuSelection = selected;
     menu.setAttribute("aria-label", selected ? "Selected note actions" : "Note actions");
     openButton.hidden = selected;
-    folderButton.hidden = archived;
+    $("context-rename-note").hidden = selected;
+    $("context-rename-note").disabled = !state.database || state.accountCacheSuspended;
+    folderButton.hidden = archived || note.rich && config.adaptiveFilingEnabled !== true;
     folderButton.disabled = selected && (state.noteSelectionBusy || !state.database);
-    archiveButton.hidden = selected || !!note.rich;
-    $("context-select-note").hidden = selected || !fromRail || !!note.rich;
+    archiveButton.hidden = selected || note.rich && note.shared === true;
+    $("context-select-note").hidden = selected || !fromRail;
     $("context-select-note").disabled = state.noteSelectionBusy;
+    const showManualOrderActions = !archived && state.preferences.noteSortOrder === "manual";
+    const manualMove = showManualOrderActions ? manualOrderMoveContext(recordName) : null;
+    const canMoveManualOrder = Boolean(state.database && !state.accountCacheSuspended && !state.noteSelectionBusy &&
+      !browserOffline() && browserLibraryOwner());
+    const manualSelectionLabel = manualMove?.moving.length > 1 ? manualMove.moving.length + " selected notes" : "note";
+    for (const [button, direction] of [[moveEarlierButton, -1], [moveLaterButton, 1]]) {
+      const word = direction < 0 ? "earlier" : "later";
+      button.hidden = !showManualOrderActions;
+      button.disabled = !canMoveManualOrder || !manualOrderCanMove(manualMove, direction);
+      button.querySelector("span").textContent = manualMove?.moving.length > 1
+        ? "Move " + manualSelectionLabel + " " + word
+        : "Move " + (word === "earlier" ? "Earlier" : "Later");
+    }
     const scope = noteSelection.snapshot();
     const selectAll = $("note-selection-select-all");
     selectAll.hidden = !selected || scope.selectedIds.length === scope.scopeIds.length;
@@ -16400,19 +18180,18 @@
     openButton.querySelector("span").textContent = openLabel;
     openButton.setAttribute("aria-label", openLabel);
     archiveButton.querySelector("span").textContent = archived ? "Restore from Archive" : "Move to Archive";
-    archiveButton.setAttribute("aria-label", archived ? "Restore note from Archive" : "Move note to Archive");
     const folders = state.folders.slice().sort(function (left, right) { return left.path.localeCompare(right.path); });
     const leafNames = new Map();
     folders.forEach(function (folder) {
       const name = folder.path.split("/").pop();
       leafNames.set(name, (leafNames.get(name) || 0) + 1);
     });
-    const rootDestination = selected || note.rich && note.folderPath ? '<button class="note-folder-item" type="button" role="menuitem" tabindex="-1" data-folder-path=""><span>All Notes</span></button>' : "";
+    const rootDestination = selected || note.folderPath ? '<button class="note-folder-item" type="button" role="menuitem" tabindex="-1" data-folder-path=""><span>All Notes</span></button>' : "";
     const back = '<button class="context-menu-item" id="context-folder-back" type="button" role="menuitem" tabindex="-1" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"></path></svg><span>Back to Note Actions</span></button>';
     submenu.innerHTML = back + rootDestination + (folders.length ? folders.map(function (folder) {
       const descendants = folder.path + "/";
-      const count = state.notes.filter(function (candidate) {
-        return !isArchived(candidate.record) && (candidate.folderPath === folder.path || candidate.folderPath.indexOf(descendants) === 0);
+      const count = allLibraryNotes().filter(function (candidate) {
+        return !noteIsArchived(candidate) && (candidate.folderPath === folder.path || candidate.folderPath.indexOf(descendants) === 0);
       }).length;
       const leaf = folder.path.split("/").pop();
       const label = leafNames.get(leaf) > 1 ? folder.path : leaf;
@@ -16432,6 +18211,42 @@
     delete folderButton.dataset.suppressOpenOnFocus;
   }
 
+  function openSelectedMovePicker(invoker) {
+    const selectedName = noteSelection.snapshot().selectedIds[0];
+    if (!selectedName || !invoker || invoker.disabled) return;
+    const row = $("note-list").querySelector('.note-card[data-record-name="' + CSS.escape(selectedName) + '"]');
+    if (!row) return;
+    const bounds = invoker.getBoundingClientRect();
+    openNoteContextMenu(selectedName, bounds.left, bounds.bottom, row);
+    state.actionMenuInvoker = invoker;
+    openFolderSubmenu(true);
+  }
+
+  function updateMoveFolderControl() {
+    const button = $("note-move-folder-button");
+    if (!button) return;
+    const recordName = activeRichNote ? "rich-note-" + activeRichNote.id : state.selectedRecordName;
+    const note = recordName && allLibraryNotes().find(item => item.recordName === recordName);
+    const movable = Boolean(note && !noteIsArchived(note) && (!note.rich || config.adaptiveFilingEnabled === true));
+    button.hidden = !movable;
+    button.disabled = Boolean(!movable || !state.database || state.accountCacheSuspended || state.noteSelectionBusy);
+    if (!movable) button.setAttribute("aria-expanded", "false");
+  }
+
+  function openEditorMoveFolderPicker(button) {
+    if (!button || button.disabled) return;
+    const recordName = activeRichNote ? "rich-note-" + activeRichNote.id : state.selectedRecordName;
+    if (!recordName) return;
+    const selection = noteSelection.snapshot();
+    if (selection.active && selection.selectedIds.includes(recordName)) {
+      openSelectedMovePicker(button);
+      return;
+    }
+    const bounds = button.getBoundingClientRect();
+    openNoteContextMenu(recordName, bounds.left, bounds.bottom, button);
+    openFolderSubmenu(true);
+  }
+
   function archiveTargetName() {
     const active = document.activeElement;
     if (active && active.closest && active.closest(".note-card")) return active.dataset.recordName;
@@ -16444,7 +18259,11 @@
     if (!$("settings-modal").hidden) { closeSettings(); return true; }
     if ($("capture-dialog").open) { $("capture-dialog").close(); return true; }
     if ($("search-dialog").open) { closeSearchResults(); return true; }
-    if (!$("global-search-input").hidden) { collapseSearchField(); return true; }
+    if (document.activeElement === $("global-search-input")) {
+      collapseSearchField({ clear: true, restoreFocus: false });
+      $("global-search-input").blur();
+      return true;
+    }
     const contextMenu = $("note-context-menu");
     if (contextMenu && !contextMenu.hidden) {
       if (!$("note-folder-submenu").hidden) closeFolderSubmenu(true);
@@ -16535,8 +18354,8 @@
       return;
     }
     if (id === "dismiss") {
-      if (!$("global-search-input").hidden || $("search-dialog").open) { dismissTopSurface(); event.preventDefault(); return; }
-      if (noteSelection.snapshot().active) { exitNoteSelection(); event.preventDefault(); return; }
+      if (document.activeElement === $("global-search-input") || $("search-dialog").open) { dismissTopSurface(); event.preventDefault(); return; }
+      if (noteSelection.snapshot().active) { exitNoteSelection(true); event.preventDefault(); return; }
       if (dismissTopSurface()) event.preventDefault();
       return;
     }
@@ -16566,6 +18385,7 @@
   }
 
   function wireEvents() {
+    wireShortcutTooltips();
     $("settings-reorganize").addEventListener("click", () => {
       void filingControlsReady().then(ui => ui.reorganize()).catch(() => showToast("Couldn’t open folder organization.", true));
     });
@@ -16645,6 +18465,7 @@
       paintEditorSelection();
       rememberInspectorSelection();
       syncAboutFormatting();
+      syncHeadingLevelControl();
     });
     $("note-actions-button").addEventListener("pointerdown", rememberInspectorSelection);
     $("about-formatting").addEventListener("mousedown", function (event) {
@@ -16664,14 +18485,133 @@
       }
       if (event.target.closest("#about-style-undo")) undoNoteFontOverrides();
     });
-    richEditorElement.addEventListener("focusin", function () { $("note-pane").classList.add("is-writing"); });
+    richEditorElement.addEventListener("focusin", function () { $("note-pane").classList.add("is-writing"); syncHeadingLevelControl(); });
     richEditorElement.addEventListener("focusout", function (event) {
-      if (!richEditorElement.contains(event.relatedTarget) && !$("editor-formatting-tools").contains(event.relatedTarget)) $("note-pane").classList.remove("is-writing");
+      if (!richEditorElement.contains(event.relatedTarget) && !$("editor-formatting-tools").contains(event.relatedTarget) && !$("editor-insert-menu").contains(event.relatedTarget)) $("note-pane").classList.remove("is-writing");
     });
-    $("editor-formatting-tools").querySelectorAll("[data-rich-format]").forEach(function (button) {
+    const formattingToolbar = $("editor-formatting-tools");
+    const formattingButtons = Array.from(formattingToolbar.querySelectorAll("button"));
+    formattingButtons.forEach(function (button, index) {
+      button.tabIndex = index === 0 ? 0 : -1;
+      button.addEventListener("pointerdown", function () {
+        if (button.dataset.richFormat) savedFormattingSelection = captureEditorSelection($("note-body"));
+      });
       button.addEventListener("mousedown", function (event) { event.preventDefault(); });
-      button.addEventListener("click", function () { applyRichFormat(button.dataset.richFormat); });
+      if (button.dataset.richFormat) button.addEventListener("click", function () {
+          if (savedFormattingSelection) restoreEditorSelection($("note-body"), savedFormattingSelection);
+          savedFormattingSelection = null;
+          applyRichFormat(button.dataset.richFormat);
+        });
     });
+    formattingToolbar.addEventListener("focusin", function (event) {
+      const focusedButton = event.target.closest("button");
+      if (focusedButton) formattingButtons.forEach(button => { button.tabIndex = button === focusedButton ? 0 : -1; });
+    });
+    formattingToolbar.addEventListener("keydown", function (event) {
+      const focusedButton = event.target.closest("button");
+      if (!focusedButton || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      const index = formattingButtons.indexOf(focusedButton);
+      const next = event.key === "Home" ? 0 : event.key === "End" ? formattingButtons.length - 1
+        : (index + (event.key === "ArrowRight" ? 1 : -1) + formattingButtons.length) % formattingButtons.length;
+      formattingButtons[next].tabIndex = 0;
+      focusedButton.tabIndex = -1;
+      formattingButtons[next].focus();
+    });
+    const headingLevelControl = $("editor-heading-level");
+    function rememberHeadingSelection() { savedHeadingSelection = captureEditorSelection($("note-body")); }
+    headingLevelControl.addEventListener("pointerdown", rememberHeadingSelection);
+    headingLevelControl.addEventListener("focus", rememberHeadingSelection);
+    headingLevelControl.addEventListener("change", function () {
+      const value = headingLevelControl.value;
+      const body = $("note-body");
+      if (savedHeadingSelection) restoreEditorSelection(body, savedHeadingSelection);
+      savedHeadingSelection = null;
+      body.focus({ preventScroll: true });
+      applyRichFormat("heading", value);
+    });
+    const insertTrigger = $("editor-insert-trigger");
+    const insertMenu = $("editor-insert-menu");
+    const insertMenuItems = Array.from(insertMenu.querySelectorAll('[role="menuitem"]'));
+    function closeEditorInsertMenu(returnFocus) {
+      insertTrigger.setAttribute("aria-expanded", "false");
+      insertMenu.setAttribute("aria-hidden", "true");
+      insertMenu.hidden = true;
+      insertMenu.inert = true;
+      savedInsertSelection = null;
+      if (returnFocus) insertTrigger.focus();
+    }
+    function openEditorInsertMenu() {
+      const attachItem = insertMenu.querySelector('[data-insert-action="attachment"]');
+      attachItem.disabled = $("note-attach-button").hidden;
+      attachItem.setAttribute("aria-disabled", String(attachItem.disabled));
+      if (!savedInsertSelection) savedInsertSelection = captureEditorSelection($("note-body"));
+      insertTrigger.setAttribute("aria-expanded", "true");
+      insertMenu.setAttribute("aria-hidden", "false");
+      insertMenu.hidden = false;
+      insertMenu.inert = false;
+      insertMenuItems.find(item => !item.disabled)?.focus();
+    }
+    insertTrigger.addEventListener("pointerdown", function () { savedInsertSelection = captureEditorSelection($("note-body")); });
+    insertTrigger.addEventListener("focus", function () {
+      if (!insertTrigger.matches(":focus-visible")) return;
+      savedInsertSelection = captureEditorSelection($("note-body"));
+    });
+    insertTrigger.addEventListener("click", function () {
+      if (insertMenu.hidden) openEditorInsertMenu();
+      else closeEditorInsertMenu(false);
+    });
+    insertTrigger.addEventListener("keydown", function (event) {
+      if (event.key === "ArrowDown" && insertMenu.hidden) {
+        event.preventDefault();
+        openEditorInsertMenu();
+      }
+    });
+    insertMenu.addEventListener("keydown", function (event) {
+      const available = insertMenuItems.filter(item => !item.disabled);
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closeEditorInsertMenu(true);
+        return;
+      }
+      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      const index = available.indexOf(event.target.closest('[role="menuitem"]'));
+      const next = event.key === "Home" ? 0 : event.key === "End" ? available.length - 1
+        : (index + (event.key === "ArrowDown" ? 1 : -1) + available.length) % available.length;
+      available[next]?.focus();
+    });
+    insertMenu.addEventListener("click", function (event) {
+      const item = event.target.closest('[role="menuitem"]');
+      if (!item || item.disabled) return;
+      const action = item.dataset.insertAction;
+      const body = $("note-body");
+      const selection = savedInsertSelection || captureEditorSelection(body);
+      closeEditorInsertMenu(false);
+      if (selection) restoreEditorSelection(body, selection);
+      body.focus({ preventScroll: true });
+      savedInsertSelection = null;
+      if (action === "heading") {
+        headingLevelControl.value = "h2";
+        applyRichFormat("heading", "h2");
+      } else if (action === "checklist") applyRichFormat("checklist");
+      else if (action === "divider") applyRichFormat("divider");
+      else if (action === "attachment") $("note-attach-button").click();
+    });
+    insertMenu.addEventListener("focusout", function (event) {
+      if (!insertMenu.contains(event.relatedTarget)) {
+        closeEditorInsertMenu(false);
+        if (!richEditorElement.contains(event.relatedTarget) && !formattingToolbar.contains(event.relatedTarget)) $("note-pane").classList.remove("is-writing");
+      }
+    });
+    document.addEventListener("click", function (event) {
+      if (!insertMenu.hidden && !insertMenu.contains(event.target) && !insertTrigger.contains(event.target)) closeEditorInsertMenu(false);
+    });
+    updateEditorToolbarViewport();
+    window.addEventListener("resize", updateEditorToolbarViewport);
+    window.visualViewport?.addEventListener("resize", updateEditorToolbarViewport);
+    window.visualViewport?.addEventListener("scroll", updateEditorToolbarViewport);
     for (const id of ["all-notes-button", "unfiled-notes-button"]) $(id).addEventListener("click", function () {
       state.noteSelectionNavigationRevision += 1;
       flushSave().finally(function () {
@@ -16683,6 +18623,28 @@
         renderAll();
         closeMobileNavigation();
       });
+    });
+    $("all-notes-button").addEventListener("dragover", function (event) {
+      if (folderOrderDrag && Array.from(event.dataTransfer?.types || []).includes("text/arbor-folder")) {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        this.classList.add("is-folder-root-drop");
+        return;
+      }
+      if (!updateNoteDropTarget(event, this, "all-notes", "")) this.classList.remove("is-note-drop-target");
+    });
+    $("all-notes-button").addEventListener("dragleave", function (event) {
+      if (!event.relatedTarget || !this.contains(event.relatedTarget)) this.classList.remove("is-folder-root-drop", "is-note-drop-target");
+    });
+    $("all-notes-button").addEventListener("drop", function (event) {
+      if (folderOrderDrag && Array.from(event.dataTransfer?.types || []).includes("text/arbor-folder")) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.classList.remove("is-folder-root-drop");
+        void completeFolderDrop("", event);
+        return;
+      }
+      if (!finishNoteDrop(event, "all-notes", "")) this.classList.remove("is-note-drop-target");
     });
     $("archive-notes-button").addEventListener("click", function () {
       state.noteSelectionNavigationRevision += 1;
@@ -16696,8 +18658,53 @@
         closeMobileNavigation();
       });
     });
+    $("archive-notes-button").addEventListener("dragover", function (event) {
+      if (!updateNoteDropTarget(event, this, "archive", "")) this.classList.remove("is-note-drop-target");
+    });
+    $("archive-notes-button").addEventListener("dragleave", function (event) {
+      if (!event.relatedTarget || !this.contains(event.relatedTarget)) this.classList.remove("is-note-drop-target");
+    });
+    $("archive-notes-button").addEventListener("drop", function (event) {
+      if (!finishNoteDrop(event, "archive", "")) this.classList.remove("is-note-drop-target");
+    });
     $("new-folder-button").addEventListener("click", function (event) {
       createFolder(undefined, { fromKeyboard: event.detail === 0 });
+    });
+    $("note-selection-enter").addEventListener("click", function () {
+      if (noteSelection.snapshot().active) exitNoteSelection(true);
+      else enterNoteSelection();
+    });
+    $("note-selection-action-move").addEventListener("click", function () {
+      openSelectedMovePicker(this);
+    });
+    $("note-selection-action-new-folder").addEventListener("click", function () {
+      if (!state.noteSelectionBusy) createFolderWithSelectedNotes();
+    });
+    $("note-selection-action-archive").addEventListener("click", function () {
+      if (!state.noteSelectionBusy) confirmDeleteSelectedNotes();
+    });
+    $("note-selection-action-select-all").addEventListener("click", function () {
+      if (state.noteSelectionBusy) return;
+      noteSelection.selectAll();
+      announceNoteSelection(true);
+      renderNoteSelectionControls(orderedVisibleNotes());
+      applyListCursor();
+    });
+    $("note-selection-select-all-checkbox").addEventListener("change", function () {
+      if (state.noteSelectionBusy) return;
+      const visible = orderedVisibleNotes();
+      const scope = currentNoteSelectionScope(visible);
+      if (this.checked) {
+        if (!noteSelection.snapshot().active) noteSelection.enter(scope);
+        noteSelection.selectAll();
+        announceNoteSelection(true);
+      } else if (noteSelection.snapshot().active) {
+        noteSelection.clear();
+        announceNoteSelection();
+      }
+      state.noteSelectionSelectedIDs = new Set(noteSelection.snapshot().selectedIds);
+      renderNoteSelectionControls(visible);
+      applyListCursor();
     });
     $("context-select-note").addEventListener("click", function () {
       const name = state.actionMenuRecordName;
@@ -16708,12 +18715,13 @@
       closeNoteActions(true);
       if (state.noteSelectionBusy) return;
       noteSelection.selectAll();
+      announceNoteSelection(true);
       renderNoteSelectionControls(orderedVisibleNotes());
       applyListCursor();
     });
     $("note-selection-done").addEventListener("click", function () {
       closeNoteActions(true);
-      exitNoteSelection();
+      exitNoteSelection(true);
     });
     $("note-selection-new-folder").addEventListener("click", function () {
       closeNoteActions(true);
@@ -16726,7 +18734,7 @@
     // Sync can shrink the list and scroll a pressed row away from a stationary mouse.
     $("note-list").addEventListener("pointerdown", function (event) {
       const row = event.target.closest(".note-row");
-      if (row && event.pointerType === "mouse" && event.button === 0 && event.isTrusted) {
+      if (row && !event.target.closest(".note-row-favorite, .note-row-select-control") && event.pointerType === "mouse" && event.button === 0 && event.isTrusted) {
         row.setPointerCapture(event.pointerId);
       }
     });
@@ -16736,13 +18744,31 @@
         row.releasePointerCapture(event.pointerId);
       }
     });
+    document.addEventListener("drop", clearNoteDragPreview, true);
+    document.addEventListener("dragend", clearNoteDragPreview, true);
+    $("note-list").addEventListener("dragover", updateManualOrderDropTarget);
+    $("note-list").addEventListener("dragleave", function (event) {
+      if (!event.relatedTarget || !this.contains(event.relatedTarget)) clearManualDropIndicator();
+    });
+    $("note-list").addEventListener("drop", finishManualOrderDrop);
     $("note-list").addEventListener("keydown", function (event) {
+      if (state.preferences.noteSortOrder === "manual" && event.altKey && !event.shiftKey &&
+          (event.key === "ArrowUp" || event.key === "ArrowDown") && !isTypingTarget(event.target)) {
+        const card = event.target.closest(".note-row");
+        if (card) {
+          event.preventDefault();
+          event.stopPropagation();
+          moveManualNote(card.dataset.recordName, event.key === "ArrowUp" ? -1 : 1);
+          return;
+        }
+      }
       if (state.noteSelectionBusy || !noteSelection.snapshot().active || !event.shiftKey || isTypingTarget(event.target)) return;
       if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
       event.preventDefault();
       event.stopPropagation();
       moveListCursor(event.key === "ArrowDown" ? 1 : -1);
       noteSelection.extendTo(state.listCursor);
+      announceNoteSelection();
       renderNoteSelectionControls(orderedVisibleNotes());
       applyListCursor();
     });
@@ -16791,7 +18817,7 @@
       const path = state.selectedFolder;
       if (!path) return;
       const notes = state.notes.filter(function (note) {
-        return !isArchived(note.record) && (note.folderPath === path || note.folderPath.startsWith(path + "/"));
+        return !noteIsArchived(note) && (note.folderPath === path || note.folderPath.startsWith(path + "/"));
       });
       exportMarkdownNotes(notes, path);
     });
@@ -16904,6 +18930,22 @@
       closeNoteActions();
       if (recordName) openNote(recordName, { tabIntent: state.preferences.tabsEnabled ? "new" : "replace" });
     });
+    $("context-rename-note").addEventListener("click", function () {
+      const recordName = state.actionMenuRecordName;
+      const invoker = state.actionMenuInvoker;
+      closeNoteActions();
+      if (recordName) void renameNoteFromList(recordName, invoker);
+    });
+    $("context-move-note-earlier").addEventListener("click", function () {
+      const recordName = state.actionMenuRecordName;
+      closeNoteActions(true);
+      if (recordName) moveManualNote(recordName, -1);
+    });
+    $("context-move-note-later").addEventListener("click", function () {
+      const recordName = state.actionMenuRecordName;
+      closeNoteActions(true);
+      if (recordName) moveManualNote(recordName, 1);
+    });
     $("context-move-folder").addEventListener("pointerenter", function (event) {
       if (event.pointerType !== "touch") openFolderSubmenu(false);
     });
@@ -16980,10 +19022,10 @@
     });
     $("context-archive-note").addEventListener("click", function () {
       const recordName = state.actionMenuRecordName;
-      const note = state.notes.find(function (item) { return item.recordName === recordName; });
+      const note = allLibraryNotes().find(function (item) { return item.recordName === recordName; });
       closeNoteActions();
       if (!note) return;
-      if (isArchived(note.record)) restoreArchivedNote(recordName);
+      if (noteIsArchived(note)) restoreArchivedNote(recordName);
       else archiveCurrentNote(recordName);
     });
     window.addEventListener("resize", function () {
@@ -17015,7 +19057,7 @@
       noteVersionConfirmation = null;
       $("note-version-restore-status").textContent = "";
     });
-    $("note-title").addEventListener("input", function () { fitTitle(); syncDuplicateTitleHeading($("note-body"), this.value); scheduleSave(false); });
+    $("note-title").addEventListener("input", function () { fitTitle(); syncDuplicateTitleHeading($("note-body"), this.value); renderNoteLocation(); scheduleSave(false); });
     $("draft-review").addEventListener("click", function () {
       openSettings();
       $("settings-tab-account").click();
@@ -17070,6 +19112,11 @@
       if (state.dirty) flushSave().catch(function () {});
     });
     $("search-nav-button").addEventListener("click", function () { openSearch(this); });
+    $("note-move-folder-button").addEventListener("click", function () { openEditorMoveFolderPicker(this); });
+    $("note-location").addEventListener("click", function (event) {
+      const button = event.target.closest("button[data-location-kind]");
+      if (button) navigateNoteLocation(button.dataset.locationKind, button.dataset.locationPath || "");
+    });
     $("shared-note-dialog").addEventListener("close", () => { void loadAboutMembership(true); });
     $("settings-avatar-photo").addEventListener("error", () => showSidebarProfilePhoto(""));
     window.addEventListener("online", () => { if (accountPhotoSession()) void refreshAccountProfilePhoto(); });
@@ -17125,18 +19172,9 @@
     const searchResults = $("expanded-search-results");
     searchForm.addEventListener("submit", function (event) {
       event.preventDefault();
-      if (searchInput.hidden || !searchInput.value.trim()) openSearch($("search-open"));
+      if (!searchInput.value.trim()) openSearch();
       else openSearchResults(searchInput.value);
     });
-    searchInput.addEventListener("input", sizeSearchField);
-    searchForm.addEventListener("focusout", function () {
-      window.requestAnimationFrame(function () {
-        if (!searchDialog.open && !searchForm.contains(document.activeElement) && !searchInput.hidden) {
-          collapseSearchField({ restoreFocus: false });
-        }
-      });
-    });
-    document.fonts.ready.then(sizeSearchField);
     const searchPosition = new ResizeObserver(positionSearchResults);
     searchPosition.observe(frame);
     searchPosition.observe($("note-pane"));
@@ -17207,7 +19245,16 @@
       }
     });
     $("back-to-list-button").addEventListener("click", function () {
-      flushSave().finally(function () { frame.classList.remove("mobile-note-open", "mobile-editor-open"); });
+      const current = browserHistoryState();
+      if (current.arborNavigationSession !== state.browserNavigationSession || current.view !== "note") {
+        void prepareEditorNavigation().then(function (canLeave) {
+          if (canLeave) frame.classList.remove("mobile-note-open", "mobile-editor-open");
+        });
+        return;
+      }
+      void prepareEditorNavigation().then(function (canLeave) {
+        if (canLeave) window.history.back();
+      });
     });
     const toggleSidebar = function () { setSidebarCollapsed(!state.layout.sidebarCollapsed); };
     $("collapse-sidebar-button").addEventListener("click", toggleSidebar);
@@ -17245,9 +19292,17 @@
     $("settings-close").addEventListener("click", closeSettings);
     const shortcutHelpOpen = $("shortcut-help-open");
     if (shortcutHelpOpen) shortcutHelpOpen.addEventListener("click", openShortcutHelp);
+    $("shortcut-help-sidebar-open").addEventListener("click", openShortcutHelp);
+    $("shortcut-help").addEventListener("close", function () {
+      const invoker = shortcutHelpInvoker;
+      shortcutHelpInvoker = null;
+      if (invoker && invoker.isConnected && typeof invoker.focus === "function") invoker.focus({ preventScroll: true });
+    });
     $("shortcut-help-close").addEventListener("click", closeShortcutHelp);
     $("undo-action-button").addEventListener("click", function () { performHistoryCommand("undo"); });
     $("redo-action-button").addEventListener("click", function () { performHistoryCommand("redo"); });
+    $("undo-editor-button").addEventListener("click", function () { performHistoryCommand("undo"); });
+    $("redo-editor-button").addEventListener("click", function () { performHistoryCommand("redo"); });
     $("shortcut-help").addEventListener("cancel", function (event) {
       event.preventDefault();
       closeShortcutHelp();
@@ -17458,16 +19513,29 @@
         items[nextIndex].focus();
       });
     });
-    const noteSortOrder = $("note-sort-order");
-    if (noteSortOrder) noteSortOrder.addEventListener("change", function () {
-      const value = noteSorting.normalizeOrder(noteSortOrder.value);
+    function changeNoteSortOrder(rawValue, origin) {
+      const value = noteSorting.normalizeOrder(rawValue);
       if (state.preferences.noteSortOrder === value) return;
       const before = capturePreferences();
+      if (value === "manual") {
+        state.preferences.manualSortFallbackOrder = noteSorting.normalizeFallbackOrder(state.preferences.noteSortOrder);
+      } else {
+        state.preferences.manualSortFallbackOrder = value;
+      }
       state.preferences.noteSortOrder = value;
+      manualOrderSyncSignature = "";
       persistSettingsPreferences();
       syncSettingsControls();
       renderNotes();
-      recordPreferenceChange(before, "Change note list sorting", "settings-note-sort");
+      recordPreferenceChange(before, "Change note list sorting", origin);
+    }
+    const noteSortOrder = $("note-sort-order");
+    if (noteSortOrder) noteSortOrder.addEventListener("change", function () {
+      changeNoteSortOrder(noteSortOrder.value, "settings-note-sort");
+    });
+    const headerNoteSortOrder = $("note-sort-order-header");
+    if (headerNoteSortOrder) headerNoteSortOrder.addEventListener("change", function () {
+      changeNoteSortOrder(headerNoteSortOrder.value, "header-note-sort");
     });
     $("week-start").addEventListener("change", function (event) {
       const before = capturePreferences();
@@ -17577,9 +19645,31 @@
     const onThemeMedia = function () { if (appearanceTheme() === "system") applyAppearanceWithMotion(); };
     if (themeMedia.addEventListener) themeMedia.addEventListener("change", onThemeMedia);
     else if (themeMedia.addListener) themeMedia.addListener(onThemeMedia);
+    let editorContextPointerType = "";
+    $("note-page").addEventListener("pointerdown", function (event) {
+      editorContextPointerType = event.pointerType || "";
+    });
     $("note-page").addEventListener("contextmenu", function (event) {
+      const title = $("note-title");
+      const body = $("note-body");
+      const selection = window.getSelection();
+      const selectedInBody = Boolean(body && selection && !selection.isCollapsed &&
+        body.contains(selection.anchorNode) && body.contains(selection.focusNode));
+      const selectedInTitle = Boolean(title === event.target && title.selectionStart !== title.selectionEnd);
+      if (event.pointerType === "touch" || editorContextPointerType === "touch" || selectedInBody || selectedInTitle) return;
       event.preventDefault();
       if (state.selectedRecordName) openNoteContextMenu(state.selectedRecordName, event.clientX, event.clientY, document.activeElement);
+    });
+    $("note-page").addEventListener("keydown", function (event) {
+      if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+      const body = $("note-body");
+      const target = event.target;
+      if (!(body && (body === target || body.contains(target))) && target.id !== "note-title") return;
+      if (!state.selectedRecordName) return;
+      event.preventDefault();
+      const focusTarget = document.activeElement;
+      const bounds = focusTarget.getBoundingClientRect();
+      openNoteContextMenu(state.selectedRecordName, bounds.left, bounds.bottom, focusTarget);
     });
     $("folder-select").addEventListener("change", function () {
       const recordName = state.actionMenuRecordName; const folderPath = this.value; closeNoteActions();
@@ -17587,14 +19677,14 @@
     });
     $("archive-note-button").addEventListener("click", function () {
       const recordName = state.actionMenuRecordName;
-      const note = state.notes.find(function (item) { return item.recordName === recordName; });
+      const note = allLibraryNotes().find(function (item) { return item.recordName === recordName; });
       closeNoteActions();
       if (!note) return;
-      if (isArchived(note.record)) restoreArchivedNote(recordName);
+      if (noteIsArchived(note)) restoreArchivedNote(recordName);
       else archiveCurrentNote(recordName);
     });
     document.addEventListener("click", function (event) {
-      if (!event.target.closest(".note-action-menu") && !event.target.closest("#note-context-menu") && !event.target.closest("#note-folder-submenu") && !event.target.closest("#note-actions-button")) closeNoteActions();
+      if (!event.target.closest(".note-action-menu") && !event.target.closest("#note-context-menu") && !event.target.closest("#note-folder-submenu") && !event.target.closest("#note-actions-button") && !event.target.closest("#note-move-folder-button")) closeNoteActions();
     });
     document.addEventListener("keydown", handleShortcut);
   }
@@ -17676,14 +19766,25 @@
     if (captureDraft?.owner && (event.key === null || event.key === "arbor.web.account-id") &&
         (!event.newValue || event.newValue !== state.connectionUserID)) clearCapture();
   });
-  window.addEventListener("focus", discoverPrivateRichNotes);
+  window.addEventListener("focus", function () {
+    void discoverPrivateRichNotes();
+    void refreshManualOrders(true);
+    void refreshManualFolderOrders(true);
+  });
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") void discoverPrivateRichNotes();
+    if (document.visibilityState === "visible") {
+      void discoverPrivateRichNotes();
+      void refreshManualOrders(true);
+      void refreshManualFolderOrders(true);
+    }
   });
   window.addEventListener("online", function () {
-    if (!richLibrary?.current()) return;
-    void discoverPrivateRichNotes();
-    void richLibrary.retry();
+    void refreshManualOrders(true);
+    void refreshManualFolderOrders(true);
+    if (richLibrary?.current()) {
+      void discoverPrivateRichNotes();
+      void richLibrary.retry();
+    }
   });
   window.addEventListener("online", retryVisibleCapture);
   function retryVisibleCapture() {
@@ -18052,7 +20153,7 @@
         bodyAvailable: bodyAvailable && !bodyHasUnsavedChanges,
         createdAt: note.createdAt,
         modifiedAt: note.modifiedAt,
-        archived: isArchived(note.record),
+        archived: noteIsArchived(note),
         path: note.path
       };
     });

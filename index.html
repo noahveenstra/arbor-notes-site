@@ -220,11 +220,10 @@
   </main>
   <div class="app-frame app-shell" id="app-frame" hidden>
     <form class="workspace-search" id="search-form" role="search" aria-label="Notes">
-      <button class="workspace-search-button" id="search-open" type="submit" aria-label="Search library" aria-controls="global-search-input" aria-expanded="false">
+      <button class="workspace-search-button" id="search-open" type="submit" aria-label="Search library" aria-controls="global-search-input">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m15.4 15.4 4.6 4.6"></path></svg>
       </button>
-      <input id="global-search-input" type="text" aria-label="Search all notes" placeholder="Search…" inputmode="search" enterkeyhint="search" autocomplete="off" aria-haspopup="dialog" aria-controls="search-dialog" hidden>
-      <span class="workspace-search-measure" id="search-measure" aria-hidden="true"></span>
+      <input id="global-search-input" type="text" aria-label="Search all notes" placeholder="Search…" inputmode="search" enterkeyhint="search" autocomplete="off" aria-haspopup="dialog" aria-controls="search-dialog">
     </form>
     <button class="mobile-sidebar-scrim" id="mobile-sidebar-scrim" type="button" aria-label="Close navigation" aria-hidden="true" tabindex="-1" inert></button>
     <aside class="sidebar" id="sidebar" aria-label="Arbor navigation">
@@ -243,7 +242,7 @@
           <img src="./icons/folder-stroke.svg" alt="">
           <span>Unfiled</span>
         </button>
-        <button class="all-notes-link search-nav-button nav-row" id="search-nav-button" type="button" aria-label="Search notes" title="Search">
+        <button class="all-notes-link search-nav-button nav-row" id="search-nav-button" type="button" aria-label="Search notes" data-shortcut-tooltip data-tooltip-label="Search" data-tooltip-shortcut-id="focus-search">
           <svg class="search-nav-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.7" cy="8.7" r="5.7"></circle><path d="m13 13 4 4"></path></svg>
           <span>Search</span>
         </button>
@@ -254,7 +253,7 @@
         </button>
         <div class="section-label-row folders-heading">
           <span>Folders</span>
-          <button id="new-folder-button" type="button" aria-label="Create folder" title="Create folder" aria-haspopup="dialog">
+          <button id="new-folder-button" type="button" aria-label="Create folder" data-shortcut-tooltip data-tooltip-label="Create folder" data-tooltip-shortcut-id="new-folder" aria-haspopup="dialog">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg><span>New</span>
           </button>
         </div>
@@ -262,8 +261,12 @@
       </div>
 
       <div class="sidebar-bottom">
-        <button class="all-notes-link archive-notes nav-row" id="archive-notes-button" type="button" aria-label="Archive" title="Archive">
+        <button class="all-notes-link archive-notes nav-row" id="archive-notes-button" type="button" aria-label="Archive" data-shortcut-tooltip data-tooltip-label="Archive" data-tooltip-shortcut-id="archive-note">
           <svg viewBox="3 3 18 18" aria-hidden="true"><path d="M4 6h16M6 6l1.4 14h9.2L18 6M9 6V4h6v2"/></svg>
+        </button>
+        <button class="all-notes-link nav-row shortcut-help-sidebar-entry" id="shortcut-help-sidebar-open" type="button" aria-label="Keyboard shortcuts" title="Keyboard shortcuts">
+          <svg class="search-nav-icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="4" width="15" height="12" rx="2"/><path d="M5.5 7h1m2 0h1m2 0h1m2 0h1M5.5 10h1m2 0h1m2 0h1m2 0h1M6 13h8"/></svg>
+          <span>Keyboard shortcuts</span>
         </button>
         <div id="storage-meter" role="img" tabindex="0" aria-label="Note and attachment storage usage unavailable" title="Note and attachment storage usage unavailable">
           <svg viewBox="1.5 1.5 37 37" aria-hidden="true">
@@ -271,7 +274,7 @@
             <circle class="storage-progress" cx="20" cy="20" r="17" pathLength="100" />
           </svg><span>–</span>
         </div>
-        <button class="settings-link" id="settings-open" type="button" aria-label="Settings" title="Settings">
+        <button class="settings-link" id="settings-open" type="button" aria-label="Settings" data-shortcut-tooltip data-tooltip-label="Settings" data-tooltip-shortcut-id="settings">
           <span class="settings-avatar" aria-hidden="true">
             <svg id="settings-avatar-fallback" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>
             <img id="settings-avatar-photo" alt="" hidden>
@@ -293,14 +296,37 @@
           <h1 id="list-heading">All Notes</h1>
           <span class="demo-badge" id="demo-badge" hidden>Sample data · resets on reload</span>
           <span class="note-count list-total" id="note-count">0</span>
-          <button class="list-create-note-button" id="new-note-button" type="button" aria-label="New note" title="New note">
+          <label class="note-sort-control" id="note-sort-control">
+            <span class="sr-only">Sort notes</span>
+            <select id="note-sort-order-header" aria-label="Sort notes">
+              <option value="manual">Manual</option>
+              <option value="created-newest">Created · newest</option>
+              <option value="created-oldest">Created · oldest</option>
+              <option value="modified-newest">Modified · newest</option>
+              <option value="modified-oldest">Modified · oldest</option>
+              <option value="title-ascending">Title · A–Z</option>
+              <option value="title-descending">Title · Z–A</option>
+            </select>
+          </label>
+          <label class="note-selection-select-all-control" id="note-selection-select-all-control" hidden>
+            <input id="note-selection-select-all-checkbox" type="checkbox" aria-label="Select all notes" aria-checked="false">
+            <span class="sr-only">Select all notes</span>
+          </label>
+          <button class="note-selection-enter" id="note-selection-enter" type="button" aria-pressed="false">Select</button>
+          <button class="list-create-note-button" id="new-note-button" type="button" aria-label="New note" data-shortcut-tooltip data-tooltip-label="New note" data-tooltip-shortcut-id="new-note">
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v14M3 10h14"></path></svg>
           </button>
         </div>
       </header>
       <p class="sr-only" id="note-selection-result" role="status" aria-live="polite"></p>
       <div id="folder-proposals" class="folder-proposals" aria-label="Folder suggestions" hidden></div>
-      <div class="note-list" id="note-list" role="listbox" aria-label="Notes"></div>
+      <div class="note-selection-actions" id="note-selection-actions" role="toolbar" aria-label="Actions for selected notes" hidden>
+        <button id="note-selection-action-move" type="button">Move to Folder</button>
+        <button id="note-selection-action-new-folder" type="button">New Folder with Selection</button>
+        <button id="note-selection-action-archive" type="button">Move to Archive</button>
+        <button id="note-selection-action-select-all" type="button">Select All</button>
+      </div>
+      <div class="note-list" id="note-list" role="group" aria-label="Notes"></div>
       <div class="list-message list-empty" id="list-message" role="status" aria-live="polite" hidden><span id="list-message-text"></span><button class="list-message-retry" id="list-message-retry" type="button" hidden>Try again</button></div>
     </section>
     <div class="pane-resizer list-resizer" id="list-resizer" role="separator" aria-controls="list-panel" aria-description="Use the arrow keys to resize. Double-click or press Enter to reset." aria-orientation="vertical" aria-label="Resize note list" aria-valuemin="240" aria-valuemax="620" aria-valuenow="340" tabindex="0"></div>
@@ -343,12 +369,17 @@
 
       <div class="note-workspace editor-view" id="note-workspace" hidden>
         <header class="editor-header">
-          <button class="back-button back-to-list" id="back-to-list-button" type="button" aria-label="Back to notes">‹</button>
+          <button class="back-button back-to-list" id="back-to-list-button" type="button" aria-label="Back to notes">‹ Notes</button>
           <button class="arbors-beta-return" id="arbors-beta-return" type="button" hidden>Return to Arbor</button>
           <div class="editor-date" id="modified-at" tabindex="0" aria-label="Note dates" title="Hover to show creation date"></div>
           <input id="note-attachment-picker" type="file" multiple hidden>
+          <div class="editor-history-actions" role="group" aria-label="Note history">
+            <button class="editor-history-button" id="undo-editor-button" type="button" data-shortcut-tooltip data-tooltip-label="Undo" data-tooltip-shortcut-id="undo" aria-label="Undo" disabled>Undo</button>
+            <button class="editor-history-button" id="redo-editor-button" type="button" data-shortcut-tooltip data-tooltip-label="Redo" data-tooltip-shortcut-id="redo" aria-label="Redo" disabled>Redo</button>
+          </div>
           <div class="note-header-actions">
-            <button class="note-actions-button" id="note-attach-button" type="button" aria-label="Attach files" title="Attach files" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 13.5 15.5 6a2.1 2.1 0 0 1 3 3l-8.3 8.3a3.7 3.7 0 0 1-5.2-5.2l9-9"/></svg></button>
+            <button class="note-actions-button" id="note-attach-button" type="button" aria-label="Attach files" title="Attach files" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 13.5 15.5 6a2.1 2.1 0 0 1 3 3l-8.3 8.3a3.7 3.7 0 0 1-5.2-5.2l9-9"/></svg><span>Attach</span></button>
+            <button class="note-actions-button" id="note-move-folder-button" type="button" aria-label="Move to folder" title="Move to folder" aria-haspopup="menu" aria-controls="note-folder-submenu" aria-expanded="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5h6l1.8 2h9.2v8.8a1.7 1.7 0 0 1-1.7 1.7H5.2a1.7 1.7 0 0 1-1.7-1.7z"></path><path d="M7 13h10m-4-4 4 4-4 4"></path></svg></button>
             <button class="note-actions-button" id="note-actions-button" type="button" aria-label="About this note" title="About this note" aria-controls="about-note-panel" aria-expanded="false"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.75" y="2.75" width="14.5" height="14.5" rx="2.25"></rect><rect x="12" y="4.5" width="3.4" height="11" rx="1.2" fill="currentColor" stroke="none"></rect></svg></button>
           </div>
         </header>
@@ -359,8 +390,10 @@
               <button type="button" id="draft-review" hidden>Review edit</button>
               <button type="button" id="draft-discard">Discard</button>
             </div>
+            <nav class="note-location" id="note-location" aria-label="Note location" hidden></nav>
             <textarea class="note-title" id="note-title" rows="1" maxlength="180" aria-label="Note title" placeholder="Untitled"></textarea>
             <div id="shared-attachment-files" role="group" aria-label="Shared attachments" hidden></div>
+            <div class="note-attachment-drop-feedback" id="note-attachment-drop-feedback" role="status" aria-live="polite" hidden>Drop files to attach</div>
             <div id="rich-editor"></div>
             <div class="filing-actions" id="editor-filing-result" aria-live="polite" hidden></div>
             <div id="shared-note-cursors" class="shared-note-cursors" aria-hidden="true"></div>
@@ -371,14 +404,30 @@
           </article>
         </div>
         <div class="editor-formatting-tools" id="editor-formatting-tools" role="toolbar" aria-label="Text formatting">
-          <button type="button" data-rich-format="bold" aria-label="Bold selected text" title="Bold (⌘B)"><strong>B</strong></button>
-          <button type="button" data-rich-format="italic" aria-label="Italicize selected text" title="Italic (⌘I)"><em>I</em></button>
-          <button type="button" data-rich-format="code" aria-label="Format selected text as code" title="Code"><code>&lt;/&gt;</code></button>
-          <button type="button" data-rich-format="strikeThrough" aria-label="Strikethrough selected text" title="Strikethrough"><s>S</s></button>
+          <button type="button" data-rich-format="bold" data-shortcut-tooltip data-tooltip-label="Bold" data-tooltip-apple-keys="Meta+B" data-tooltip-other-keys="Control+B" data-tooltip-apple-display="⌘B" data-tooltip-other-display="Ctrl+B" aria-label="Bold selected text" aria-keyshortcuts="Meta+B"><strong>B</strong></button>
+          <button type="button" data-rich-format="italic" data-shortcut-tooltip data-tooltip-label="Italic" data-tooltip-apple-keys="Meta+I" data-tooltip-other-keys="Control+I" data-tooltip-apple-display="⌘I" data-tooltip-other-display="Ctrl+I" aria-label="Italicize selected text" aria-keyshortcuts="Meta+I"><em>I</em></button>
+          <button type="button" data-rich-format="code" data-shortcut-tooltip data-tooltip-label="Code" aria-label="Format selected text as code"><code>&lt;/&gt;</code></button>
+          <button type="button" data-rich-format="strikeThrough" data-shortcut-tooltip data-tooltip-label="Strikethrough" aria-label="Strikethrough"><s>S</s></button>
+          <select class="editor-heading-level" id="editor-heading-level" aria-label="Heading level">
+            <option value="p">Text</option>
+            <option value="h1">Heading 1</option>
+            <option value="h2">Heading 2</option>
+            <option value="h3">Heading 3</option>
+            <option value="h4">Heading 4</option>
+            <option value="h5">Heading 5</option>
+            <option value="h6">Heading 6</option>
+          </select>
           <span class="format-divider" aria-hidden="true"></span>
-          <button type="button" data-rich-format="insertUnorderedList" aria-label="Bulleted list" title="Bulleted list">•</button>
-          <button type="button" data-rich-format="insertOrderedList" aria-label="Numbered list" title="Numbered list">1.</button>
-          <button type="button" data-rich-format="checklist" aria-label="Checklist" title="Checklist">☑</button>
+          <button type="button" data-rich-format="insertUnorderedList" data-shortcut-tooltip data-tooltip-label="Bulleted list" aria-label="Bulleted list">•</button>
+          <button type="button" data-rich-format="insertOrderedList" data-shortcut-tooltip data-tooltip-label="Numbered list" aria-label="Numbered list">1.</button>
+          <button type="button" data-rich-format="checklist" data-shortcut-tooltip data-tooltip-label="Checklist" aria-label="Checklist">☑</button>
+          <button class="editor-insert-trigger" id="editor-insert-trigger" type="button" aria-label="Insert block" aria-haspopup="menu" aria-controls="editor-insert-menu" aria-expanded="false">+</button>
+        </div>
+        <div class="editor-insert-menu" id="editor-insert-menu" role="menu" aria-label="Insert block" aria-hidden="true" hidden inert>
+          <button type="button" role="menuitem" tabindex="-1" data-insert-action="heading">Heading</button>
+          <button type="button" role="menuitem" tabindex="-1" data-insert-action="checklist">Checklist</button>
+          <button type="button" role="menuitem" tabindex="-1" data-insert-action="divider">Divider</button>
+          <button type="button" role="menuitem" tabindex="-1" data-insert-action="attachment">Attachment</button>
         </div>
       </div>
       </div>
@@ -474,18 +523,23 @@
           <span>Open Note</span>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 5h6v6M19 5 9 15"></path></svg>
         </button>
+        <button class="context-menu-item" id="context-rename-note" type="button" role="menuitem" tabindex="-1">Rename Note</button>
       </div>
       <div class="note-context-group" role="group">
         <button class="context-menu-item" id="context-move-folder" type="button" role="menuitem" tabindex="-1" aria-haspopup="menu" aria-controls="note-folder-submenu" aria-expanded="false">
           <span>Move to Folder</span>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg>
         </button>
-        <button class="context-menu-item" id="context-archive-note" type="button" role="menuitem" tabindex="-1" aria-label="Move note to Archive">
+        <button class="context-menu-item" id="context-archive-note" type="button" role="menuitem" tabindex="-1">
           <span>Move to Archive</span>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"></path></svg>
         </button>
         <button class="context-menu-item" id="note-selection-new-folder" type="button" role="menuitem" tabindex="-1" hidden>New Folder with Selection</button>
         <button class="context-menu-item" id="note-selection-delete" type="button" role="menuitem" tabindex="-1" hidden>Move to Archive</button>
+      </div>
+      <div class="note-context-group" id="note-manual-order-menu" role="group">
+        <button class="context-menu-item" id="context-move-note-earlier" type="button" role="menuitem" tabindex="-1" hidden><span>Move Earlier</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-7 7 7-7 7 7"></path></svg></button>
+        <button class="context-menu-item" id="context-move-note-later" type="button" role="menuitem" tabindex="-1" hidden><span>Move Later</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14m7-7-7 7-7-7"></path></svg></button>
       </div>
       <div class="note-context-group" role="group">
         <button class="context-menu-item" id="context-select-note" type="button" role="menuitem" tabindex="-1">Select</button>
@@ -563,6 +617,18 @@
       <div class="folder-create-actions">
         <button class="folder-dialog-cancel" id="folder-create-cancel" type="button">Cancel</button>
         <button class="dialog-submit" id="folder-create-submit" type="submit">Create Folder</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog class="folder-dialog folder-create-dialog" id="note-rename-dialog" aria-labelledby="note-rename-title">
+    <form id="note-rename-form">
+      <h2 id="note-rename-title">Rename Note</h2>
+      <label for="note-rename-name">Note title</label>
+      <input id="note-rename-name" type="text" maxlength="180" autocomplete="off" enterkeyhint="done" aria-label="Rename note" aria-describedby="note-rename-error">
+      <p class="folder-create-error" id="note-rename-error" role="alert"></p>
+      <div class="folder-create-actions">
+        <button class="folder-dialog-cancel" id="note-rename-cancel" type="button">Cancel</button>
+        <button class="dialog-submit" id="note-rename-submit" type="submit">Rename Note</button>
       </div>
     </form>
   </dialog>
@@ -696,9 +762,10 @@
           <div class="settings-group">
             <h3>Note list</h3>
             <div class="settings-card">
-              <div class="settings-setting-row" data-setting-label="Sort notes by" data-setting-search="sort order created creation date modified last edited title alphabetical newest oldest">
-                <div class="settings-setting-copy"><label for="note-sort-order">Sort notes by</label><small>Applies to All Notes, folders, and Archive.</small></div>
+              <div class="settings-setting-row" data-setting-label="Sort notes by" data-setting-search="sort order manual created creation date modified last edited title alphabetical newest oldest">
+                <div class="settings-setting-copy"><label for="note-sort-order">Sort notes by</label><small>Manual order syncs across this iCloud account. New notes appear at the top of their folder. Drag to reorder, or press Option+↑/↓ (Alt+↑/↓ on other keyboards).</small></div>
                 <select id="note-sort-order" aria-label="Sort notes by">
+                  <option value="manual">Manual</option>
                   <option value="created-newest">Created · newest first</option>
                   <option value="created-oldest">Created · oldest first</option>
                   <option value="modified-newest">Last modified · newest first</option>
@@ -1049,7 +1116,7 @@
               <div class="settings-shortcut-rows" id="settings-shortcut-rows" aria-live="polite"></div>
             </div>
             <p class="settings-description settings-shortcut-note" id="settings-shortcut-status" role="status">Sign in to sync shortcuts with your Apple Account.</p>
-            <div class="settings-actions settings-shortcut-footer"><button id="shortcut-help-open" type="button">Keyboard shortcut guide</button><button id="settings-shortcut-reset" type="button">Reset to defaults</button></div>
+            <div class="settings-actions settings-shortcut-footer"><button id="shortcut-help-open" type="button" data-shortcut-tooltip data-tooltip-label="Keyboard shortcuts" data-tooltip-shortcut-id="help">Keyboard shortcut guide</button><button id="settings-shortcut-reset" type="button">Reset to defaults</button></div>
             <p class="settings-description settings-shortcut-note">Only Arbor commands appear here. Browser and system shortcuts stay under their control.</p>
           </div>
         </section>

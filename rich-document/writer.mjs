@@ -2299,6 +2299,7 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
       path,
       folder: (path || "").split("/").slice(0, -1).join("/"),
       archived: fields.archivedAt?.value != null || /^Archive\//iu.test(path || ""),
+      archivedAt: fields.archivedAt?.value ?? null,
       shared: Boolean(record.share || record.parent || record.shareInfo),
       revision: record.recordChangeTag,
       format: "arbor.rich-text",
@@ -2371,6 +2372,9 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
         revision: checked.revision,
         folder: path.slice(0, Math.max(0, path.lastIndexOf("/"))),
         hasLocation: fields.relativePath?.value != null,
+        archived: checked.archived,
+        archivedAt: checked.archivedAt,
+        shared: checked.shared,
         created: checked.created,
         modified: checked.modified
       });
@@ -2397,6 +2401,32 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
     if (!reply || reply.serverErrorCode || reply.recordName !== name || reply.recordType !== type || !reply.recordChangeTag || reply.recordChangeTag === revision) throw changedError();
     const saved = await read(id);
     if (saved?.revision !== reply.recordChangeTag || saved.path !== path || !sameBytes(saved.body, current.body)) throw changedError(saved);
+    return saved;
+  }
+  async function setArchived(id, revision, archived, archivedAt, canWrite, validate2 = async () => true) {
+    const name = recordName(id);
+    const current = await read(id);
+    const nextArchived = Boolean(archived);
+    const validTime = Number.isSafeInteger(archivedAt) && Number.isFinite(new Date(archivedAt).getTime());
+    if (!revision || current?.revision !== revision || current.shared || current.archived === nextArchived ||
+        nextArchived && !validTime || !canWrite()) throw changedError(current);
+    if (!await validate2() || !canWrite()) throw changedError(current);
+    const path = !nextArchived && /^Archive\//iu.test(current.path || "")
+      ? current.path.replace(/^Archive\//iu, "")
+      : current.path;
+    const fields = { archivedAt: field("TIMESTAMP", nextArchived ? archivedAt : null) };
+    if (path !== current.path) fields.relativePath = field("STRING", path);
+    checkSession();
+    const result = await client.modifyRecords([{ operationType: "update", record: {
+      recordName: name,
+      recordType: type,
+      recordChangeTag: revision,
+      fields
+    } }], richDocumentZone, true);
+    const reply = result.records?.[0];
+    if (!reply || reply.serverErrorCode || reply.recordName !== name || reply.recordType !== type || !reply.recordChangeTag || reply.recordChangeTag === revision) throw changedError();
+    const saved = await read(id);
+    if (saved?.revision !== reply.recordChangeTag || saved.archived !== nextArchived || saved.path !== path || !sameBytes(saved.body, current.body)) throw changedError(saved);
     return saved;
   }
   async function write(id, opened, bytes, folder, dates = {}) {
@@ -2472,6 +2502,7 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
     read,
     changes,
     moveFolder,
+    setArchived,
     create: (id, bytes, folder, dates) => write(id, null, bytes, folder, dates),
     save: (opened, bytes, dates) => write(opened.id, opened, bytes, void 0, dates)
   };

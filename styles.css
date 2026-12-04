@@ -490,6 +490,9 @@ button { color: inherit; }
 .note-card-detail { display: flex; align-items: baseline; gap: 6px; min-width: 0; color: var(--secondary-label); font-size: 12px; line-height: 1.4; }
 .note-card-date { flex: 0 0 auto; color: var(--label); font-weight: 520; }
 .note-card-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-drag-preview { position: fixed; z-index: 2147483647; top: 0; left: -10000px; display: flex; box-sizing: border-box; width: 280px; max-width: calc(100vw - 24px); min-height: 52px; align-items: center; gap: 10px; overflow: hidden; padding: 10px 12px; border: 1px solid var(--separator); border-radius: 12px; color: var(--label); background: var(--surface-editor); box-shadow: 0 9px 24px rgb(0 0 0 / .22); pointer-events: none; font: 500 14px/1.35 var(--font-sans); }
+.note-drag-preview-title { min-width: 0; flex: 1 1 auto; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.note-drag-preview-count { flex: 0 0 auto; padding: 4px 7px; border-radius: 999px; color: var(--secondary-label); background: var(--surface-control); font-size: 12px; font-weight: 650; line-height: 1; white-space: nowrap; }
 .note-card-folder { display: flex; align-items: center; gap: 6px; margin-top: 8px; color: var(--secondary-label); font: 11px/1.25 var(--font-mono); }
 .note-card-folder svg { width: 14px; height: 12px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.35; }
 .card-star { position: absolute; top: 9px; right: 9px; color: var(--action-pin); font-size: 11px; }

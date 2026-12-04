@@ -13,9 +13,17 @@ export function remapTextSelection(saved, before, after) {
 const marksByTag = { B: "bold", STRONG: "bold", I: "italic", EM: "italic",
   U: "underline", S: "strike", STRIKE: "strike", DEL: "strike", CODE: "code" };
 const containers = /^(P|DIV|H[1-6]|PRE|BLOCKQUOTE|UL|OL)$/;
+const dividerMarker = "────────────";
 
 export function editableDocument(body, document, safeHref, textOf) {
   renderBody(body, document, safeHref);
+  Array.from(body.children).forEach(node => {
+    if (node.tagName === "P" && node.textContent === dividerMarker) {
+      node.dataset.arborDivider = "true";
+      node.setAttribute("role", "separator");
+      node.setAttribute("aria-label", "Divider");
+    }
+  });
   const original = new WeakMap();
   const attachmentLabels = new Map(Array.from(body.querySelectorAll("[data-attachment-id]"), node => [node.dataset.attachmentId, node.textContent]));
   Array.from(body.children).forEach((node, index) => {

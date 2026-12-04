@@ -1,6 +1,14 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.17";
+export const WEB_VERSION = "0.1.18";
 export const releaseNotes = [
+  {
+    version: "0.1.18", date: "2026-12-04",
+    New: ["Search and sort your notes, reorder notes and folders, and move a multi-selection with Undo.",
+      "Use the formatting toolbar, quick insert, and Attach controls to work with notes. Open note and folder menus with visible buttons, keyboard shortcuts, or touch gestures.",
+      "Use note breadcrumbs and Back/Forward navigation, and find the keyboard shortcut guide from the sidebar."],
+    Improved: ["Manual note order syncs per folder to your iCloud devices. Shared rich notes can be filed in your own folders.",
+      "Selection, reorder, and move actions have keyboard access, visible focus, and screen-reader status announcements."]
+  },
   {
     version: "0.1.17", date: "2026-12-04",
     New: ["Unfiled suggests folders for notes that belong together. Review the notes, change the folder name or selection, and choose Create Folder or Ignore. You can undo a confirmed move.",

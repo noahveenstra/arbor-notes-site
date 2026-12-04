@@ -2,10 +2,15 @@
   "use strict";
 
   const DEFAULT_ORDER = "created-newest";
-  const ORDERS = new Set(["created-newest", "created-oldest", "modified-newest", "modified-oldest", "title-ascending", "title-descending"]);
+  const ORDERS = new Set(["created-newest", "created-oldest", "modified-newest", "modified-oldest", "title-ascending", "title-descending", "manual"]);
 
   function normalizeOrder(value) {
     return ORDERS.has(value) ? value : DEFAULT_ORDER;
+  }
+
+  function normalizeFallbackOrder(value) {
+    const order = normalizeOrder(value);
+    return order === "manual" ? DEFAULT_ORDER : order;
   }
 
   function dateFieldFor(value) {
@@ -75,8 +80,43 @@
     return stableRecordNameCompare(left, right);
   }
 
-  function sortNotes(notes, value) {
+  function sortManualNotes(notes, manualState) {
+    const items = Array.from(notes || []);
+    const fallbackOrder = normalizeFallbackOrder(manualState?.fallbackOrder);
+    const fallback = sortNotes(items, fallbackOrder);
+    const fallbackPosition = new Map(fallback.map((note, index) => [note.recordName, index]));
+    const orders = manualState?.orders instanceof Map ? manualState.orders : new Map();
+    const positions = new Map(Array.from(orders, ([folderId, order]) => [folderId,
+      new Map((Array.isArray(order) ? order : []).map((id, index) => [id, index]))]));
+    const folderFor = typeof manualState?.folderFor === "function"
+      ? manualState.folderFor
+      : note => ({ id: note.folderPath || "", path: note.folderPath || "" });
+    const folder = note => {
+      const value = folderFor(note);
+      return value && typeof value === "object" ? { id: String(value.id || ""), path: String(value.path || "") } :
+        { id: String(value || ""), path: String(value || "") };
+    };
+    return items.sort((left, right) => {
+      const a = folder(left), b = folder(right);
+      const sameFolder = a.id === b.id && a.path === b.path;
+      if (!sameFolder) {
+        const pathOrder = a.path.localeCompare(b.path, undefined, { numeric: true, sensitivity: "base" });
+        if (pathOrder) return pathOrder;
+      } else {
+        const map = positions.get(a.id);
+        const aPosition = map?.get(left.recordName), bPosition = map?.get(right.recordName);
+        if (aPosition !== undefined && bPosition !== undefined && aPosition !== bPosition) return aPosition - bPosition;
+        if (aPosition === undefined && bPosition !== undefined) return -1;
+        if (aPosition !== undefined && bPosition === undefined) return 1;
+      }
+      return (fallbackPosition.get(left.recordName) ?? Number.MAX_SAFE_INTEGER) -
+        (fallbackPosition.get(right.recordName) ?? Number.MAX_SAFE_INTEGER);
+    });
+  }
+
+  function sortNotes(notes, value, manualState) {
     const order = normalizeOrder(value);
+    if (order === "manual") return sortManualNotes(notes, manualState);
     return Array.from(notes || []).sort(function (left, right) { return compareNotes(left, right, order); });
   }
 
@@ -84,6 +124,7 @@
     defaultOrder: DEFAULT_ORDER,
     isOrder: function (value) { return ORDERS.has(value); },
     normalizeOrder,
+    normalizeFallbackOrder,
     normalizeWeekStart,
     createDateGrouper,
     dateFieldFor: dateFieldFor,

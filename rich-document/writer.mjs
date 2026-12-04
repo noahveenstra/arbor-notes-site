@@ -1669,6 +1669,7 @@ function cloudKitAssetURL(input) {
 // ../../website/app/cloudkit-encrypted-web-services.mjs
 var CLOUDKIT_WEB_SERVICES = "https://api.apple-cloudkit.com/database/1";
 var CLOUDKIT_API_HOST = "api.apple-cloudkit.com";
+var CLOUDKIT_ASSET_UPLOAD_RELAY_URL = "https://arbor-icloud-asset-relay.noahveenstra.workers.dev/upload";
 var CLOUDKIT_SESSION_MAX_AGE_SECONDS = 14 * 24 * 60 * 60;
 var CLOUDKIT_SESSION_STORAGE_PREFIX = "arbor.cloudkit.session.v1.";
 function deferred() {
@@ -1940,7 +1941,7 @@ function cloudKitError(message, payload, { operation = null, httpStatus = null }
   return error;
 }
 var CloudKitEncryptedWebServices = class {
-  constructor({ containerIdentifier: containerIdentifier2, environment, apiToken, authTokenStore, databaseScope = "private", fetchImpl = globalThis.fetch }) {
+  constructor({ containerIdentifier: containerIdentifier2, environment, apiToken, authTokenStore, databaseScope = "private", fetchImpl = globalThis.fetch, assetUploadRelayURL = CLOUDKIT_ASSET_UPLOAD_RELAY_URL }) {
     if (!containerIdentifier2 || !environment || !apiToken) throw new TypeError("CloudKit configuration is incomplete.");
     if (!authTokenStore || typeof authTokenStore.getToken !== "function" || typeof authTokenStore.putToken !== "function") {
       throw new TypeError("An authentication token store is required.");
@@ -1953,6 +1954,7 @@ var CloudKitEncryptedWebServices = class {
     this.apiToken = apiToken;
     this.authTokenStore = authTokenStore;
     this.fetchImpl = fetchImpl;
+    this.assetUploadRelayURL = assetUploadRelayURL;
     this.pending = Promise.resolve();
   }
   createEncryptedStringRecord(recordType, recordName2, fieldName, value, zoneID) {
@@ -2064,27 +2066,31 @@ var CloudKitEncryptedWebServices = class {
     if (typeof uploadURL !== "string" || !uploadURL || !(data instanceof Blob || data instanceof ArrayBuffer || ArrayBuffer.isView(data))) {
       throw new TypeError("An asset upload URL and file data are required.");
     }
+    const appleUploadURL = cloudKitAssetURL(uploadURL);
     const bytes = data instanceof Blob ? data.slice() : data;
-    const uploadHost = new URL(uploadURL).hostname;
+    const uploadHost = appleUploadURL.hostname;
+    const relayURL = new URL(this.assetUploadRelayURL);
+    if (relayURL.protocol !== "https:") throw new TypeError("The CloudKit asset upload relay must use HTTPS.");
     const request = {
       method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "X-Arbor-Upload-URL": appleUploadURL.href
+      },
       body: bytes,
       credentials: "omit",
       referrerPolicy: "no-referrer"
     };
     let response;
     try {
-      response = await this.fetchImpl(uploadURL, request);
+      response = await this.fetchImpl(relayURL.href, request);
     } catch (error) {
-      console.warn("CloudKit asset upload failed before receiving a response.", {
-        host: uploadHost,
+      console.warn("CloudKit asset relay failed before receiving a response.", {
+        assetHost: uploadHost,
+        relayHost: relayURL.hostname,
         errorName: typeof error?.name === "string" ? error.name : "Error"
       });
       throw cloudKitError("Couldn\u2019t upload the sharing snapshot to iCloud.", { serverErrorCode: "NETWORK_ERROR" }, { operation: "assets/transfer" });
-    }
-    if (response.redirected && new URL(response.url).origin !== new URL(uploadURL).origin) {
-      cloudKitAssetURL(response.url);
     }
     let payload;
     try {

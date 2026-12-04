@@ -2171,7 +2171,7 @@
     } catch (error) {
       if (current()) {
         sharingError = error?.operation === "assets/transfer" && error.code === "NETWORK_ERROR"
-          ? "The browser couldn’t complete the iCloud snapshot upload. No upload response was available."
+          ? "The browser couldn’t reach Arbor’s upload relay. No upload response was available."
           : readableError(error);
         if ($("about-note-panel").inert) showToast(sharingError, true);
       }

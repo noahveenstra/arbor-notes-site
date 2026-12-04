@@ -1,6 +1,10 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.26";
+export const WEB_VERSION = "0.1.27";
 export const releaseNotes = [
+  {
+    version: "0.1.27", date: "2026-12-04",
+    Fixed: ["Sharing notes with attachments now routes CloudKit uploads through a streaming relay when Apple’s browser upload endpoint cannot return a response. The relay does not store upload copies."],
+  },
   {
     version: "0.1.26", date: "2026-12-04",
     Improved: ["Share rich notes with their attachments; photos, PDFs, and other files keep their place in the shared note.",

@@ -1,5 +1,5 @@
 import { ArborShareAccessError, ArborShareInvitationPending, containerIdentifier, inspectArborShare, openArborShare } from "./cloudkit-share-reader.mjs";
-import { CloudKitEncryptedWebServices } from "./cloudkit-encrypted-web-services.mjs";
+import { CloudKitEncryptedWebServices } from "./cloudkit-encrypted-web-services.mjs?v=arb-441-upload-relay-20261204";
 import { createWebShareOwner, ownerAccessInterval } from "./cloudkit-share-owner.mjs";
 import { bindSharedNoteEditor, paintSharedNoteBody } from "./shared-note-editor.mjs";
 import { createSharedNoteOperations } from "./shared-note-operations.mjs";

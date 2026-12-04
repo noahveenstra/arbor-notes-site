@@ -292,7 +292,7 @@
     accountCacheSuspended: false,
     layout: loadPreference("arbor.web.layout.v1", defaultLayout),
     appearance: loadPreference("arbor.web.appearance.v1", { uiScale: "100", bodyWidth: 70, bodySize: 18, theme: "system", font: "sans", headerFont: "sans", bodyFont: "sans", textSize: "small", margins: "compact" }),
-    preferences: loadPreference("arbor.web.preferences.v1", { tabsEnabled: false, confirmFolderArchive: true, checkGrammarSuggestions: true, checkSentenceCapitalization: true, autoCorrectHighConfidence: true, noteSortOrder: "created-newest", manualSortFallbackOrder: "created-newest", weekStart: 0 }),
+    preferences: loadPreference("arbor.web.preferences.v1", { tabsEnabled: false, confirmFolderArchive: true, checkGrammarSuggestions: true, checkSentenceCapitalization: true, autoCorrectHighConfidence: true, showBreadcrumbs: true, noteSortOrder: "created-newest", manualSortFallbackOrder: "created-newest", weekStart: 0 }),
     accountSettings: loadPreference("arbor.web.account.v1", { name: "" }),
     searchItems: [],
     searchVisits: new Map(),
@@ -541,6 +541,7 @@
     state.preferences.checkGrammarSuggestions = state.preferences.checkGrammarSuggestions !== false;
     state.preferences.checkSentenceCapitalization = state.preferences.checkSentenceCapitalization === true;
     state.preferences.autoCorrectHighConfidence = state.preferences.autoCorrectHighConfidence !== false;
+    state.preferences.showBreadcrumbs = state.preferences.showBreadcrumbs !== false;
     state.preferences.weekStart = noteSorting.normalizeWeekStart(state.preferences.weekStart);
     state.preferences.noteSortOrder = noteSorting.normalizeOrder(state.preferences.noteSortOrder);
     state.preferences.manualSortFallbackOrder = noteSorting.normalizeFallbackOrder(state.preferences.manualSortFallbackOrder);
@@ -4260,9 +4261,10 @@
   function closeNoteSortMenu(restoreFocus = false) {
     const trigger = $("note-sort-trigger");
     const menu = $("note-sort-menu");
-    if (!trigger || !menu || menu.hidden) return;
+    if (!trigger || !menu) return;
     menu.hidden = true;
     trigger.setAttribute("aria-expanded", "false");
+    trigger.closest(".list-header")?.classList.remove("is-sort-menu-open");
     if (restoreFocus) trigger.focus();
   }
 
@@ -4273,6 +4275,7 @@
     updateNoteSortMenu();
     menu.hidden = false;
     trigger.setAttribute("aria-expanded", "true");
+    trigger.closest(".list-header")?.classList.add("is-sort-menu-open");
   }
 
   function bindNoteSortMenuControls() {
@@ -4723,7 +4726,7 @@
         setListMessage(state.loadRecordsErrorMessage, true, true, true);
         return;
       }
-      const message = state.showingArchive ? "Archive is empty." : (state.query ? "No notes match that search." : (state.selectedFolder ? "This folder is empty. Create a note or drag one here." : (state.nativeSchema ? (state.nativeZoneExists ? "This iCloud account has no notes in Arbor yet." : "No synced Arbor notes were found in this iCloud account yet. Open Arbor on an Apple device and allow its notes to finish syncing, then reload here.") : "No notes yet. Create a note to get started.")));
+      const message = state.showingArchive ? "Archive is empty." : (state.query ? "No notes found in Recall." : (state.selectedFolder ? "This folder is empty. Create a note or drag one here." : (state.nativeSchema ? (state.nativeZoneExists ? "This iCloud account has no notes in Arbor yet." : "No synced Arbor notes were found in this iCloud account yet. Open Arbor on an Apple device and allow its notes to finish syncing, then reload here.") : "No notes yet. Create a note to get started.")));
       setListMessage(message, true, false);
       return;
     }
@@ -4835,9 +4838,13 @@
   function renderNoteLocation() {
     const nav = $("note-location");
     if (!nav) return;
+    nav.replaceChildren();
+    if (state.preferences.showBreadcrumbs === false) {
+      nav.hidden = true;
+      return;
+    }
     const recordName = historyNoteId();
     const note = recordName && allLibraryNotes().find(item => item.recordName === recordName);
-    nav.replaceChildren();
     nav.hidden = !note;
     if (!note) return;
     function separator() {
@@ -5836,6 +5843,8 @@
     const noteSortOrder = $("note-sort-order");
     if (noteSortOrder) noteSortOrder.value = state.preferences.noteSortOrder;
     $("week-start").value = String(state.preferences.weekStart);
+    const showBreadcrumbs = $("settings-show-breadcrumbs");
+    if (showBreadcrumbs) showBreadcrumbs.checked = state.preferences.showBreadcrumbs;
     const name = $("settings-display-name");
     if (name && document.activeElement !== name) name.value = settingsAccountName();
     renderAccountGreeting();
@@ -6776,7 +6785,7 @@
   function semanticProgressText(query) {
     const normalized = String(query || "").trim().toLocaleLowerCase();
     if (state.semanticRequestedQuery !== normalized) return "";
-    if (state.semanticErrorQuery === normalized && !state.semanticProgress) return "Related-note search unavailable; exact word results are shown.";
+    if (state.semanticErrorQuery === normalized && !state.semanticProgress) return "Related-note suggestions are unavailable; exact word results are shown.";
     if (!state.semanticProgress) return "";
     const progress = state.semanticProgress;
     const skipped = progress.skipped ? " " + progress.skipped + " notes exceeded the passage limit." : "";
@@ -7077,14 +7086,14 @@
     results.setAttribute("aria-busy", String(waitingForIndex));
     const status = semanticProgressText(query);
     const label = relatedGroupLabel(query);
-    const fallback = status.startsWith("Related-note search unavailable") ? status : "";
+    const fallback = status.startsWith("Related-note suggestions are unavailable") ? status : "";
     const count = state.searchItems.length;
     $("expanded-search-count").textContent = waitingForIndex ? "" :
       count + (count === 1 ? " result" : " results") + (fallback ? ". " + fallback : "");
     if (!hasResults) {
       const normalized = query.toLocaleLowerCase();
-      const message = waitingForIndex ? "Searching notes…" : state.semanticLoadingQuery === normalized ? "Looking for related notes…" :
-        state.semanticErrorQuery === normalized ? "No exact matches. Related-note search unavailable." : "No notes match this search.";
+      const message = waitingForIndex ? "Looking through notes…" : state.semanticLoadingQuery === normalized ? "Looking for related notes…" :
+        state.semanticErrorQuery === normalized ? "No exact matches. Related-note suggestions unavailable." : "No notes found in Recall.";
       results.innerHTML = '<p class="recall-results-status" role="status">' + message + "</p>";
       updateSearchResultSelection(false);
       return;
@@ -17167,6 +17176,7 @@
     const value = snapshot || {};
     const previousNoteSortOrder = state.preferences.noteSortOrder;
     const previousWeekStart = state.preferences.weekStart;
+    const previousShowBreadcrumbs = state.preferences.showBreadcrumbs;
     const previousSharedAppearance = sharedAppearanceValues();
     state.layout = Object.assign({}, state.layout, value.layout || {});
     state.appearance = Object.assign({}, state.appearance, value.appearance || {});
@@ -17183,6 +17193,7 @@
     applyLayout();
     applyAppearanceWithMotion();
     syncSettingsControls();
+    if (previousShowBreadcrumbs !== state.preferences.showBreadcrumbs) renderNoteLocation();
     if (previousNoteSortOrder !== state.preferences.noteSortOrder || previousWeekStart !== state.preferences.weekStart) {
       manualOrderSyncSignature = "";
       renderNotes();
@@ -19830,7 +19841,6 @@
     });
     $("settings-open").addEventListener("click", () => {
       openSettings();
-      if (state.user && !state.demo) $("settings-tab-account").click();
     });
     $("settings-close").addEventListener("click", closeSettings);
     const shortcutHelpOpen = $("shortcut-help-open");
@@ -20064,6 +20074,14 @@
       persistSettingsPreferences();
       renderNotes();
       recordPreferenceChange(before, "Change start of week", "settings-week-start");
+    });
+    const showBreadcrumbs = $("settings-show-breadcrumbs");
+    if (showBreadcrumbs) showBreadcrumbs.addEventListener("change", function () {
+      const before = capturePreferences();
+      state.preferences.showBreadcrumbs = showBreadcrumbs.checked;
+      persistSettingsPreferences();
+      renderNoteLocation();
+      recordPreferenceChange(before, "Change note breadcrumbs", "settings-note-breadcrumbs");
     });
     const autoCorrect = $("proofreading-autocorrect");
     const grammarSuggestions = $("proofreading-grammar-suggestions");

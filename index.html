@@ -34,13 +34,13 @@
   <link rel="preload" href="./vendor/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./fonts.css?v=arb-271-averia">
   <link rel="stylesheet" href="./styles.css?v=arb-276-formatting">
-  <link rel="stylesheet" href="./ui.css?v=classic-material">
+  <link rel="stylesheet" href="./ui.css?v=arb-432-sort-menu-20261204">
   <link rel="stylesheet" href="./arbor-view.css">
-  <link rel="stylesheet" href="./settings.css?v=account-profile-circle">
+  <link rel="stylesheet" href="./settings.css?v=arb-443-breadcrumb-setting-20261204">
   <link rel="stylesheet" href="./pwa.css?v=reliable-update-banner">
   <link rel="stylesheet" href="./shortcuts.css?v=arb-305-recall-toolbar">
   <script src="./cloudkit-config.js?v=arb-215-popup-20261128-b" data-required-global="ARBOR_CLOUDKIT_CONFIG"></script>
-  <script type="module" src="./shortcuts.js?v=arb-305-recall-toolbar" data-required-global="ArborShortcuts"></script>
+  <script type="module" src="./shortcuts.js?v=arb-445-recall-20261204" data-required-global="ArborShortcuts"></script>
   <script src="./markdown.js?v=arb-264-list-spacing" data-required-global="ArborMarkdown" defer></script>
   <script type="module" src="./markdown-typing-ui.mjs?v=arb-216-typing-rules-20261128-a"></script>
   <script src="./personal-dictionary.js?v=arb-112-dictionary-contract-20261120-a" defer></script>
@@ -58,7 +58,7 @@
   <script src="./note-sync.js?v=arb-287-newest-edit" data-required-global="ArborNoteSync" defer></script>
   <script src="./launch-library.js?v=arb-14-edit-journal" data-required-global="ArborLaunchLibrary" defer></script>
   <script src="./auto-filing-preference.js" data-required-global="ArborAutoFilingPreference" defer></script>
-  <script src="./app-bootstrap.js?v=classic-material" defer></script>
+  <script src="./app-bootstrap.js?v=arb-442-recall-settings-20261204" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -219,11 +219,11 @@
     </div>
   </main>
   <div class="app-frame app-shell" id="app-frame" hidden>
-    <form class="workspace-search" id="search-form" role="search" aria-label="Notes">
-      <button class="workspace-search-button" id="search-open" type="submit" aria-label="Search library" aria-controls="global-search-input">
+    <form class="workspace-search" id="search-form" role="search" aria-label="Recall notes">
+      <button class="workspace-search-button" id="search-open" type="submit" aria-label="Open Recall" aria-controls="global-search-input">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m15.4 15.4 4.6 4.6"></path></svg>
       </button>
-      <input id="global-search-input" type="text" aria-label="Search all notes" placeholder="Search…" inputmode="search" enterkeyhint="search" autocomplete="off" aria-haspopup="dialog" aria-controls="search-dialog">
+      <input id="global-search-input" type="text" aria-label="Recall notes" placeholder="Recall…" inputmode="search" enterkeyhint="search" autocomplete="off" aria-haspopup="dialog" aria-controls="search-dialog">
     </form>
     <button class="mobile-sidebar-scrim" id="mobile-sidebar-scrim" type="button" aria-label="Close navigation" aria-hidden="true" tabindex="-1" inert></button>
     <aside class="sidebar" id="sidebar" aria-label="Arbor navigation">
@@ -238,9 +238,9 @@
           <img src="./icons/notes-on-top-of-each-other.svg" alt="">
           <span>All Notes</span>
         </button>
-        <button class="all-notes-link search-nav-button nav-row" id="search-nav-button" type="button" aria-label="Search notes" data-shortcut-tooltip data-tooltip-label="Search" data-tooltip-shortcut-id="focus-search">
+        <button class="all-notes-link search-nav-button nav-row" id="search-nav-button" type="button" aria-label="Recall notes" data-shortcut-tooltip data-tooltip-label="Recall" data-tooltip-shortcut-id="focus-search">
           <svg class="search-nav-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.7" cy="8.7" r="5.7"></circle><path d="m13 13 4 4"></path></svg>
-          <span>Search</span>
+          <span>Recall</span>
         </button>
 
         <button class="all-notes-link nav-row" id="arbors-beta-launch" type="button" aria-controls="arbors-workspace" title="Arbors Beta" hidden>
@@ -681,8 +681,8 @@
   </dialog>
   <dialog class="recall-results" id="search-dialog" aria-labelledby="search-results-title">
     <header class="recall-results-header">
-      <h2 id="search-results-title"><span>Search results for</span><strong id="search-results-query"></strong></h2>
-      <button class="recall-results-close" id="search-results-close" type="button" aria-label="Close search results" title="Close search results">
+      <h2 id="search-results-title"><span>Recall results for</span><strong id="search-results-query"></strong></h2>
+      <button class="recall-results-close" id="search-results-close" type="button" aria-label="Close Recall results" title="Close Recall results">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"></path></svg>
       </button>
     </header>
@@ -784,6 +784,10 @@
                   <option value="6">Saturday</option>
                 </select>
               </div>
+              <label class="settings-setting-row settings-toggle-row" for="settings-show-breadcrumbs" data-setting-label="Note breadcrumbs" data-setting-search="breadcrumbs note location folder path editor">
+                <span class="settings-setting-copy"><strong id="settings-show-breadcrumbs-label">Show note breadcrumbs</strong><small id="settings-show-breadcrumbs-help">Show the folder path and note title above the editor.</small></span>
+                <input id="settings-show-breadcrumbs" type="checkbox" aria-labelledby="settings-show-breadcrumbs-label" aria-describedby="settings-show-breadcrumbs-help" checked>
+              </label>
             </div>
           </div>
           <div class="settings-group">
@@ -907,7 +911,7 @@
             <h3>Interface material</h3>
             <div class="settings-card">
               <div class="settings-setting-row">
-                <div class="settings-setting-copy"><span id="settings-material-label">Style</span><small id="settings-material-help">Applies to tabs, menus, proofreading, search results, and About this Note. Saved in this browser.</small></div>
+                <div class="settings-setting-copy"><span id="settings-material-label">Style</span><small id="settings-material-help">Applies to tabs, menus, proofreading, Recall results, and About this Note. Saved in this browser.</small></div>
                 <div class="settings-segment" role="radiogroup" aria-labelledby="settings-material-label" aria-describedby="settings-material-help">
                   <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="interfaceMaterial" data-setting-value="classic">Classic</button>
                   <button type="button" role="radio" aria-checked="true" tabindex="0" data-setting-group="interfaceMaterial" data-setting-value="glass">Liquid Glass</button>
@@ -1107,9 +1111,9 @@
             <h3>Data &amp; privacy</h3>
             <details class="settings-card settings-data-disclosure" data-setting-label="Data and privacy" data-setting-search="privacy data stored notes local browser icloud cloudkit sign out cache model encryption advanced data protection adp">
               <summary>How Arbor handles your data</summary>
-              <p>Apple encrypts your notes in transit and on its servers. Most note text is stored in standard iCloud fields. Apple holds the keys and can read text in those fields. Arbor reads it on this device so you can view, edit and search your notes.</p>
+              <p>Apple encrypts your notes in transit and on its servers. Most note text is stored in standard iCloud fields. Apple holds the keys and can read text in those fields. Arbor reads it on this device so you can view and edit your notes with Recall.</p>
               <p>Advanced Data Protection adds end-to-end encryption to eligible CloudKit fields. Arbor’s standard note fields keep their usual protection when you turn it on. Larger notes can be saved as files in iCloud. Arbor has not verified their end-to-end protection. You manage this setting in your Apple Account. <a href="https://support.apple.com/en-us/108756" target="_blank" rel="noopener noreferrer">Read Apple’s guide to Advanced Data Protection</a>.</p>
-              <p>Arbor reads and writes notes, proofreading dictionary entries, and keyboard shortcut preferences in the Apple account you sign in with. Shortcut preferences contain Arbor command names and key combinations, not note content. The automatic-filing preference stays on this browser for the current Apple Account and does not sync. Signing out of this browser removes notes, metadata, dictionary entries, shortcut preferences, the automatic-filing preference, and search data cached here. The app shell and Arbor’s public search model stay on this device. They do not include your notes. Notes and dictionary entries stored in iCloud stay in iCloud.</p>
+              <p>Arbor reads and writes notes, proofreading dictionary entries, and keyboard shortcut preferences in the Apple account you sign in with. Shortcut preferences contain Arbor command names and key combinations, not note content. The automatic-filing preference stays on this browser for the current Apple Account and does not sync. Signing out of this browser removes notes, metadata, dictionary entries, shortcut preferences, the automatic-filing preference, and Recall data cached here. The app shell and Arbor’s public Recall model stay on this device. They do not include your notes. Notes and dictionary entries stored in iCloud stay in iCloud.</p>
               <p>The name in Settings stays in this browser. It is not written to iCloud. Each word of that name is added to the proofreading dictionary, and those dictionary entries sync with the Apple Account you sign in with. A note’s revision history on this browser keeps the name you were using when that revision was saved.</p>
               <p>The text of your notes is downloaded to this browser and stored unencrypted. Attachments and audio load when needed. Signing out deletes that cache. It does not delete your iCloud notes. Unfinished Quick Captures and pending editor changes are stored unencrypted here until they save or you sign out. Note versions are also stored unencrypted in this browser and clear on sign-out. Arbor syncs note versions through an encrypted field in your private iCloud database when available. Clearing site data or running low on storage can erase an edit before it reaches iCloud. Safari can also clear a site's data after seven days of Safari use without interaction with the site.</p>
               <p>Ignoring a proofreading suggestion stores the marked text and a short excerpt on either side in this browser. Ignored words and counts of accepted or dismissed suggestions also stay on this device, in the IndexedDB database <code>arbor-web-proofreading-learning</code>. Signing out deletes the database.</p>

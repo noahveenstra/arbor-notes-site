@@ -2064,12 +2064,25 @@ var CloudKitEncryptedWebServices = class {
     if (typeof uploadURL !== "string" || !uploadURL || !(data instanceof Blob || data instanceof ArrayBuffer || ArrayBuffer.isView(data))) {
       throw new TypeError("An asset upload URL and file data are required.");
     }
+    // Use Apple's documented raw-byte upload with a CORS-safelisted type.
+    // An octet-stream header would require preflight on the signed URL.
     const bytes = data instanceof Blob ? data.slice() : data;
-    const request = { method: "POST", body: bytes, credentials: "omit", referrerPolicy: "no-referrer" };
+    const uploadHost = new URL(uploadURL).hostname;
+    const request = {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: bytes,
+      credentials: "omit",
+      referrerPolicy: "no-referrer"
+    };
     let response;
     try {
       response = await this.fetchImpl(uploadURL, request);
-    } catch {
+    } catch (error) {
+      console.warn("CloudKit asset upload failed before receiving a response.", {
+        host: uploadHost,
+        errorName: typeof error?.name === "string" ? error.name : "Error"
+      });
       throw cloudKitError("Couldn\u2019t upload the sharing snapshot to iCloud.", { serverErrorCode: "NETWORK_ERROR" }, { operation: "assets/transfer" });
     }
     if (response.redirected && new URL(response.url).origin !== new URL(uploadURL).origin) {

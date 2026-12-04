@@ -1,9 +1,13 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.27";
+export const WEB_VERSION = "0.1.28";
 export const releaseNotes = [
   {
+    version: "0.1.28", date: "2026-12-04",
+    Fixed: ["CloudKit attachment and sharing uploads now use bounded, fixed-length requests. Upload rejections report their HTTP status accurately."],
+  },
+  {
     version: "0.1.27", date: "2026-12-04",
-    Fixed: ["Sharing notes with attachments now routes CloudKit uploads through a streaming relay when Apple’s browser upload endpoint cannot return a response. The relay does not store upload copies."],
+    Fixed: ["Sharing notes with attachments now routes CloudKit uploads through an Arbor relay when Apple’s browser upload endpoint cannot return a response. The relay does not store upload copies."],
   },
   {
     version: "0.1.26", date: "2026-12-04",

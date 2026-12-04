@@ -23,7 +23,7 @@ export async function openPrivateAttachmentOriginals(note, noteCurrent) {
   const current = () => bound === session && bound?.isCurrent() && noteCurrent();
   if (!current() || bound.config.attachmentPreview !== true) throw new Error("Private attachments are unavailable.");
   const [{ privateOriginals }, { CloudKitEncryptedWebServices }, { containerIdentifier }] = await Promise.all([
-    import("./attachments/cloud.mjs"), import("./cloudkit-encrypted-web-services.mjs?v=arb-441-upload-relay-20261204"), import("./cloudkit-share-reader.mjs")
+    import("./attachments/cloud.mjs"), import("./cloudkit-encrypted-web-services.mjs?v=arb-441-fixed-length-upload-20261204"), import("./cloudkit-share-reader.mjs")
   ]);
   const { transport, config, accountID } = bound;
   if (!current() || config.environment !== "production" || config.containerIdentifier !== containerIdentifier) {

@@ -7,7 +7,7 @@ import {
   createArborStateStore,
   normalizeArborState
 } from "./arbor-state.js";
-import { CloudKitEncryptedWebServices, createCloudKitAuthTransport } from "./cloudkit-encrypted-web-services.mjs?v=arb-441-upload-relay-20261204";
+import { CloudKitEncryptedWebServices, createCloudKitAuthTransport } from "./cloudkit-encrypted-web-services.mjs?v=arb-441-fixed-length-upload-20261204";
 
 export const ARBOR_SYNC_ZONE = "ArborMetadataV1";
 export const ARBOR_SYNC_RECORD_TYPE = "ArborMetadataState";

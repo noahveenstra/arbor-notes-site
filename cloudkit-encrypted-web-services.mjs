@@ -487,7 +487,14 @@ export class CloudKitEncryptedWebServices {
     }
     let payload;
     try { payload = await response.json(); }
-    catch { throw cloudKitError("iCloud returned an unreadable upload response.", { serverErrorCode: "INVALID_RESPONSE" }, { operation: "assets/transfer", httpStatus: response.status }); }
+    catch {
+      const rejected = !response.ok;
+      throw cloudKitError(
+        rejected ? "iCloud rejected the asset upload with an unreadable response." : "iCloud returned an unreadable upload response.",
+        { serverErrorCode: rejected ? "ASSET_UPLOAD_REJECTED" : "INVALID_RESPONSE" },
+        { operation: "assets/transfer", httpStatus: response.status },
+      );
+    }
     if (!response.ok || !payload || payload.serverErrorCode) throw cloudKitError("CloudKit asset upload failed", payload || {}, { operation: "assets/transfer", httpStatus: response.status });
     const asset = payload.singleFile || payload;
     if (!asset || typeof asset !== "object" || typeof asset.fileChecksum !== "string" || !asset.fileChecksum) {

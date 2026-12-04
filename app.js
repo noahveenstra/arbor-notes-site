@@ -18071,6 +18071,7 @@
         $("settings-page-release-notes").hidden = true;
         $("settings-page-general").hidden = false;
         $("settings-content").scrollTop = 0;
+        modal.querySelector(".settings-window").classList.remove("is-release-notes");
       }
       clearSettingsSearch();
       frame.inert = false;

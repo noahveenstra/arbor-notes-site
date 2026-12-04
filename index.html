@@ -842,14 +842,28 @@
         </section>
 
         <section id="settings-page-release-notes" class="settings-page settings-release-notes" aria-labelledby="release-notes-heading" data-settings-page="release-notes" hidden>
-          <button type="button" id="release-notes-back">← Back to General</button>
-          <header class="settings-page-heading">
-            <h1 id="release-notes-heading" tabindex="-1">Release Notes</h1>
-            <p id="release-notes-version"></p>
-            <small id="pwa-settings-build" title="Running app build"></small>
-          </header>
-          <div id="release-notes-body"></div>
-          <section id="release-notes-history-group"><h2>Earlier releases</h2><ul id="release-notes-history"></ul></section>
+          <nav class="release-notes-topbar" aria-label="Changelog navigation">
+            <div class="release-notes-brand"><img src="./icons/favicon-32.png" alt=""><span>Arbor</span></div>
+            <span class="release-notes-current-page" aria-current="page">Changelog</span>
+            <div class="release-notes-topbar-actions">
+              <button type="button" id="release-notes-back">Settings</button>
+              <button type="button" id="release-notes-close" aria-label="Close changelog">Close</button>
+            </div>
+          </nav>
+          <div class="release-notes-main">
+            <header class="release-notes-masthead">
+              <h1 id="release-notes-heading" tabindex="-1">Changelog</h1>
+              <p>What changed in Arbor, version by version, newest first. Your current release is at the top.</p>
+              <p id="release-notes-version" class="release-notes-current-version"></p>
+              <small id="pwa-settings-build" title="Running app build" class="sr-only"></small>
+            </header>
+            <div id="release-notes-body">
+              <section id="release-notes-history-group" aria-labelledby="release-notes-list-heading">
+                <h2 id="release-notes-list-heading" class="sr-only">All releases</h2>
+                <ol id="release-notes-history" aria-label="All releases"></ol>
+              </section>
+            </div>
+          </div>
         </section>
 
         <section id="settings-page-appearance" class="settings-page" role="tabpanel" aria-labelledby="settings-tab-appearance" data-settings-page="appearance" hidden>

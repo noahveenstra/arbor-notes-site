@@ -1,6 +1,11 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.22";
+export const WEB_VERSION = "0.1.23";
 export const releaseNotes = [
+  {
+    version: "0.1.23", date: "2026-12-04",
+    Improved: ["All releases now appear together in newest-first order.",
+      "Jump to any version from its date rail, with new, improved, and fixed changes grouped beneath it."]
+  },
   {
     version: "0.1.22", date: "2026-12-04",
     New: ["A floating toolbar keeps bulk note actions close while you select notes. The ⋯ menu can act on the full selection.",
@@ -118,6 +123,33 @@ export const releaseNotes = [
     Improved: ["The note list groups dates using your chosen start of the week. You can find the running web version in Settings."]
   }
 ];
+
+export const releaseTitles = {
+  "0.1.23": { title: "A clearer history of Arbor", summary: "A spacious release timeline makes changes easier to scan by version and date." },
+  "0.1.22": { title: "Thoughts move with you", summary: "Capture, sort, pin, and organize notes with a smoother set of everyday controls." },
+  "0.1.21": { title: "Sharing rich notes", summary: "Share formatted notes while keeping ownership and file limits clear." },
+  "0.1.20": { title: "Capture and organize faster", summary: "Start writing from a more useful welcome screen and move groups of notes with less friction." },
+  "0.1.19": { title: "Sort, pin, and format", summary: "Get direct access to the controls that help you shape a note and find it again." },
+  "0.1.18": { title: "Everyday note workflows", summary: "Work with richer notes, attachments, folders, and selection actions." },
+  "0.1.17": { title: "A clearer way to file related notes", summary: "Review suggested groups and choose what belongs in a folder." },
+  "0.1.16": { title: "Filing learns from your choices", summary: "Automatic filing improves as you move notes or choose to keep them in place." },
+  "0.1.15": { title: "Bring Markdown notes into Arbor", summary: "Import rich notes while preserving their title and formatting when possible." },
+  "0.1.14": { title: "Archive is easier to find", summary: "A more consistent sidebar puts archived notes where you expect them." },
+  "0.1.13": { title: "File previews and sidebar refinements", summary: "Open common attachments more easily and find sidebar tools at a glance." },
+  "0.1.12": { title: "Attachment cards and storage details", summary: "See files in context and understand how much storage the library uses." },
+  "0.1.11": { title: "More room for note controls", summary: "Keep attachment and note information controls together on narrow screens." },
+  "0.1.10": { title: "Attach and share files", summary: "Add files to private or shared notes and include them in published snapshots." },
+  "0.1.9": { title: "Files belong in your note", summary: "Add photos, videos, audio, and other files while you write." },
+  "0.1.8": { title: "Safer version restores", summary: "Check that attachments are available before restoring an earlier note." },
+  "0.1.7": { title: "Restore a note’s history", summary: "Review and restore earlier versions of private rich-text notes." },
+  "0.1.6": { title: "Keep concurrent edits", summary: "When the same note changes in two browsers, Arbor preserves compatible edits." },
+  "0.1.5": { title: "App updates in one place", summary: "Find the version, update check, and release notes together in General settings." },
+  "0.1.4": { title: "Filing that follows your lead", summary: "Review automatic filing and folder suggestions before Arbor moves a note." },
+  "0.1.3": { title: "Quick Capture starts where expected", summary: "Start a quick note without accidentally placing it in the open folder." },
+  "0.1.2": { title: "Write in rich text", summary: "Format private notes as you write, without switching to a separate editing mode." },
+  "0.1.1": { title: "Private notes sync across browsers", summary: "Arbor finds private rich-text notes saved in iCloud and picks up browser edits." },
+  "0.1.0": { title: "A focused note list", summary: "The first web release groups notes by date and shows the running version in Settings." }
+};
 
 export const sectionNames = ["New", "Improved", "Fixed"];
 export const isVersion = value => typeof value === "string" && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(value);

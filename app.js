@@ -25,6 +25,9 @@
   let attachmentModule, richAttachments;
   let richLibrary, richReady, richOwner, activeRichNote, readRichDocument, richInputProblem;
   let manualOrderOrders = new Map(), manualOrderSyncSignature = "", manualOrderRefreshPromise = null, manualOrderWritePromise = Promise.resolve(), manualOrderAccount = "", manualOrderDrag = null, manualOrderRichReady = false;
+  let notePinIndex = new Map(), notePinAccount = "", notePinSignature = "", notePinRefreshPromise = null;
+  let notePinMutationRevision = 0, notePinStoreContext = null, notePinModulePromise = null;
+  const notePinBusyNames = new Set();
   let manualFolderOrders = new Map(), manualFolderOrderTags = new Map(), manualFolderOrderSyncSignature = "", manualFolderOrderRefreshPromise = null,
     manualFolderOrderWritePromise = Promise.resolve(), manualFolderOrderAccount = "", folderOrderDrag = null, noteRowDrag = null, noteDragPreviewElement = null;
   const config = window.ARBOR_CLOUDKIT_CONFIG || { demoMode: false };
@@ -696,6 +699,13 @@
     manualFolderOrderAccount = "";
     folderOrderDrag = null;
     noteRowDrag = null;
+    notePinIndex = new Map();
+    notePinAccount = "";
+    notePinSignature = "";
+    notePinRefreshPromise = null;
+    notePinMutationRevision += 1;
+    notePinStoreContext = null;
+    notePinBusyNames.clear();
     richInputProblem = false;
     state.records = new Map();
     state.noteSaveFlights = new Map();
@@ -2342,6 +2352,120 @@
     };
   }
 
+  async function notePinContext() {
+    const accountId = browserLibraryOwner(), appleId = state.connectionUserID;
+    const database = state.database, zoneID = state.nativeZoneID;
+    const session = state.accountSession, transport = state.arborCloudKitTransport;
+    const current = () => config.environment === "production" && !state.demo && !browserOffline() &&
+      Boolean(zoneID) && accountSessionCurrent(session) && database === state.database &&
+      zoneID === state.nativeZoneID && state.nativeZoneExists && Boolean(accountId) &&
+      browserLibraryOwner() === accountId && state.connectionUserID === appleId;
+    if (!current() || !transport?.hasToken()) return null;
+    const cached = notePinStoreContext;
+    if (cached && cached.accountId === accountId && cached.appleId === appleId &&
+        cached.session === session && cached.database === database && cached.zoneID === zoneID &&
+        cached.transport === transport && cached.current()) return cached;
+    notePinModulePromise ||= import("./note-pins.mjs?v=arb-426-web-only-pins-20261204-a").catch(error => {
+      notePinModulePromise = null;
+      throw error;
+    });
+    const module = await notePinModulePromise;
+    if (!current()) return null;
+    const client = new window.ArborCloudKitWebServices.CloudKitEncryptedWebServices({
+      containerIdentifier: config.containerIdentifier, environment: "production", apiToken: config.apiToken, databaseScope: "private",
+      authTokenStore: { getToken(id) { if (current()) return transport.authTokenStore.getToken(id); },
+        putToken(...args) { if (current()) transport.authTokenStore.putToken(...args); } },
+      fetchImpl: (input, init) => transport.fetchForSession(input, init, current)
+    });
+    const context = { accountId, appleId, session, database, zoneID, transport, current,
+      store: module.notePins(client, accountId, appleId, current) };
+    if (!current()) return null;
+    notePinStoreContext = context;
+    return context;
+  }
+
+  function noteFolderLocation(note) {
+    const path = String(note?.folderPath || "");
+    const id = path ? state.folders.find(folder => folder.path === path)?.uuid || null : null;
+    return { id, path };
+  }
+
+  function sameNoteFolderLocation(left, right) {
+    return left.id && right.id ? left.id === right.id : left.path === right.path;
+  }
+
+  function notePinScopePath(note, pin) {
+    if (!pin?.pinned || pin.scope !== "folder") return "";
+    const currentLocation = noteFolderLocation(note);
+    const pinnedLocation = { id: pin.noteFolderId || null, path: pin.noteFolderPath || "" };
+    if (!sameNoteFolderLocation(currentLocation, pinnedLocation)) return currentLocation.path;
+    return pin.folderId
+      ? (state.folders.find(folder => folder.uuid === pin.folderId)?.path || pin.folderPath || "")
+      : (pin.folderPath || "");
+  }
+
+  function notePinVisibleInFolder(note, pin, folderPath = state.selectedFolder, showingArchive = state.showingArchive) {
+    if (showingArchive || !pin?.pinned) return false;
+    if (pin.scope === "all") return true;
+    const scopePath = notePinScopePath(note, pin);
+    if (!scopePath) return true;
+    const folder = String(folderPath || "");
+    return Boolean(folder) && (folder === scopePath || folder.startsWith(scopePath + "/"));
+  }
+
+  function notePinValueForFolder(note, folderPath, global = false) {
+    if (global || !folderPath) return { scope: "all" };
+    const noteLocation = noteFolderLocation(note);
+    const scopeLocation = noteFolderLocation({ folderPath });
+    return { scope: "folder", folderId: scopeLocation.id, folderPath: scopeLocation.path,
+      noteFolderId: noteLocation.id, noteFolderPath: noteLocation.path };
+  }
+
+  function refreshNotePins(force = false) {
+    const accountId = browserLibraryOwner();
+    if (!accountId || !state.database || state.demo || state.loadingRecords || state.prepareInitialNotes || browserOffline()) {
+      if (!accountId && notePinAccount) {
+        notePinIndex = new Map();
+        notePinAccount = "";
+        notePinSignature = "";
+      }
+      return Promise.resolve();
+    }
+    const noteNames = allLibraryNotes().map(note => note.recordName);
+    if (noteNames.length > 10_000) return Promise.resolve();
+    const signature = JSON.stringify([accountId, [...new Set(noteNames)].sort()]);
+    if (!force && notePinAccount === accountId && notePinSignature === signature) return Promise.resolve();
+    if (!noteNames.length) {
+      notePinIndex = new Map();
+      notePinAccount = accountId;
+      notePinSignature = signature;
+      return Promise.resolve();
+    }
+    if (notePinRefreshPromise) return notePinRefreshPromise;
+    const mutationRevision = notePinMutationRevision;
+    let pending;
+    pending = (async function () {
+      try {
+        const context = await notePinContext();
+        if (!context?.current()) return;
+        if (notePinAccount !== accountId) notePinIndex = new Map();
+        const stored = await context.store.read([...new Set(noteNames)]);
+        if (!context.current() || browserLibraryOwner() !== accountId || mutationRevision !== notePinMutationRevision) return;
+        notePinIndex = stored;
+        notePinAccount = accountId;
+        notePinSignature = signature;
+        renderNotes();
+      } catch (_) {
+        if (browserLibraryOwner() === accountId && mutationRevision === notePinMutationRevision) notePinSignature = "";
+      }
+    })();
+    notePinRefreshPromise = pending;
+    pending.finally(function () {
+      if (notePinRefreshPromise === pending) notePinRefreshPromise = null;
+    });
+    return pending;
+  }
+
   // Only advance ownership across a confirmed conditional content write. An
   // adopted, conflicted or remotely observed revision cannot certify a move.
   async function rememberFilingRevision(noteId, before, after, path, explicitCreate, session) {
@@ -3489,7 +3613,8 @@
     if (state.showingArchive !== noteIsArchived(note)) return false;
     if (state.showingArchive) return true;
     if (state.showingUnfiled) return !note.folderPath;
-    if (state.selectedFolder && !(note.folderPath === state.selectedFolder || note.folderPath.indexOf(state.selectedFolder + "/") === 0)) return false;
+    if (state.selectedFolder && !(note.folderPath === state.selectedFolder || note.folderPath.indexOf(state.selectedFolder + "/") === 0) &&
+        !notePinVisibleInFolder(note, notePinIndex.get(note.recordName), state.selectedFolder)) return false;
     return true;
   }
 
@@ -3507,7 +3632,7 @@
       openNoteContextMenu(recordName, x, y, card);
     }
     card.addEventListener("pointerdown", function (event) {
-      if (event.target.closest(".note-row-favorite, .note-row-select-control, .note-row-more-actions") || event.pointerType !== "touch" || !event.isPrimary) return;
+      if (event.target.closest(".note-row-select, .note-row-more-actions") || event.pointerType !== "touch" || !event.isPrimary) return;
       cancelPress();
       suppressTouchClick = false;
       touch = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, timer: window.setTimeout(function () {
@@ -3528,7 +3653,7 @@
       event.stopImmediatePropagation();
     }, true);
     card.addEventListener("contextmenu", function (event) {
-      if (event.target.closest(".note-row-favorite, .note-row-select-control, .note-row-more-actions")) return;
+      if (event.target.closest(".note-row-select, .note-row-more-actions")) return;
       event.preventDefault();
       if (suppressTouchClick && (touch || event.pointerType === "touch")) return;
       if (touch || event.pointerType === "touch") suppressTouchClick = true;
@@ -3556,7 +3681,7 @@
     card.setAttribute("aria-haspopup", "menu");
     card.setAttribute("aria-controls", "note-context-menu");
     card.addEventListener("dragstart", function (event) {
-      if (event.target.closest(".note-row-favorite, .note-row-select-control, .note-row-more-actions") || document.elementFromPoint(event.clientX, event.clientY)?.closest(".note-row-favorite, .note-row-select-control, .note-row-more-actions")) {
+      if (event.target.closest(".note-row-select, .note-row-more-actions") || document.elementFromPoint(event.clientX, event.clientY)?.closest(".note-row-select, .note-row-more-actions")) {
         event.preventDefault();
         return;
       }
@@ -3587,7 +3712,7 @@
     let titleClickTimer = 0;
     let lastPointerType = "";
     function activateNoteCard(event) {
-      if (event.target.closest(".note-row-favorite, .note-row-select-control, .note-row-more-actions")) return;
+      if (event.target.closest(".note-row-select, .note-row-more-actions")) return;
       if (note.rich && !noteSelection.snapshot().active && !event.shiftKey &&
           !(event.metaKey || (event.ctrlKey && !shortcutPlatformIsApple()))) {
         openNote(note.recordName);
@@ -3610,7 +3735,7 @@
     }
     card.addEventListener("pointerdown", event => { lastPointerType = event.pointerType; });
     card.addEventListener("click", function (event) {
-      if (event.target.closest(".note-row-favorite, .note-row-select-control, .note-row-more-actions")) return;
+      if (event.target.closest(".note-row-select, .note-row-more-actions")) return;
       if (!event.target.closest(".note-row-title") || event.detail === 0 || lastPointerType === "touch") { activateNoteCard(event); return; }
       window.clearTimeout(titleClickTimer);
       if (event.detail > 1) return;
@@ -3651,20 +3776,28 @@
     const excerpt = document.createElement("span");
     excerpt.className = "note-row-excerpt";
     preview.append(date, " ", excerpt);
-    const favorite = document.createElement("button");
-    favorite.type = "button";
-    favorite.className = "note-row-favorite";
-    favorite.draggable = false;
-    favorite.setAttribute("aria-pressed", String(Boolean(note.starred)));
-    favorite.addEventListener("click", function (event) {
+    const select = document.createElement("button");
+    select.type = "button";
+    select.className = "note-row-select";
+    select.draggable = false;
+    select.setAttribute("aria-pressed", String(state.noteSelectionSelectedIDs.has(note.recordName)));
+    select.addEventListener("click", function (event) {
       event.preventDefault();
       event.stopPropagation();
-      if (!favorite.disabled) void toggleStar(note.recordName);
+      if (state.noteSelectionBusy) return;
+      if (!noteSelection.snapshot().active) enterNoteSelection(note.recordName);
+      else {
+        noteSelection.toggle(note.recordName, false);
+        announceNoteSelection();
+        renderNoteSelectionControls(orderedVisibleNotes());
+        applyListCursor();
+      }
     });
-    const favoriteIcon = document.createElement("span");
-    favoriteIcon.className = "note-row-favorite-icon";
-    favoriteIcon.setAttribute("aria-hidden", "true");
-    favorite.appendChild(favoriteIcon);
+    const selectIcon = document.createElement("span");
+    selectIcon.className = "note-row-select-icon";
+    selectIcon.setAttribute("aria-hidden", "true");
+    selectIcon.innerHTML = '<svg viewBox="0 0 20 20"><path d="m4 10 4 4 8-8"/></svg>';
+    select.appendChild(selectIcon);
     const more = document.createElement("button");
     more.type = "button";
     more.className = "note-row-more-actions";
@@ -3683,37 +3816,9 @@
       applyListCursor();
       openNoteContextMenu(note.recordName, bounds.left, bounds.bottom, more);
     });
-    const selectControl = document.createElement("label");
-    selectControl.className = "note-row-select-control";
-    const checkbox = document.createElement("input");
-    checkbox.className = "note-row-select";
-    checkbox.type = "checkbox";
-    checkbox.tabIndex = 0;
-    let extendRange = false;
-    selectControl.addEventListener("pointerdown", event => { extendRange = event.shiftKey; });
-    checkbox.addEventListener("keydown", event => {
-      if (event.key === " ") extendRange = event.shiftKey;
-    });
-    checkbox.addEventListener("change", function () {
-      const checked = checkbox.checked;
-      const range = extendRange;
-      extendRange = false;
-      if (state.noteSelectionBusy) {
-        checkbox.checked = state.noteSelectionSelectedIDs.has(note.recordName);
-        return;
-      }
-      if (!noteSelection.snapshot().active) {
-        if (checked) enterNoteSelection(note.recordName);
-        return;
-      }
-      state.listCursor = note.recordName;
-      noteSelection.toggle(note.recordName, range);
-      announceNoteSelection();
-      renderNoteSelectionControls(orderedVisibleNotes());
-      applyListCursor();
-    });
-    selectControl.appendChild(checkbox);
-    card.append(selectControl, title, preview, favorite, more);
+    select.setAttribute("aria-label", (state.noteSelectionSelectedIDs.has(note.recordName) ? "Deselect " : "Select ") + (note.title || "Untitled"));
+    select.disabled = Boolean(state.noteSelectionBusy);
+    card.append(title, preview, more, select);
     return card;
   }
 
@@ -3726,16 +3831,6 @@
     const dateText = formatDate(note[dateField]);
     if (date.textContent !== dateText) date.textContent = dateText;
 
-    const select = card.querySelector(".note-row-select");
-    if (select) {
-      select.dataset.noteTitle = note.title || "Untitled";
-      select.checked = state.noteSelectionSelectedIDs.has(note.recordName);
-      select.disabled = Boolean(state.noteSelectionBusy);
-      const selectLabel = (select.checked ? "Deselect " : "Select ") + (note.title || "Untitled");
-      select.setAttribute("aria-label", selectLabel);
-      select.setAttribute("aria-checked", String(select.checked));
-      select.title = selectLabel;
-    }
     const more = card.querySelector(".note-row-more-actions");
     if (more) {
       const label = "More actions for " + (note.title || "Untitled");
@@ -3758,25 +3853,124 @@
       }
     }
 
-    card.querySelector(".card-star")?.remove();
-    const favorite = card.querySelector(".note-row-favorite");
-    if (favorite) {
-      const titleText = note.title || "Untitled";
-      const label = (note.starred ? "Unpin " : "Pin ") + titleText;
-      favorite.setAttribute("aria-label", label);
-      favorite.setAttribute("title", label);
-      favorite.setAttribute("aria-pressed", String(Boolean(note.starred)));
-      favorite.disabled = Boolean(state.nativeSchema || note.rich || noteIsArchived(note) || !state.database || state.accountCacheSuspended);
-      const icon = favorite.querySelector(".note-row-favorite-icon");
-      if (icon) icon.textContent = note.starred ? "★" : "☆";
-      favorite.classList.toggle("is-pinned", Boolean(note.starred));
+    const select = card.querySelector(".note-row-select");
+    if (select) {
+      const isSelected = state.noteSelectionSelectedIDs.has(note.recordName);
+      const label = (isSelected ? "Deselect " : "Select ") + (note.title || "Untitled");
+      select.setAttribute("aria-label", label);
+      select.setAttribute("title", label);
+      select.setAttribute("aria-pressed", String(isSelected));
+      select.disabled = Boolean(state.noteSelectionBusy);
+      select.classList.toggle("is-selected", isSelected);
     }
   }
 
   function orderedVisibleNotes() {
     const notes = richLibrary?.current() ? allLibraryNotes() : state.notes;
-    return noteSorting.sortNotes(notes.filter(noteVisible), state.preferences.noteSortOrder, manualOrderSortState());
+    const ordered = noteSorting.sortNotes(notes.filter(noteVisible), state.preferences.noteSortOrder, manualOrderSortState());
+    const pinned = [], unpinned = [];
+    for (const note of ordered) {
+      (notePinVisibleInFolder(note, notePinIndex.get(note.recordName)) ? pinned : unpinned).push(note);
+    }
+    return pinned.concat(unpinned);
   }
+
+  function changeNoteSortOrder(rawValue, origin) {
+    const value = noteSorting.normalizeOrder(rawValue);
+    if (state.preferences.noteSortOrder === value) { closeNoteSortMenu(); return; }
+    const before = capturePreferences();
+    if (value === "manual") state.preferences.manualSortFallbackOrder = noteSorting.normalizeFallbackOrder(state.preferences.noteSortOrder);
+    else state.preferences.manualSortFallbackOrder = value;
+    state.preferences.noteSortOrder = value;
+    manualOrderSyncSignature = "";
+    persistSettingsPreferences();
+    syncSettingsControls();
+    renderNotes();
+    updateNoteSortMenu();
+    closeNoteSortMenu();
+    recordPreferenceChange(before, "Change note list sorting", origin);
+  }
+
+  const noteSortOptions = [
+    ["created-newest", "Date Created"],
+    ["created-oldest", "Date Created: Oldest First"],
+    ["modified-newest", "Date Modified: Newest First"],
+    ["modified-oldest", "Date Modified: Oldest First"],
+    ["title-ascending", "Title: A → Z"],
+    ["title-descending", "Title: Z → A"],
+    ["manual", "Manual Order"]
+  ];
+
+  function updateNoteSortMenu() {
+    const menu = $("note-sort-menu");
+    if (!menu) return;
+    menu.querySelectorAll("[data-sort-order]").forEach(button => {
+      const active = button.dataset.sortOrder === state.preferences.noteSortOrder;
+      button.setAttribute("aria-checked", String(active));
+      button.classList.toggle("is-active", active);
+    });
+    const trigger = $("note-sort-trigger");
+    if (trigger) trigger.setAttribute("aria-label", "Sort notes: " + (noteSortOptions.find(([value]) => value === state.preferences.noteSortOrder)?.[1] || "Date Created"));
+  }
+
+  function closeNoteSortMenu(restoreFocus = false) {
+    const trigger = $("note-sort-trigger");
+    const menu = $("note-sort-menu");
+    if (!trigger || !menu || menu.hidden) return;
+    menu.hidden = true;
+    trigger.setAttribute("aria-expanded", "false");
+    if (restoreFocus) trigger.focus();
+  }
+
+  function openNoteSortMenu() {
+    const trigger = $("note-sort-trigger");
+    const menu = $("note-sort-menu");
+    if (!trigger || !menu) return;
+    updateNoteSortMenu();
+    menu.hidden = false;
+    trigger.setAttribute("aria-expanded", "true");
+  }
+
+  function bindNoteSortMenuControls() {
+    const trigger = $("note-sort-trigger");
+    const menu = $("note-sort-menu");
+    trigger.addEventListener("click", function () {
+      if (menu.hidden) {
+        openNoteSortMenu();
+        menu.querySelector('[aria-checked="true"]')?.focus();
+      } else closeNoteSortMenu();
+    });
+    trigger.addEventListener("keydown", function (event) {
+      if (event.key !== "ArrowDown" || !menu.hidden) return;
+      event.preventDefault();
+      openNoteSortMenu();
+      menu.querySelector('[aria-checked="true"]')?.focus();
+    });
+    menu.addEventListener("click", function (event) {
+      const option = event.target.closest("[data-sort-order]");
+      if (option) changeNoteSortOrder(option.dataset.sortOrder, "list-header-sort");
+    });
+    menu.addEventListener("keydown", function (event) {
+      const items = Array.from(menu.querySelectorAll("[data-sort-order]"));
+      const index = items.indexOf(event.target.closest("[data-sort-order]"));
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeNoteSortMenu(true);
+      } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+        event.preventDefault();
+        const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
+          : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+        items[next]?.focus();
+      }
+    });
+    menu.addEventListener("focusout", function (event) {
+      if (!event.relatedTarget || (!menu.contains(event.relatedTarget) && event.relatedTarget !== trigger)) closeNoteSortMenu();
+    });
+    document.addEventListener("click", function (event) {
+      if (!event.target.closest("#note-sort-menu") && !event.target.closest("#note-sort-trigger")) closeNoteSortMenu();
+    });
+  }
+  bindNoteSortMenuControls();
 
   function allLibraryNotes() {
     const rich = richLibrary?.current() ? Array.from(richLibrary.notes.values()).map(note => {
@@ -4009,36 +4203,9 @@
     state.noteSelectionSelectedIDs = new Set(selection.selectedIds);
     updateMoveFolderControl();
     const list = $("note-list");
-    const enter = $("note-selection-enter");
-    enter.hidden = Boolean(state.searchPage);
-    enter.disabled = Boolean(state.searchPage || !scope.ids.length || state.noteSelectionBusy);
-    enter.setAttribute("aria-pressed", String(selection.active));
-    enter.textContent = selection.active ? "Done" : "Select";
     const actionBar = $("note-selection-actions");
     actionBar.hidden = !selection.active || Boolean(state.searchPage);
     list.classList.toggle("is-note-selecting", selection.active);
-    const headerControl = $("note-selection-select-all-control");
-    const headerSelectAll = $("note-selection-select-all-checkbox");
-    const selectedCount = selection.selectedIds.length;
-    const allSelected = scope.ids.length > 0 && selectedCount === scope.ids.length;
-    const partiallySelected = selectedCount > 0 && !allSelected;
-    headerSelectAll.checked = allSelected;
-    headerSelectAll.indeterminate = partiallySelected;
-    headerSelectAll.disabled = state.noteSelectionBusy || !scope.ids.length || Boolean(state.searchPage);
-    headerControl.hidden = Boolean(state.searchPage) || !scope.ids.length;
-    headerSelectAll.setAttribute("aria-checked", partiallySelected ? "mixed" : String(allSelected));
-    headerSelectAll.setAttribute("aria-label", partiallySelected
-      ? "Select all notes, " + selectedCount + " of " + scope.ids.length + " selected"
-      : (allSelected ? "Clear selection of all notes" : "Select all notes"));
-    list.querySelectorAll(".note-row-select").forEach(function (checkbox) {
-      const selected = selection.selectedIds.includes(checkbox.closest(".note-row")?.dataset.recordName);
-      checkbox.checked = selected;
-      checkbox.disabled = state.noteSelectionBusy;
-      const label = (selected ? "Deselect " : "Select ") + (checkbox.dataset.noteTitle || "note");
-      checkbox.setAttribute("aria-label", label);
-      checkbox.setAttribute("aria-checked", String(selected));
-      checkbox.title = label;
-    });
     const canMutate = Boolean(state.database && !state.accountCacheSuspended && !state.showingArchive);
     for (const id of ["note-selection-action-move", "note-selection-action-new-folder", "note-selection-action-archive"]) {
       const button = $(id);
@@ -4082,6 +4249,15 @@
       card.tabIndex = on ? 0 : -1;
       const more = card.querySelector(".note-row-more-actions");
       if (more) more.tabIndex = on ? 0 : -1;
+      const select = card.querySelector(".note-row-select");
+      if (select) {
+        const selected = state.noteSelectionSelectedIDs.has(card.dataset.recordName);
+        const title = card.querySelector(".note-row-title")?.textContent || "Untitled";
+        select.tabIndex = on ? 0 : -1;
+        select.setAttribute("aria-pressed", String(selected));
+        select.setAttribute("aria-label", (selected ? "Deselect " : "Select ") + title);
+        select.classList.toggle("is-selected", selected);
+      }
       card.classList.toggle("is-cursor", on);
       card.classList.toggle("is-selected", card.dataset.recordName === (activeRichNote ? "rich-note-" + activeRichNote.id : state.selectedRecordName));
       card.classList.toggle("is-batch-selected", batchSelected);
@@ -4172,6 +4348,7 @@
       count.removeAttribute("aria-label");
     }
     $("list-heading").textContent = state.showingArchive ? "Archive" : state.showingUnfiled ? "Unfiled" : (state.selectedFolder ? state.selectedFolder.split("/").pop() : "All Notes");
+    updateNoteSortMenu();
     if (!visible.length) {
       list.replaceChildren();
       list.removeAttribute("aria-activedescendant");
@@ -4530,7 +4707,7 @@
       if (notePage && active) notePage.setAttribute("aria-labelledby", tab.id);
     });
     reconcileNoteChildren(tabList, groups);
-    track.classList.toggle("is-overflowing", track.scrollWidth > track.clientWidth + 1);
+    track.classList.toggle("is-overflowing", tabList.scrollWidth > tabList.clientWidth + 1);
     const emphasis = track.querySelector(".note-tab-group:focus-within") || track.querySelector(".note-tab-group:hover") || track.querySelector(".note-tab-group.is-active");
     moveNoteTabHighlight(track, emphasis);
   }
@@ -4597,6 +4774,7 @@
     updateArborName();
     renderFolderTree();
     renderNotes();
+    void refreshNotePins();
     applyLayout();
     applyAppearance();
     const emptyStateCopy = $("empty-state-copy");
@@ -5306,8 +5484,6 @@
     syncNoteFontChoices("settings", "body", state.appearance.bodyFont);
     const noteSortOrder = $("note-sort-order");
     if (noteSortOrder) noteSortOrder.value = state.preferences.noteSortOrder;
-    const headerNoteSortOrder = $("note-sort-order-header");
-    if (headerNoteSortOrder) headerNoteSortOrder.value = state.preferences.noteSortOrder;
     $("week-start").value = String(state.preferences.weekStart);
     const name = $("settings-display-name");
     if (name && document.activeElement !== name) name.value = settingsAccountName();
@@ -6716,6 +6892,7 @@
       renderNoteDate(note);
       createEditor("", handle.document);
       renderNotes();
+      void refreshNotePins();
       if (window.matchMedia("(max-width: 760px)").matches) frame.classList.add("mobile-note-open", "mobile-editor-open");
       $("note-body").focus();
       return true;
@@ -7210,6 +7387,7 @@
   }
 
   function markdownForEditorBlock(block) {
+    if (block.nodeType === Node.ELEMENT_NODE && block.dataset.arborEmptyNewNoteHeading === "true" && !block.textContent.trim()) return "";
     if (block.nodeType === Node.TEXT_NODE) return (block.nodeValue || "").replace(/\u00a0/g, " ").trim();
     if (block.nodeType !== Node.ELEMENT_NODE) return "";
     if (block.tagName === "UL" || block.tagName === "OL") {
@@ -8401,17 +8579,20 @@
     }
   }
 
-  let savedHeadingSelection = null;
   let savedFormattingSelection = null;
   let savedInsertSelection = null;
 
   function syncHeadingLevelControl() {
-    const control = $("editor-heading-level");
     const body = $("note-body");
     const selection = window.getSelection();
-    if (!control || !body || !selection?.anchorNode || !body.contains(selection.anchorNode)) return;
-    const block = editorBlockForNode(body, selection.anchorNode);
-    control.value = /^H[1-6]$/.test(block.tagName) ? block.tagName.toLowerCase() : "p";
+    let level = "";
+    if (body && selection?.anchorNode && body.contains(selection.anchorNode)) {
+      const block = editorBlockForNode(body, selection.anchorNode);
+      if (/^H[12]$/.test(block.tagName)) level = block.tagName.toLowerCase();
+    }
+    document.querySelectorAll(".editor-heading-button[data-heading-level]").forEach(function (button) {
+      button.setAttribute("aria-pressed", String(button.dataset.headingLevel === level));
+    });
   }
 
   function updateEditorToolbarViewport() {
@@ -8527,10 +8708,9 @@
     inspectorSelection = null;
     cancelAutomaticSpellingContextRequests();
     state.autoCorrectionReturnBoundary = null;
-    savedHeadingSelection = null;
     savedFormattingSelection = null;
     savedInsertSelection = null;
-    if ($("editor-heading-level")) $("editor-heading-level").value = "p";
+    document.querySelectorAll(".editor-heading-button").forEach(button => button.setAttribute("aria-pressed", "false"));
     if (state.editor) { state.editor.destroy(); state.editor = null; }
     const container = $("rich-editor"); container.replaceChildren();
     const body = createNoteBody();
@@ -8564,11 +8744,20 @@
     const render = doc => richLibrary.editableDocument(body, doc, safeMarkdownHref, typedCaretText);
     const bindDocument = (doc, restored) => attachments ? attachments.bind(doc, render, restored) : render(doc);
     if (richDocument) readRichDocument = bindDocument(richDocument);
-    else renderEditableMarkdown(body, value);
+    else if (state.pendingNewNoteRecords.has(state.selectedRecordName) && !String(value || "").trim()) {
+      body.innerHTML = '<h1 data-arbor-empty-new-note-heading="true"><br></h1>';
+    } else renderEditableMarkdown(body, value);
     if (!richDocument) syncDuplicateTitleHeading(body, $("note-title") && $("note-title").value);
     const markdownTyping = trackMarkdownTyping(body);
     const onInput = function (event) {
       clearTypedPairCaret(body, false);
+      const emptyNewTitle = body.querySelector('[data-arbor-empty-new-note-heading="true"]');
+      if (emptyNewTitle) {
+        const selection = window.getSelection();
+        const activeBlock = selection?.anchorNode && body.contains(selection.anchorNode) ? editorBlockForNode(body, selection.anchorNode) : null;
+        if (activeBlock === emptyNewTitle && emptyNewTitle.textContent.trim()) emptyNewTitle.removeAttribute("data-arbor-empty-new-note-heading");
+        else if (activeBlock && activeBlock !== emptyNewTitle) emptyNewTitle.remove();
+      }
       if (event.inputType === "insertParagraph" && !event.isComposing) resetHardReturnFormatting(body);
       // Some engines leave a bare break after Select All and Delete. Give
       // the empty editor the same paragraph structure as a new note.
@@ -10928,10 +11117,11 @@
       return '<option value="' + escapeHTML(folder.path) + '">' + escapeHTML(folder.path) + "</option>";
     }).join("");
     $("folder-select").value = note.folderPath || "";
-    $("star-button").hidden = state.nativeSchema;
-    $("star-button").classList.toggle("is-starred", note.starred);
-    $("star-button").setAttribute("aria-label", note.starred ? "Unstar note" : "Star note");
-    $("star-button").title = note.starred ? "Unstar note" : "Star note";
+    const pinAction = $("pin-note-button");
+    const isPinned = notePinVisibleInFolder(note, notePinIndex.get(note.recordName));
+    pinAction.hidden = noteIsArchived(note);
+    pinAction.textContent = isPinned ? "Unpin note" : "Pin note";
+    pinAction.setAttribute("aria-pressed", String(isPinned));
     empty.hidden = true; workspace.hidden = false;
     workspace.classList.remove("note-entering");
     void workspace.offsetWidth;
@@ -16518,34 +16708,41 @@
     } catch (error) { showToast(readableError(error), true); }
   }
 
-  async function toggleStar(recordName) {
+  async function togglePin(recordName) {
     const name = typeof recordName === "string" ? recordName : (state.actionMenuRecordName || state.selectedRecordName);
-    let noteToStar = state.notes.find(function (item) { return item.recordName === name; });
-    if (!noteToStar || state.nativeSchema || isArchived(noteToStar.record)) return;
+    if (!name || notePinBusyNames.has(name) || state.showingArchive || browserOffline()) return;
     const session = state.accountSession;
+    const owner = browserLibraryOwner();
+    let note = allLibraryNotes().find(item => item.recordName === name);
+    if (!note || noteIsArchived(note) || !state.database || !owner) return;
+    notePinBusyNames.add(name);
+    renderNotes();
     try {
       await flushSave();
-      if (!accountSessionCurrent(session)) return;
-      noteToStar = state.notes.find(function (item) { return item.recordName === name; });
-      if (!noteToStar || state.nativeSchema || isArchived(noteToStar.record)) return;
-      const navigationBefore = navigationSnapshot();
-      const beforePatch = patchForRecord(noteToStar.record, ["isStarred"]);
-      const record = cloneRecord(noteToStar.record);
-      const value = Number(fieldValue(record, "isStarred") || 0) === 0 ? 1 : 0;
-      setField(record, "isStarred", value);
-      setField(record, "modifiedAt", new Date());
-      const response = assertResponse(await saveToDatabase(record));
-      if (!accountSessionCurrent(session)) return;
-      const saved = response.records && response.records[0] ? response.records[0] : record;
-      state.records.set(saved.recordName, saved);
-      syncDerivedCollections();
-      const note = state.notes.find(function (item) { return item.recordName === saved.recordName; });
-      if (state.selectedRecordName === saved.recordName) selectNote(note);
+      if (!accountSessionCurrent(session) || browserLibraryOwner() !== owner || browserOffline()) return;
+      note = allLibraryNotes().find(item => item.recordName === name);
+      if (!note || noteIsArchived(note)) return;
+      const context = await notePinContext();
+      if (!context?.current()) throw new Error("Pins are unavailable until your private Notes library is connected.");
+      const latest = (await context.store.read([name])).get(name);
+      if (!context.current() || browserLibraryOwner() !== owner) return;
+      const activeHere = notePinVisibleInFolder(note, latest, state.selectedFolder, state.showingArchive);
+      const next = activeHere ? null : notePinValueForFolder(note, state.selectedFolder, !state.selectedFolder);
+      const saved = await context.store.write(name, next);
+      if (!context.current() || browserLibraryOwner() !== owner) return;
+      notePinIndex = new Map(notePinIndex);
+      if (saved?.pinned) notePinIndex.set(name, saved);
+      else notePinIndex.delete(name);
+      notePinAccount = owner;
+      notePinSignature = JSON.stringify([owner, [...new Set(allLibraryNotes().map(item => item.recordName))].sort()]);
       closeNoteActions();
       renderAll();
-      recordPatchHistory(name, Number(beforePatch.isStarred || 0) ? "Unstar note" : "Star note", ["isStarred"], beforePatch, patchForRecord(saved, ["isStarred"]), navigationBefore, navigationSnapshot());
+      showToast(activeHere ? "Note unpinned." : "Note pinned.");
     } catch (error) {
-      showToast(readableError(error), true);
+      if (accountSessionCurrent(session) && browserLibraryOwner() === owner) showToast(readableError(error), true);
+    } finally {
+      notePinBusyNames.delete(name);
+      if (accountSessionCurrent(session) && browserLibraryOwner() === owner) renderNotes();
     }
   }
 
@@ -16564,8 +16761,6 @@
     const commandRunning = Boolean(state.historyCommandPromise);
     const undo = $("undo-action-button");
     const redo = $("redo-action-button");
-    const editorUndo = $("undo-editor-button");
-    const editorRedo = $("redo-editor-button");
     const pendingCreate = pendingListCreationIsNext(history);
     const undoDisabled = unavailable || commandRunning || !history || (!history.canUndo && !pendingCreate);
     const redoDisabled = unavailable || commandRunning || !history || !history.canRedo;
@@ -16574,8 +16769,8 @@
     const apple = shortcutPlatformIsApple();
     const undoBinding = state.shortcutBindings.find(item => item.id === "undo");
     const redoBinding = state.shortcutBindings.find(item => item.id === "redo");
-    [[undo, undoDisabled, undoTitle, "Undo", undoBinding], [editorUndo, undoDisabled, undoTitle, "Undo", undoBinding],
-      [redo, redoDisabled, redoTitle, "Redo", redoBinding], [editorRedo, redoDisabled, redoTitle, "Redo", redoBinding]]
+    [[undo, undoDisabled, undoTitle, "Undo", undoBinding],
+      [redo, redoDisabled, redoTitle, "Redo", redoBinding]]
       .forEach(function ([button, disabled, title, label, binding]) {
         if (!button) return;
         button.disabled = disabled;
@@ -17875,9 +18070,11 @@
       return '<option value="' + escapeHTML(folder.path) + '">' + escapeHTML(folder.path) + "</option>";
     }).join("");
     $("folder-select").value = note.folderPath || "";
-    $("star-button").hidden = state.nativeSchema || archived;
-    $("star-button").classList.toggle("is-starred", note.starred);
-    $("star-button").textContent = note.starred ? "Unstar note" : "Star note";
+    const pinButton = $("pin-note-button");
+    const pinned = notePinVisibleInFolder(note, notePinIndex.get(note.recordName));
+    pinButton.hidden = archived;
+    pinButton.textContent = pinned ? "Unpin note" : "Pin note";
+    pinButton.setAttribute("aria-pressed", String(pinned));
     $("archive-note-button").hidden = note.rich && note.shared === true;
     $("archive-note-button").textContent = archived ? "Restore from Archive" : "Move to Archive";
     $("archive-note-button").setAttribute("aria-label", archived ? "Restore note from Archive" : "Move note to Archive");
@@ -18149,6 +18346,12 @@
     folderButton.hidden = archived || note.rich && config.adaptiveFilingEnabled !== true;
     folderButton.disabled = selected && (state.noteSelectionBusy || !state.database);
     archiveButton.hidden = selected || note.rich && note.shared === true;
+    const pinButton = $("context-pin-note");
+    const pinned = notePinVisibleInFolder(note, notePinIndex.get(recordName));
+    pinButton.hidden = archived || selected;
+    pinButton.disabled = !state.database || state.accountCacheSuspended || browserOffline() || notePinBusyNames.has(recordName);
+    pinButton.setAttribute("aria-checked", String(pinned));
+    pinButton.querySelector("span").textContent = pinned ? "Unpin Note" : "Pin Note";
     $("context-select-note").hidden = selected || !fromRail;
     $("context-select-note").disabled = state.noteSelectionBusy;
     const showManualOrderActions = !archived && state.preferences.noteSortOrder === "manual";
@@ -18496,11 +18699,14 @@
       button.addEventListener("pointerdown", function () {
         if (button.dataset.richFormat) savedFormattingSelection = captureEditorSelection($("note-body"));
       });
+      button.addEventListener("focus", function () {
+        if (button.dataset.richFormat) savedFormattingSelection = captureEditorSelection($("note-body"));
+      });
       button.addEventListener("mousedown", function (event) { event.preventDefault(); });
       if (button.dataset.richFormat) button.addEventListener("click", function () {
           if (savedFormattingSelection) restoreEditorSelection($("note-body"), savedFormattingSelection);
           savedFormattingSelection = null;
-          applyRichFormat(button.dataset.richFormat);
+          applyRichFormat(button.dataset.richFormat, button.dataset.headingLevel);
         });
     });
     formattingToolbar.addEventListener("focusin", function (event) {
@@ -18517,18 +18723,6 @@
       formattingButtons[next].tabIndex = 0;
       focusedButton.tabIndex = -1;
       formattingButtons[next].focus();
-    });
-    const headingLevelControl = $("editor-heading-level");
-    function rememberHeadingSelection() { savedHeadingSelection = captureEditorSelection($("note-body")); }
-    headingLevelControl.addEventListener("pointerdown", rememberHeadingSelection);
-    headingLevelControl.addEventListener("focus", rememberHeadingSelection);
-    headingLevelControl.addEventListener("change", function () {
-      const value = headingLevelControl.value;
-      const body = $("note-body");
-      if (savedHeadingSelection) restoreEditorSelection(body, savedHeadingSelection);
-      savedHeadingSelection = null;
-      body.focus({ preventScroll: true });
-      applyRichFormat("heading", value);
     });
     const insertTrigger = $("editor-insert-trigger");
     const insertMenu = $("editor-insert-menu");
@@ -18593,7 +18787,6 @@
       body.focus({ preventScroll: true });
       savedInsertSelection = null;
       if (action === "heading") {
-        headingLevelControl.value = "h2";
         applyRichFormat("heading", "h2");
       } else if (action === "checklist") applyRichFormat("checklist");
       else if (action === "divider") applyRichFormat("divider");
@@ -18670,10 +18863,6 @@
     $("new-folder-button").addEventListener("click", function (event) {
       createFolder(undefined, { fromKeyboard: event.detail === 0 });
     });
-    $("note-selection-enter").addEventListener("click", function () {
-      if (noteSelection.snapshot().active) exitNoteSelection(true);
-      else enterNoteSelection();
-    });
     $("note-selection-action-move").addEventListener("click", function () {
       openSelectedMovePicker(this);
     });
@@ -18688,22 +18877,6 @@
       noteSelection.selectAll();
       announceNoteSelection(true);
       renderNoteSelectionControls(orderedVisibleNotes());
-      applyListCursor();
-    });
-    $("note-selection-select-all-checkbox").addEventListener("change", function () {
-      if (state.noteSelectionBusy) return;
-      const visible = orderedVisibleNotes();
-      const scope = currentNoteSelectionScope(visible);
-      if (this.checked) {
-        if (!noteSelection.snapshot().active) noteSelection.enter(scope);
-        noteSelection.selectAll();
-        announceNoteSelection(true);
-      } else if (noteSelection.snapshot().active) {
-        noteSelection.clear();
-        announceNoteSelection();
-      }
-      state.noteSelectionSelectedIDs = new Set(noteSelection.snapshot().selectedIds);
-      renderNoteSelectionControls(visible);
       applyListCursor();
     });
     $("context-select-note").addEventListener("click", function () {
@@ -18734,7 +18907,7 @@
     // Sync can shrink the list and scroll a pressed row away from a stationary mouse.
     $("note-list").addEventListener("pointerdown", function (event) {
       const row = event.target.closest(".note-row");
-      if (row && !event.target.closest(".note-row-favorite, .note-row-select-control") && event.pointerType === "mouse" && event.button === 0 && event.isTrusted) {
+      if (row && !event.target.closest(".note-row-select, .note-row-more-actions") && event.pointerType === "mouse" && event.button === 0 && event.isTrusted) {
         row.setPointerCapture(event.pointerId);
       }
     });
@@ -18924,7 +19097,12 @@
     $("folder-archive-dialog").addEventListener("close", function () { folderArchivePendingPath = ""; });
     $("new-note-button").addEventListener("click", openCapture);
     $("empty-new-note-button").addEventListener("click", openCapture);
-    $("star-button").addEventListener("click", toggleStar);
+    $("pin-note-button").addEventListener("click", function () { void togglePin(); });
+    $("context-pin-note").addEventListener("click", function () {
+      const name = state.actionMenuRecordName;
+      closeNoteActions();
+      if (name) void togglePin(name);
+    });
     $("context-open-note").addEventListener("click", function () {
       const recordName = state.actionMenuRecordName;
       closeNoteActions();
@@ -19301,8 +19479,6 @@
     $("shortcut-help-close").addEventListener("click", closeShortcutHelp);
     $("undo-action-button").addEventListener("click", function () { performHistoryCommand("undo"); });
     $("redo-action-button").addEventListener("click", function () { performHistoryCommand("redo"); });
-    $("undo-editor-button").addEventListener("click", function () { performHistoryCommand("undo"); });
-    $("redo-editor-button").addEventListener("click", function () { performHistoryCommand("redo"); });
     $("shortcut-help").addEventListener("cancel", function (event) {
       event.preventDefault();
       closeShortcutHelp();
@@ -19513,29 +19689,9 @@
         items[nextIndex].focus();
       });
     });
-    function changeNoteSortOrder(rawValue, origin) {
-      const value = noteSorting.normalizeOrder(rawValue);
-      if (state.preferences.noteSortOrder === value) return;
-      const before = capturePreferences();
-      if (value === "manual") {
-        state.preferences.manualSortFallbackOrder = noteSorting.normalizeFallbackOrder(state.preferences.noteSortOrder);
-      } else {
-        state.preferences.manualSortFallbackOrder = value;
-      }
-      state.preferences.noteSortOrder = value;
-      manualOrderSyncSignature = "";
-      persistSettingsPreferences();
-      syncSettingsControls();
-      renderNotes();
-      recordPreferenceChange(before, "Change note list sorting", origin);
-    }
     const noteSortOrder = $("note-sort-order");
     if (noteSortOrder) noteSortOrder.addEventListener("change", function () {
       changeNoteSortOrder(noteSortOrder.value, "settings-note-sort");
-    });
-    const headerNoteSortOrder = $("note-sort-order-header");
-    if (headerNoteSortOrder) headerNoteSortOrder.addEventListener("change", function () {
-      changeNoteSortOrder(headerNoteSortOrder.value, "header-note-sort");
     });
     $("week-start").addEventListener("change", function (event) {
       const before = capturePreferences();
@@ -19768,17 +19924,20 @@
   });
   window.addEventListener("focus", function () {
     void discoverPrivateRichNotes();
+    void refreshNotePins(true);
     void refreshManualOrders(true);
     void refreshManualFolderOrders(true);
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
       void discoverPrivateRichNotes();
+      void refreshNotePins(true);
       void refreshManualOrders(true);
       void refreshManualFolderOrders(true);
     }
   });
   window.addEventListener("online", function () {
+    void refreshNotePins(true);
     void refreshManualOrders(true);
     void refreshManualFolderOrders(true);
     if (richLibrary?.current()) {

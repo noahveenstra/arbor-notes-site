@@ -5,7 +5,7 @@ export { editableDocument };
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
-const empty = decoder.decode(encodeDocument({ format: "arbor.rich-text", version: 1, blocks: [{ type: "paragraph", runs: [] }] }));
+const empty = decoder.decode(encodeDocument({ format: "arbor.rich-text", version: 1, blocks: [{ type: "heading", level: 1, runs: [] }] }));
 
 function preview(document) {
   const lines = [];

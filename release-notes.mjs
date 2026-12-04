@@ -1,6 +1,13 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.18";
+export const WEB_VERSION = "0.1.19";
 export const releaseNotes = [
+  {
+    version: "0.1.19", date: "2026-12-04",
+    New: ["Sort notes from the list header and select them with the row hover controls.",
+      "Pin a note across All Notes, or within a folder and its subfolders. Pins sync between web Notes browsers.",
+      "New notes begin with an H1. Choose H1 or H2 directly from the formatting toolbar."],
+    Improved: ["Search results dim the workspace behind them. Note menus, tab spacing, and the Archive rail have been refined."]
+  },
   {
     version: "0.1.18", date: "2026-12-04",
     New: ["Search and sort your notes, reorder notes and folders, and move a multi-selection with Undo.",

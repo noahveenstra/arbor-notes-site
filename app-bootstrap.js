@@ -21,7 +21,8 @@ const CLOUDKIT_WEB_ZONE_URL = "./cloudkit-web-zone.mjs?v=arb-17-native-field-con
 const CLOUDKIT_WEB_SERVICES_URL = "./cloudkit-encrypted-web-services.mjs?v=arb-235-batched-archive-20261128-a";
 const NOTE_SELECTION_URL = "./note-selection.mjs?v=arb-221-post370-20261127-a";
 const NOTE_METADATA_URL = "./note-metadata.mjs?v=arb-288-delete-marker";
-const APP_SCRIPT_URL = "./app.js?v=arb-442-recall-settings-20261204";
+const APP_SCRIPT_URL = "./app.js?v=arb-446-scale-and-shared-files-20261204";
+const UI_SCALE_URL = "./ui-scale.mjs?v=arb-446-scale-baseline-20261204";
 const PROOFREADING_SCHEDULE_URL = "./proofreading-schedule.mjs?v=arb-260-coverage";
 let startupStatusTimer = null;
 
@@ -243,6 +244,7 @@ async function startApp() {
   globalThis.ArborCloudKitWebServices = await importModule(CLOUDKIT_WEB_SERVICES_URL);
   globalThis.ArborNoteSelection = await importModule(NOTE_SELECTION_URL);
   globalThis.ArborNoteMetadata = await importModule(NOTE_METADATA_URL);
+  globalThis.ArborUiScale = await importModule(UI_SCALE_URL);
   try {
     globalThis.ArborProofreadingSchedule = await importModule(PROOFREADING_SCHEDULE_URL);
   } catch (error) {

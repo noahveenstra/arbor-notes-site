@@ -1,14 +1,15 @@
 /* Layout variables. Color, type, and material tokens live in styles.css. */
 :root {
+  --ui-scale: 1.1;
   --app-scale: calc(.75 * var(--ui-scale, 1));
   --note-body-width: 70%;
   --note-body-size: 18px;
   --note-title-size: calc(var(--note-body-size) * 31 / 18);
 }
 
-:root[data-ui-scale="90"] { --ui-scale: .9; }
-:root[data-ui-scale="110"] { --ui-scale: 1.1; }
-:root[data-ui-scale="125"] { --ui-scale: 1.25; }
+:root[data-ui-scale="80"] { --ui-scale: .9; }
+:root[data-ui-scale="90"] { --ui-scale: 1; }
+:root[data-ui-scale="115"] { --ui-scale: 1.25; }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }

@@ -17,6 +17,7 @@
   const runSnapshotBatch = window.ArborNoteSelection.runSnapshotBatch;
   let noteSelectionOperation = null;
   const keyboardShortcutPreferences = window.ArborKeyboardShortcutPreferences;
+  const uiScale = window.ArborUiScale;
   const autoFilingPreference = window.ArborAutoFilingPreference;
   const keyboardShortcutSync = window.ArborKeyboardShortcutSync;
   const { lexicalSearchNotes: searchLexically, createLexicalIndex } = window.ArborSearchLogic;
@@ -535,11 +536,18 @@
     if (!has("bodyFont") || !Object.prototype.hasOwnProperty.call(FONT_OPTIONS, appearance.bodyFont)) appearance.bodyFont = appearance.font;
     appearance.font = appearance.bodyFont;
     if (!["system", "dark", "light"].includes(appearance.theme)) appearance.theme = "system";
-    if (!["90", "100", "110", "125"].includes(appearance.uiScale)) appearance.uiScale = "100";
+    const migratingScale = Boolean(stored && Number(stored.uiScaleVersion) !== 2);
+    appearance.uiScale = migratingScale
+      ? uiScale.normalizeUiScale(stored.uiScale, stored.uiScaleVersion)
+      : uiScale.normalizeUiScale(appearance.uiScale, 2);
+    appearance.uiScaleVersion = 2;
     if (!ONBOARDING_ACCENTS.includes(appearance.accent)) appearance.accent = "teal";
     appearance.glass = normalizeGlassMaterial(appearance.glass);
     appearance.bodyWidth = MARGIN_OPTIONS[appearance.margins];
     appearance.bodySize = TEXT_SIZE_OPTIONS[appearance.textSize];
+    if (migratingScale) {
+      try { localStorage.setItem("arbor.web.appearance.v1", JSON.stringify(appearance)); } catch (_) {}
+    }
     state.preferences.tabsEnabled = Boolean(state.preferences.tabsEnabled);
     state.preferences.confirmFolderArchive = state.preferences.confirmFolderArchive !== false;
     state.preferences.checkGrammarSuggestions = state.preferences.checkGrammarSuggestions !== false;
@@ -1828,14 +1836,6 @@
     return exact;
   }
 
-  const richAttachmentShareMessage = "This note has attachments. Arbor can’t copy those files into the shared note yet, so sharing stays unavailable until they’re removed.";
-
-  function richNoteHasAttachments(id) {
-    if (!activeRichNote || canonicalNoteID(activeRichNote.id) !== id) return false;
-    const body = activeRichNote.currentBody();
-    return typeof body === "string" && body.includes('"type":"attachment"');
-  }
-
   function activeShareNote() {
     const key = historyNoteId();
     const richOpen = Boolean(activeRichNote || sharedPage?.rich || pendingShareNoteId);
@@ -1936,8 +1936,7 @@
     const target = activeShareNote();
     const noteId = target?.id || "";
     const account = sharedNoteSession();
-    const filesBlockShare = Boolean(target?.rich && !target.owned && richNoteHasAttachments(noteId));
-    const canShare = Boolean(account && noteId && !target?.received && !filesBlockShare && (!target?.archived || target.owned));
+    const canShare = Boolean(account && noteId && !target?.received && (!target?.archived || target.owned));
     const identity = historyNoteId() || "";
     if (disclosure.dataset.noteId !== identity) {
       disclosure.open = false;
@@ -1948,8 +1947,7 @@
     button.hidden = !canShare;
     button.disabled = Boolean(sharePreparingRecord);
     button.textContent = sharingError ? "Try again" : "Sharing options";
-    const normalCopy = filesBlockShare ? richAttachmentShareMessage :
-      canShare ? "Invite people to view or edit, or publish a view-only link." :
+    const normalCopy = canShare ? "Invite people to view or edit, or publish a view-only link." :
       (state.demo ? "Sign in to iCloud to share notes." : "Sharing is unavailable for this note.");
     const copy = (target && sharePreparingRecord === target.key) ? "Preparing sharing options…" : sharingError || normalCopy;
     if ($("about-sharing-copy").textContent !== copy) $("about-sharing-copy").textContent = copy;
@@ -2115,10 +2113,31 @@
           ]);
           if (!current()) return;
           const source = richDocumentToSharedSource(decodeDocument(new TextEncoder().encode(activeRichNote.currentBody())));
-          if (source.attachments.length) throw new Error(richAttachmentShareMessage);
+          if (source.attachments.length) {
+            if (!richAttachments) throw new Error("Open this note again so Arbor can prepare its files for sharing.");
+            const [{ attachmentIdentity }, { previewType }] = await Promise.all([
+              import("./attachments/references.mjs"), import("./attachments/original.mjs"),
+            ]);
+            const identified = source.attachments.map(attachment => {
+              const match = attachmentIdentity.exec(attachment.attachmentId);
+              if (!match) throw new Error("Arbor couldn’t identify “" + attachment.label + "” for sharing.");
+              return { ...attachment, id: match[2] };
+            });
+            source.attachments = [];
+            for (const attachment of identified) {
+              let file;
+              try {
+                file = (await richAttachments.prepareRestore([attachment.id], current)).get(attachment.id);
+              } catch (error) {
+                throw new Error("Arbor couldn’t prepare “" + attachment.label + "” for sharing. No shared note was created.", { cause: error });
+              }
+              if (!(file instanceof Blob)) throw new Error("Arbor couldn’t recover “" + attachment.label + "” for sharing. No shared note was created.");
+              source.attachments.push({ ...attachment, file, type: await previewType(file) });
+            }
+          }
           prepared = await owner.prepare(id, {
             title: source.title, bodyMarkdown: source.bodyMarkdown,
-            bodyPlainText: source.bodyPlainText, bodyDelta: source.bodyDelta,
+            bodyPlainText: source.bodyPlainText, bodyDelta: source.bodyDelta, attachments: source.attachments,
           });
         } else {
           if (target.owned || !state.editor) throw new Error("The shared note has not finished loading.");
@@ -2297,7 +2316,7 @@
   const WELCOME_PRESETS = {
     studio: { accent: "cobalt", theme: "system", uiScale: "100", headerFont: "sans", bodyFont: "sans", textSize: "small", margins: "compact", tabsEnabled: false },
     paper: { accent: "sienna", theme: "light", uiScale: "100", headerFont: "averia-bold-italic", bodyFont: "averia", textSize: "medium", margins: "roomy", tabsEnabled: false },
-    night: { accent: "purple", theme: "dark", uiScale: "110", headerFont: "sans", bodyFont: "sans", textSize: "medium", margins: "compact", tabsEnabled: true }
+    night: { accent: "purple", theme: "dark", uiScale: "100", headerFont: "sans", bodyFont: "sans", textSize: "medium", margins: "compact", tabsEnabled: true }
   };
   const PREVIEW_NOTES = {
     studio: { title: "A place to think", body: "Keep the good ideas close. Give the unfinished ones a little room to grow." },
@@ -2757,7 +2776,7 @@
     const draft = welcomeDraft;
     preview.dataset.theme = draft.theme;
     preview.dataset.accent = draft.accent;
-    preview.style.setProperty("--preview-scale", Number(draft.uiScale) / 100);
+    preview.style.setProperty("--preview-scale", uiScale.uiScaleFactor(draft.uiScale));
     preview.style.setProperty("--preview-note-width", MARGIN_OPTIONS[draft.margins] + "%");
     preview.style.setProperty("--preview-note-size", TEXT_SIZE_OPTIONS[draft.textSize] + "px");
     applyFontVariables("header", "preview", draft.headerFont, preview);
@@ -2784,6 +2803,7 @@
     const { tabsEnabled, ...appearance } = welcomeDraft;
     state.appearance = {
       ...appearance,
+      uiScaleVersion: 2,
       font: appearance.bodyFont,
       bodyWidth: MARGIN_OPTIONS[appearance.margins],
       bodySize: TEXT_SIZE_OPTIONS[appearance.textSize]

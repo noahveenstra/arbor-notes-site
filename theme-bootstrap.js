@@ -8,7 +8,11 @@
     var stored = JSON.parse(localStorage.getItem("arbor.web.appearance.v1") || "null");
     if (stored && (stored.theme === "light" || stored.theme === "dark" || stored.theme === "system")) theme = stored.theme;
     if (stored && stored.glass && stored.glass.enabled === false) interfaceMaterial = "classic";
-    if (stored && ["90", "100", "110", "125"].includes(stored.uiScale)) uiScale = stored.uiScale;
+    if (stored && Number(stored.uiScaleVersion) === 2 && ["80", "90", "100", "115"].includes(stored.uiScale)) {
+      uiScale = stored.uiScale;
+    } else if (stored) {
+      uiScale = ({ "90": "80", "100": "100", "110": "100", "125": "115" })[stored.uiScale] || "100";
+    }
   } catch (error) {}
 
   var root = document.documentElement;

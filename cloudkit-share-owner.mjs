@@ -19,10 +19,19 @@ async function encodeSnapshot(noteID, source) {
   const replica = await openSharedNoteReplica({ noteID, initial: source });
   try {
     const initial = await replica.snapshot();
+    const attachmentAnchors = [];
+    for (const attachment of source.attachments || []) {
+      if (!attachment?.file) continue;
+      const offset = attachment.offset;
+      if (!Number.isSafeInteger(offset) || offset < 0) throw new Error("A file’s place in this note could not be preserved.");
+      const anchor = await replica.anchor({ anchor: offset, head: offset, anchorAffinity: -1, headAffinity: -1 });
+      attachmentAnchors.push({ id: attachment.id, anchor });
+    }
     return {
       ...initial,
       bodyMarkdown: source.bodyMarkdown,
       stateUpdate: await replica.exportState(),
+      attachmentAnchors,
     };
   } finally {
     replica.close();
@@ -116,7 +125,8 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
     const snapshot = await makeSnapshot(noteID, source);
     checkCurrent();
     if (publishedView && publication?.files.length) snapshot.publishedFiles = publication.files;
-    const data = new Blob([JSON.stringify(snapshot)]);
+    const { attachmentAnchors = [], ...snapshotData } = snapshot;
+    const data = new Blob([JSON.stringify(snapshotData)]);
     if (data.size > maxOwnerSnapshotSize) throw new Error("This note is too large to start sharing on Web.");
     await client.ensureRecordZone(zoneID);
     checkCurrent();
@@ -149,6 +159,14 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
       createdAt: encrypted("TIMESTAMP", now),
     } };
     let attachCheckpoint = { operationType: "create", record: { ...checkpoint, parent: { recordName: noteID, action: "NONE" } } };
+    let sharedAttachmentRecords = [];
+    if (!publishedView && source.attachments?.length) {
+      const { stageSharedAttachmentRecords } = await import("./attachments/shared-copy.mjs");
+      sharedAttachmentRecords = await stageSharedAttachmentRecords({ client, zoneID, noteID,
+        attachments: source.attachments, anchored: attachmentAnchors, check: checkCurrent,
+        maximumFiles: 200 - (previous ? 3 : 2) });
+      checkCurrent();
+    }
     if (publishedView && publication?.files.length) {
       const { copyPublishedFiles, discardPublishedFiles } = await import("./attachments/published.mjs");
       const staged = await client.modifyRecords([{ operationType: "create", record: checkpoint }], zoneID, true);
@@ -175,6 +193,7 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
     checkCurrent();
     const response = await client.modifyRecords([
       rootOperation, attachCheckpoint,
+      ...sharedAttachmentRecords.map(record => ({ operationType: "create", record })),
       ...(previous ? [{ operationType: "delete", record: {
         recordName: previous.root.fields.currentSnapshotRecordName.value,
       } }] : []),
@@ -187,7 +206,15 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
       const winner = await findRoot(noteID);
       if (winner) return winner;
     }
-    if (response.records?.length !== (previous ? 3 : 2) || !root || root.serverErrorCode || !child || child.serverErrorCode) {
+    const failedFile = sharedAttachmentRecords.find(record => {
+      const saved = byName.get(record.recordName);
+      return !saved || saved.serverErrorCode;
+    });
+    if (failedFile) {
+      const name = JSON.parse(failedFile.fields.metadata.value).name;
+      throw new Error("iCloud couldn’t add “" + name + "” to the shared note. No shared note was created.");
+    }
+    if (response.records?.length !== (previous ? 3 : 2) + sharedAttachmentRecords.length || !root || root.serverErrorCode || !child || child.serverErrorCode) {
       throw new Error("iCloud could not prepare the collaborative note.");
     }
     const confirmed = await findRoot(noteID);

@@ -16,7 +16,7 @@
   <link rel="icon" href="./icons/favicon.ico" sizes="any">
   <link rel="icon" href="./icons/favicon-32.png" type="image/png" sizes="32x32">
   <link rel="icon" href="./icons/favicon-16.png" type="image/png" sizes="16x16">
-  <script src="./theme-bootstrap.js?v=classic-material"></script>
+  <script src="./theme-bootstrap.js?v=arb-446-scale-baseline-20261204"></script>
   <script src="./rust-search.js?v=arb-125-integrity-20261126-a" defer></script>
   <style>
     /* First paint matches the notes mockup: canvas #141414, editor card #1c1c1c.
@@ -34,7 +34,7 @@
   <link rel="preload" href="./vendor/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./fonts.css?v=arb-271-averia">
   <link rel="stylesheet" href="./styles.css?v=arb-276-formatting">
-  <link rel="stylesheet" href="./ui.css?v=arb-432-sort-menu-20261204">
+  <link rel="stylesheet" href="./ui.css?v=arb-446-scale-baseline-20261204">
   <link rel="stylesheet" href="./arbor-view.css">
   <link rel="stylesheet" href="./settings.css?v=arb-443-breadcrumb-setting-20261204">
   <link rel="stylesheet" href="./pwa.css?v=reliable-update-banner">
@@ -58,7 +58,7 @@
   <script src="./note-sync.js?v=arb-287-newest-edit" data-required-global="ArborNoteSync" defer></script>
   <script src="./launch-library.js?v=arb-14-edit-journal" data-required-global="ArborLaunchLibrary" defer></script>
   <script src="./auto-filing-preference.js" data-required-global="ArborAutoFilingPreference" defer></script>
-  <script src="./app-bootstrap.js?v=arb-442-recall-settings-20261204" defer></script>
+  <script src="./app-bootstrap.js?v=arb-446-scale-and-shared-files-20261204" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -152,7 +152,7 @@
             </div>
             <div class="welcome-preference">
               <label for="welcome-scale">UI scale</label>
-              <select id="welcome-scale" name="uiScale"><option value="90">90%</option><option value="100">100%</option><option value="110">110%</option><option value="125">125%</option></select>
+              <select id="welcome-scale" name="uiScale"><option value="80">80%</option><option value="90">90%</option><option value="100" selected>100%</option><option value="115">115%</option></select>
             </div>
             <div class="welcome-preference">
               <label for="welcome-header-font">Header font</label>
@@ -897,12 +897,12 @@
                 <button id="settings-open-setup" type="button">Open setup</button>
               </div>
               <div class="settings-setting-row" data-setting-label="UI scale" data-setting-search="zoom interface size workspace density make the app larger or smaller">
-                <div class="settings-setting-copy"><span id="settings-label-uiScale">UI scale</span><small id="settings-help-uiScale">Resize the whole workspace, including note text and rails. This setting stays in this browser.</small></div>
+                <div class="settings-setting-copy"><span id="settings-label-uiScale">UI scale</span><small id="settings-help-uiScale">100% is the default workspace size. This setting stays in this browser.</small></div>
                 <div class="settings-segment" role="radiogroup" aria-labelledby="settings-label-uiScale" aria-describedby="settings-help-uiScale">
+                  <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="uiScale" data-setting-value="80">80%</button>
                   <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="uiScale" data-setting-value="90">90%</button>
                   <button type="button" role="radio" aria-checked="true" tabindex="0" data-setting-group="uiScale" data-setting-value="100" aria-label="100% (default)">100%</button>
-                  <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="uiScale" data-setting-value="110">110%</button>
-                  <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="uiScale" data-setting-value="125">125%</button>
+                  <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="uiScale" data-setting-value="115">115%</button>
                 </div>
               </div>
             </div>

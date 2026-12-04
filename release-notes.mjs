@@ -1,6 +1,11 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.25";
+export const WEB_VERSION = "0.1.26";
 export const releaseNotes = [
+  {
+    version: "0.1.26", date: "2026-12-04",
+    Improved: ["Share rich notes with their attachments; photos, PDFs, and other files keep their place in the shared note.",
+      "The default workspace scale is now labeled 100% at the former 110% size, with saved scale choices adjusted to keep their physical sizes."]
+  },
   {
     version: "0.1.25", date: "2026-12-04",
     Improved: ["Recall uses titles, headings and the words in your notes to find passages on your device. You can open separate matching passages in the same note. Exact note titles appear first, even when a newer note starts with the same words.",
@@ -30,7 +35,7 @@ export const releaseNotes = [
   },
   {
     version: "0.1.21", date: "2026-12-04",
-    Fixed: ["Sharing options work for rich notes. People you invite get the note’s underline, highlight, and fonts. A note that contains files can’t be shared yet, because those files are not copied into the shared note."]
+    Fixed: ["Sharing options work for rich notes. People you invite get the note’s underline, highlight, and fonts."]
   },
   {
     version: "0.1.20", date: "2026-12-04",
@@ -140,6 +145,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.26": { title: "Share notes with their files", summary: "Invite people to rich notes with attachments and use the new 100% workspace baseline." },
   "0.1.25": { title: "Find the passage you remember", summary: "Recall uses the words, headings, and dates in your notes to find and open original passages." },
   "0.1.24": { title: "Recall and note controls", summary: "Open General settings from your profile and choose whether to show note breadcrumbs." },
   "0.1.23": { title: "A clearer history of Arbor", summary: "A spacious release timeline makes changes easier to scan by version and date." },

@@ -131,6 +131,7 @@
   let ownerRefreshAt = 0;
   let aboutMembership = null;
   let sharePreparingRecord = "";
+  let pendingShareNoteId = "";
   let sharingError = "";
   let accountPhotoControls;
 
@@ -1806,6 +1807,47 @@
     return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(value) ? value : "";
   }
 
+  function canonicalNoteID(value) {
+    const id = String(value || "").toLowerCase();
+    return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(id) ? id : "";
+  }
+
+  function richNoteRecordName(id) {
+    const exact = "rich-note-" + id;
+    if (richLibrary?.notes.has(exact)) return exact;
+    const lower = "rich-note-" + String(id || "").toLowerCase();
+    if (lower !== exact && richLibrary?.notes.has(lower)) return lower;
+    return exact;
+  }
+
+  const richAttachmentShareMessage = "This note has attachments. Arbor can’t copy those files into the shared note yet, so sharing stays unavailable until they’re removed.";
+
+  function richNoteHasAttachments(id) {
+    if (!activeRichNote || canonicalNoteID(activeRichNote.id) !== id) return false;
+    const body = activeRichNote.currentBody();
+    return typeof body === "string" && body.includes('"type":"attachment"');
+  }
+
+  function activeShareNote() {
+    const key = historyNoteId();
+    const richOpen = Boolean(activeRichNote || sharedPage?.rich || pendingShareNoteId);
+    if (key && (richOpen || richLibrary?.notes.has(key))) {
+      const id = canonicalNoteID(String(key).slice("rich-note-".length));
+      const row = richLibrary?.notes.get(key);
+      const owned = Boolean(id && loadOwnedRoots().has(id));
+      return {
+        rich: true, id, key, row, owned, archived: Boolean(row?.archived),
+        received: row?.shared === true && !owned, record: null,
+      };
+    }
+    const record = state.selectedRecord;
+    if (!record) return null;
+    return {
+      rich: false, id: sharedDocumentID(record), key: state.selectedRecordName || "", row: null,
+      owned: ownedShareRecord(record), archived: isArchived(record), received: false, record,
+    };
+  }
+
   function loadOwnedRoots(reset) {
     const key = ownerRootKey(state.connectionUserID);
     if (!reset && key === ownedRootsKey) return ownedRoots;
@@ -1831,22 +1873,36 @@
   }
 
   async function openSharedPage(note) {
+    const richId = typeof note === "string" ? canonicalNoteID(note) : "";
     const account = sharedNoteSession();
     const generation = sharedPageGeneration;
-    const id = sharedDocumentID(note.record);
-    sharedPage = { id, awaitingAccount: !account };
+    const id = richId || sharedDocumentID(note.record);
+    pendingShareNoteId = "";
+    sharedPage = richId
+      ? { id: richId, rich: true, recordName: richNoteRecordName(richId), awaitingAccount: !account }
+      : { id, awaitingAccount: !account };
     const body = createNoteBody();
     body.contentEditable = "false";
     body.removeAttribute("role");
-    if (noteBodyLoaded(note)) {
+    if (!richId && noteBodyLoaded(note)) {
       body.dataset.ownerFull = "true";
       renderEditableMarkdown(body, note.editorBody || "");
       body.querySelectorAll("input").forEach(control => { control.disabled = true; });
-    } else if (note.preview && !note.previewUnavailable) {
+    } else if (!richId && note.preview && !note.previewUnavailable) {
       body.textContent = note.preview;
     } else {
       body.dataset.opening = "true";
       body.textContent = "Opening note…";
+    }
+    if (richId) {
+      const row = richLibrary?.notes.get(sharedPage.recordName);
+      $("note-title").hidden = false;
+      $("note-title").readOnly = true;
+      if (row) {
+        $("note-title").value = row.title === "Untitled" ? "" : row.title;
+        fitTitle();
+        renderNoteDate(row);
+      }
     }
     $("rich-editor").replaceChildren(body);
     try {
@@ -1858,7 +1914,8 @@
       sharedNoteController(createSharedNoteDialog).openOwned(owner, { noteID: id });
     } catch {
       if (generation !== sharedPageGeneration) return;
-      if (!noteBodyLoaded(note) && !note.preview) renderUnavailableNoteBody(note.recordName);
+      if (richId) body.textContent = "Reconnect to iCloud to edit.";
+      else if (!noteBodyLoaded(note) && !note.preview) renderUnavailableNoteBody(note.recordName);
       else {
         $("shared-page-feedback").hidden = false;
         $("shared-page-status").textContent = "Reconnect to iCloud to edit.";
@@ -1868,29 +1925,32 @@
 
   function renderNoteOwnership() {
     const disclosure = $("about-ownership");
-    const note = state.selectedRecord;
-    const noteId = sharedDocumentID(note);
+    const target = activeShareNote();
+    const noteId = target?.id || "";
     const account = sharedNoteSession();
-    const canShare = account && noteId && (!isArchived(note) || ownedShareRecord(note));
-    if (disclosure.dataset.noteId !== state.selectedRecordName) {
+    const filesBlockShare = Boolean(target?.rich && !target.owned && richNoteHasAttachments(noteId));
+    const canShare = Boolean(account && noteId && !target?.received && !filesBlockShare && (!target?.archived || target.owned));
+    const identity = historyNoteId() || "";
+    if (disclosure.dataset.noteId !== identity) {
       disclosure.open = false;
-      disclosure.dataset.noteId = state.selectedRecordName || "";
+      disclosure.dataset.noteId = identity;
       sharingError = "";
     }
     const button = $("about-share-button");
     button.hidden = !canShare;
     button.disabled = Boolean(sharePreparingRecord);
     button.textContent = sharingError ? "Try again" : "Sharing options";
-    const normalCopy = canShare ? "Invite people to view or edit, or publish a view-only link." :
+    const normalCopy = filesBlockShare ? richAttachmentShareMessage :
+      canShare ? "Invite people to view or edit, or publish a view-only link." :
       (state.demo ? "Sign in to iCloud to share notes." : "Sharing is unavailable for this note.");
-    const copy = (note && sharePreparingRecord === state.selectedRecordName) ? "Preparing sharing options…" : sharingError || normalCopy;
+    const copy = (target && sharePreparingRecord === target.key) ? "Preparing sharing options…" : sharingError || normalCopy;
     if ($("about-sharing-copy").textContent !== copy) $("about-sharing-copy").textContent = copy;
 
     const matches = aboutMembership && aboutMembership.session === state.accountSession && aboutMembership.noteId === noteId;
     const roster = matches ? aboutMembership.members : null;
     const collaborative = Boolean(roster?.length);
     const label = collaborative ? "Collaborative" : (matches && !roster ? aboutMembership.status :
-      (!account && ownedShareRecord(note) ? "Unavailable" : "Private"));
+      (!account && target?.owned ? "Unavailable" : "Private"));
     $("about-ownership-label").textContent = label;
     $("about-ownership-lock").toggleAttribute("hidden", label !== "Private");
     $("about-users").hidden = !collaborative;
@@ -1903,7 +1963,8 @@
 
   async function loadAboutMembership(refresh = false) {
     const account = sharedNoteSession();
-    const noteId = sharedDocumentID(state.selectedRecord);
+    const target = activeShareNote();
+    const noteId = target?.received ? "" : (target?.id || "");
     if (!account || !noteId || $("about-note-panel").inert || $("about-information").hidden) return;
     if (!refresh && aboutMembership?.noteId === noteId && aboutMembership.session === account.id) return;
     const request = { noteId, session: account.id, status: "Checking…", members: null };
@@ -1918,7 +1979,7 @@
     } catch (_) {
       request.status = "Unavailable";
     }
-    if (aboutMembership === request && sharedNoteSession()?.id === account.id && sharedDocumentID(state.selectedRecord) === noteId) renderNoteOwnership();
+    if (aboutMembership === request && sharedNoteSession()?.id === account.id && activeShareNote()?.id === noteId) renderNoteOwnership();
   }
 
   function ownerForSession(account) {
@@ -1953,30 +2014,82 @@
       const owner = await ownerForSession(account);
       const roots = await owner.listRoots();
       if (sharedNoteSession()?.id !== account.id) return;
-      const selected = sharedDocumentID(state.selectedRecord);
-      const previouslyOwned = ownedShareRecord(state.selectedRecord);
+      const previouslyOwned = Boolean(activeShareNote()?.owned);
+      const selected = activeShareNote()?.id || "";
       for (const id of roots) rememberOwnedRoot(id);
-      if (!previouslyOwned && roots.has(selected) && !sharePreparingRecord) {
-        if (state.dirty) persistCurrentDraft();
-        const note = state.notes.find(item => item.recordName === state.selectedRecordName);
-        if (note) selectNote(note);
-      }
+      if (!previouslyOwned && roots.has(selected) && !sharePreparingRecord) adoptOwnedShare();
     } catch (_) {}
+  }
+
+  function adoptOwnedShare() {
+    const target = activeShareNote();
+    if (!target?.owned || sharePreparingRecord) return;
+    if (target.rich) {
+      void presentOwnedRichShare(target.id);
+      return;
+    }
+    if (state.dirty) persistCurrentDraft();
+    const note = state.notes.find(item => item.recordName === state.selectedRecordName);
+    if (note) selectNote(note);
+  }
+
+  async function presentOwnedRichShare(id) {
+    const key = richNoteRecordName(id);
+    if (sharedPage?.rich && sharedPage.id === id && sharedNoteDialog?.hasPage()) return sharedPage.loading;
+    pendingShareNoteId = id;
+    if (activeRichNote) {
+      if (richLibrary?.current() && richInputProblem && !persistRichInput()) {
+        pendingShareNoteId = "";
+        throw new Error("This note hasn’t finished saving.");
+      }
+      filingUI?.leave();
+      firstFilingHandle = null;
+      activeRichNote.close();
+      activeRichNote = readRichDocument = null;
+      richInputProblem = false;
+    }
+    if (state.editor) { state.editor.destroy(); state.editor = null; }
+    ++sharedPageGeneration;
+    if (sharedPage) sharedNoteDialog?.close();
+    sharedPage = null;
+    $("shared-page-feedback").hidden = true;
+    $("note-title").hidden = false;
+    $("note-title").readOnly = true;
+    state.selectedRecord = null;
+    state.selectedRecordName = null;
+    state.dirty = false;
+    state.bodyDirty = false;
+    state.listCursor = key;
+    prepareNoteTabOpen(key, "replace");
+    recordBrowserNoteVisit(key, recordNoteHistory(key));
+    state.showingArchive = false;
+    $("empty-state").hidden = true;
+    $("note-workspace").hidden = false;
+    $("note-actions-button").hidden = false;
+    const row = richLibrary?.notes.get(key);
+    if (row) renderNoteDate(row);
+    if (window.matchMedia("(max-width: 760px)").matches) frame.classList.add("mobile-note-open", "mobile-editor-open");
+    const loading = openSharedPage(id);
+    if (sharedPage) sharedPage.loading = loading;
+    renderNotes();
+    renderOpenNoteTabs();
+    void refreshNotePins();
+    return loading;
   }
 
   async function openOwnedSharing() {
     const account = sharedNoteSession();
-    const record = state.selectedRecord;
-    const recordName = state.selectedRecordName;
-    const id = sharedDocumentID(record);
+    const target = activeShareNote();
+    const id = target?.id || "";
+    const key = target?.key || "";
     if (sharedPage && sharedNoteDialog?.hasPage()) {
       sharedNoteDialog.showOptions();
       return;
     }
-    if (!account || !id || sharePreparingRecord || (isArchived(record) && !ownedShareRecord(record))) return;
-    const current = () => sharedNoteSession()?.id === account.id && state.selectedRecordName === recordName;
+    if (!account || !target || !id || target.received || sharePreparingRecord || (target.archived && !target.owned)) return;
+    const current = () => sharedNoteSession()?.id === account.id && activeShareNote()?.id === id;
     sharingError = "";
-    sharePreparingRecord = recordName;
+    sharePreparingRecord = key;
     renderNoteOwnership();
     $("note-page").inert = true;
     try {
@@ -1984,26 +2097,49 @@
       let prepared = await owner.findRoot(id);
       if (!current()) return;
       if (!prepared) {
-        if (ownedShareRecord(record) || !state.editor) throw new Error("The shared note has not finished loading.");
-        await flushSave();
-        await state.savePromise;
-        if (!current()) return;
-        if (state.dirty || pendingEditFor(recordName) || draftFor(recordName) || state.pendingNewNoteRecords.has(recordName)) {
-          throw new Error("Wait for this note to finish saving before sharing it.");
+        if (target.rich) {
+          if (canonicalNoteID(activeRichNote?.id) !== id) throw new Error("The shared note has not finished loading.");
+          if (!persistRichInput()) throw new Error("This note hasn’t finished saving.");
+          await activeRichNote.sync();
+          if (!current()) return;
+          const [{ decodeDocument }, { richDocumentToSharedSource }] = await Promise.all([
+            import("./rich-document/writer.mjs"), import("./rich-document-shared-source.mjs"),
+          ]);
+          if (!current()) return;
+          const source = richDocumentToSharedSource(decodeDocument(new TextEncoder().encode(activeRichNote.currentBody())));
+          if (source.attachments.length) throw new Error(richAttachmentShareMessage);
+          prepared = await owner.prepare(id, {
+            title: source.title, bodyMarkdown: source.bodyMarkdown,
+            bodyPlainText: source.bodyPlainText, bodyDelta: source.bodyDelta,
+          });
+        } else {
+          if (target.owned || !state.editor) throw new Error("The shared note has not finished loading.");
+          await flushSave();
+          await state.savePromise;
+          if (!current()) return;
+          if (state.dirty || pendingEditFor(key) || draftFor(key) || state.pendingNewNoteRecords.has(key)) {
+            throw new Error("Wait for this note to finish saving before sharing it.");
+          }
+          const parts = editorDraftParts();
+          const { sharedNoteSource } = await import("./shared-note-source.mjs");
+          if (!current()) return;
+          prepared = await owner.prepare(id, sharedNoteSource(parts, markdownHTML));
         }
-        const parts = editorDraftParts();
-        const { sharedNoteSource } = await import("./shared-note-source.mjs");
-        if (!current()) return;
-        prepared = await owner.prepare(id, sharedNoteSource(parts, markdownHTML));
       }
       if (sharedNoteSession()?.id !== account.id) return;
       rememberOwnedRoot(id);
       if (!current()) return;
-      const note = state.notes.find(item => item.recordName === recordName);
-      if (note) {
-        selectNote(note);
+      if (target.rich) {
+        await presentOwnedRichShare(id);
         await sharedPage?.loading;
         if (current()) sharedNoteDialog?.showOptions();
+      } else {
+        const note = state.notes.find(item => item.recordName === key);
+        if (note) {
+          selectNote(note);
+          await sharedPage?.loading;
+          if (current()) sharedNoteDialog?.showOptions();
+        }
       }
     } catch (error) {
       if (current()) {
@@ -2013,7 +2149,7 @@
         if ($("about-note-panel").inert) showToast(sharingError, true);
       }
     } finally {
-      if (sharePreparingRecord === recordName) sharePreparingRecord = "";
+      if (sharePreparingRecord === key) sharePreparingRecord = "";
       if (current()) $("note-page").inert = false;
       renderNoteOwnership();
     }
@@ -2033,8 +2169,11 @@
     frame.hidden = false;
     showPendingSharedInvite();
     if (!launchingInvitation && sharedPage?.awaitingAccount && sharedNoteSession()) {
-      const note = state.notes.find(item => item.recordName === state.selectedRecordName);
-      if (note && ownedShareRecord(note.record)) sharedPage.loading = openSharedPage(note);
+      if (sharedPage.rich) sharedPage.loading = openSharedPage(sharedPage.id);
+      else {
+        const note = state.notes.find(item => item.recordName === state.selectedRecordName);
+        if (note && ownedShareRecord(note.record)) sharedPage.loading = openSharedPage(note);
+      }
     }
     void refreshOwnedShares();
     void refreshAccountProfilePhoto(true);
@@ -4267,7 +4406,7 @@
         select.classList.toggle("is-selected", selected);
       }
       card.classList.toggle("is-cursor", on);
-      card.classList.toggle("is-selected", card.dataset.recordName === (activeRichNote ? "rich-note-" + activeRichNote.id : state.selectedRecordName));
+      card.classList.toggle("is-selected", card.dataset.recordName === historyNoteId());
       card.classList.toggle("is-batch-selected", batchSelected);
       if (on) active = card;
     });
@@ -4490,7 +4629,7 @@
   function renderNoteLocation() {
     const nav = $("note-location");
     if (!nav) return;
-    const recordName = activeRichNote ? "rich-note-" + activeRichNote.id : state.selectedRecordName;
+    const recordName = historyNoteId();
     const note = recordName && allLibraryNotes().find(item => item.recordName === recordName);
     nav.replaceChildren();
     nav.hidden = !note;
@@ -4703,7 +4842,7 @@
         group.append(tab, close);
       }
       const tab = group.firstElementChild;
-      const active = note.recordName === (activeRichNote ? "rich-note-" + activeRichNote.id : state.selectedRecordName);
+      const active = note.recordName === historyNoteId();
       tab.id = "note-tab-" + index;
       group.classList.toggle("is-active", active);
       tab.setAttribute("aria-selected", String(active));
@@ -5099,7 +5238,10 @@
   }
 
   function historyNoteId() {
-    return activeRichNote ? "rich-note-" + activeRichNote.id : state.selectedRecordName;
+    if (activeRichNote) return "rich-note-" + activeRichNote.id;
+    if (sharedPage?.rich && sharedPage.recordName) return sharedPage.recordName;
+    if (pendingShareNoteId) return richNoteRecordName(pendingShareNoteId);
+    return state.selectedRecordName;
   }
 
   function historyDocument() {
@@ -5183,7 +5325,8 @@
   function renderAboutPanel() {
     const panel = $("about-note-panel");
     if (!panel) return;
-    const note = activeRichNote ? richLibrary.notes.get(historyNoteId()) : state.notes.find(item => item.recordName === state.selectedRecordName);
+    const noteId = historyNoteId();
+    const note = (noteId && richLibrary?.notes.get(noteId)) || state.notes.find(item => item.recordName === noteId);
     if (!note) {
       toggleAboutPanel(false, { immediate: true });
       return;
@@ -6856,6 +6999,22 @@
   async function openRichComposition(id, folder, request, options) {
     const owner = browserLibraryOwner();
     try {
+      const ownedId = folder === undefined ? canonicalNoteID(id) : "";
+      if (ownedId && loadOwnedRoots().has(ownedId)) {
+        const name = richNoteRecordName(id);
+        if (sharedPage?.rich && sharedPage.id === ownedId) {
+          state.listCursor = name;
+          prepareNoteTabOpen(name, options?.tabIntent);
+          const historyIndex = options?.skipHistory ? state.noteHistory.index : recordNoteHistory(name);
+          recordBrowserNoteVisit(name, historyIndex, options);
+          if (window.matchMedia("(max-width: 760px)").matches) frame.classList.add("mobile-note-open", "mobile-editor-open");
+          return true;
+        }
+        if (!(await prepareEditorNavigation())) return false;
+        if (request !== noteOpenRequest) return false;
+        await presentOwnedRichShare(ownedId);
+        return request === noteOpenRequest && sharedPage?.id === ownedId;
+      }
       if (activeRichNote?.id === id) {
         const name = "rich-note-" + id;
         state.listCursor = name;
@@ -18457,7 +18616,7 @@
   function updateMoveFolderControl() {
     const button = $("note-move-folder-button");
     if (!button) return;
-    const recordName = activeRichNote ? "rich-note-" + activeRichNote.id : state.selectedRecordName;
+    const recordName = historyNoteId();
     const note = recordName && allLibraryNotes().find(item => item.recordName === recordName);
     const movable = Boolean(note && !noteIsArchived(note) && (!note.rich || config.adaptiveFilingEnabled === true));
     button.hidden = !movable;
@@ -18467,7 +18626,7 @@
 
   function openEditorMoveFolderPicker(button) {
     if (!button || button.disabled) return;
-    const recordName = activeRichNote ? "rich-note-" + activeRichNote.id : state.selectedRecordName;
+    const recordName = historyNoteId();
     if (!recordName) return;
     const selection = noteSelection.snapshot();
     if (selection.active && selection.selectedIds.includes(recordName)) {
@@ -19864,13 +20023,9 @@
   window.addEventListener("storage", function (event) {
     const account = state.connectionUserID;
     if (account && event.key === ownerRootKey(account)) {
-      const previouslyOwned = ownedShareRecord(state.selectedRecord);
+      const previouslyOwned = Boolean(activeShareNote()?.owned);
       loadOwnedRoots(true);
-      if (!previouslyOwned && ownedShareRecord(state.selectedRecord)) {
-        if (state.dirty) persistCurrentDraft();
-        const note = state.notes.find(item => item.recordName === state.selectedRecordName);
-        if (note) selectNote(note);
-      }
+      if (!previouslyOwned && activeShareNote()?.owned) adoptOwnedShare();
       return;
     }
     if (!account || state.demo || (event.key !== null && event.oldValue !== account)) return;

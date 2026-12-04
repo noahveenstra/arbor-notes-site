@@ -1,6 +1,10 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.20";
+export const WEB_VERSION = "0.1.21";
 export const releaseNotes = [
+  {
+    version: "0.1.21", date: "2026-12-04",
+    Fixed: ["Sharing options work for rich notes. People you invite get the note’s underline, highlight, and fonts. A note that contains files can’t be shared yet, because those files are not copied into the shared note."]
+  },
   {
     version: "0.1.20", date: "2026-12-04",
     New: ["Start with a time-of-day greeting and capture a thought with the New Note + button.",

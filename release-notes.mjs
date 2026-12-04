@@ -1,6 +1,11 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.16";
+export const WEB_VERSION = "0.1.17";
 export const releaseNotes = [
+  {
+    version: "0.1.17", date: "2026-12-04",
+    New: ["Unfiled suggests folders for notes that belong together. Review the notes, change the folder name or selection, and choose Create Folder or Ignore. You can undo a confirmed move.",
+      "You can turn Suggest folders on or off independently of Auto-file in Settings or during setup."]
+  },
   {
     version: "0.1.16", date: "2026-12-04",
     Improved: ["Auto-file learns from notes you deliberately move or choose to keep in a folder. Undoing a placement helps Arbor avoid repeating it. New notes stay in Unfiled when the evidence is unclear."]

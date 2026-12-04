@@ -27,8 +27,8 @@ function purposes(note) {
     previousSubjects = subjectTerms(clause).filter(term => !incidental.has(term));
     const actions = activities.filter(([,pattern]) => pattern.test(clause)).map(([name]) => name);
     // An explicit aim can name an activity outside the built-in vocabulary.
-    for (const match of clause.matchAll(/\b(?:aim to|goal is to|in order to|we intend to|goal:\s*to)\s+(\p{L}{3,})\b/giu)) {
-      actions.push(match[1].toLowerCase());
+    for (const match of clause.matchAll(/\b(?:to|aim to|goal is to|in order to|we intend to|goal:\s*to)\s+(\p{L}{3,})\b/giu)) {
+      if (!["be","do","get","go","have","make","use"].includes(match[1].toLowerCase())) actions.push(match[1].toLowerCase());
     }
     if (!actions.length) continue;
     const subjects = subjectTerms(clause).filter(term => !incidental.has(term) &&

@@ -1,3 +1,4 @@
+import { reviewBoundary } from "./proposal-boundaries.mjs";
 // Production callers supply complete, account-verified authored text projections.
 // No CloudKit, editor, storage, or network operations belong in this detector.
 import { cohesiveCandidates, proposalSimilarities } from "./proposal-cohesion.mjs";
@@ -10,7 +11,7 @@ const intersection = (a, b) => [...a].filter(value => b.has(value)).length;
 const overlap = (a, b) => intersection(a, b) / Math.max(1, Math.min(a.size, b.size));
 const commonWords = new Set("able across along another around better brief can clear come different done during early end example few find follow form found general good great help here important include information initial keep kind like look main many material most much new number one other our particular part point possible process project put really recent regarding related section see session set several should simple some something specific still subject support take thing thought together topic two using various way well work would".split(" "));
 
-export function detectFolderProposals({ snapshot, sources, folders, evidence, vectors, profiles = [] }) {
+export function detectFolderProposals({ snapshot, sources, folders, evidence, vectors, contextVectors, profiles = [] }) {
   if (!snapshot?.complete || !snapshot.accountId || !snapshot.id || sources.size > 600 || folders.length > 200) return [];
   const items = [];
   for (const { projection: note, folderId } of sources.values()) {
@@ -83,6 +84,11 @@ export function detectFolderProposals({ snapshot, sources, folders, evidence, ve
     if (!(existing?.affinity >= semantic.affinity)) groups.set(semantic.key,semantic);
   }
   const candidates = cohesiveCandidates(items, groups, similarities, postings, profiles).sort((a,b) => b.items.size-a.items.size || b.terms.length-a.terms.length || compare(a.key,b.key));
+  const review = reviewBoundary(items,similarities,proposalSimilarities(items,contextVectors),postings);
+  if (!candidates.length) {
+    const small = review.smallGroup();
+    if (small) candidates.push(small);
+  }
   const childPool = [...new Map([...candidates,...groups.values()].map(g=>[g.key,g])).values()]
     .sort((a,b)=>b.items.size-a.items.size || b.terms.length-a.terms.length || compare(a.key,b.key));
   const covered = new Set(), proposals = [];
@@ -104,7 +110,9 @@ export function detectFolderProposals({ snapshot, sources, folders, evidence, ve
     return { name, terms, reason: "These notes share " + terms.join(", ") + ".",
       members: [...direct].map(({note}) => ({ id:note.id, revision:note.revision, title:note.title || note.body.split("\n")[0].slice(0,120) })), children:[] };
   }
-  for (const group of candidates) {
+  for (const original of candidates) {
+    if ([...original.items].some(item=>covered.has(item))) continue;
+    const group = review.refine(original);
     if ([...group.items].some(item => covered.has(item))) continue;
     const established = [...group.items].filter(fitsExisting);
     const groupFit = established.length >= 2 && profiles.some(profile =>

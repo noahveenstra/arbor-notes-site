@@ -101,8 +101,8 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 }
 .settings-avatar img { inline-size: 100%; block-size: 100%; object-fit: cover; }
 
-.list-panel { display: flex; min-width: 0; min-height: 0; flex-direction: column; overflow: hidden; border-left: 0; background: var(--list); }
-.list-header { position: relative; flex: 0 0 auto; padding: 25px 22px 8px; }
+.list-panel { position: relative; display: flex; min-width: 0; min-height: 0; flex-direction: column; overflow: hidden; border-left: 0; background: var(--list); }
+.list-header { position: relative; z-index: 5; flex: 0 0 auto; padding: 25px 22px 8px; }
 .list-heading-row { display: flex; align-items: center; gap: 10px; }
 .list-heading-row h1 { flex: 1; min-width: 0; margin: 0; overflow: hidden; color: var(--label); font: 700 27px/1.35 var(--font-sans); letter-spacing: -0.035em; text-overflow: ellipsis; white-space: nowrap; }
 .list-sort-control { position: relative; z-index: 4; display: grid; width: 36px; height: 36px; flex: 0 0 auto; place-items: center; }
@@ -144,16 +144,16 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 #note-list .note-card.is-batch-selected::after { display: none; }
 .note-group-title { margin: 15px 0 0; padding: 4px 10px 5px; color: var(--label); font: 650 19px/1.35 var(--font-sans); letter-spacing: -0.035em; }
 .note-row { display: block; width: 100%; min-width: 0; min-height: 0; padding: 11px 22px 13px; border: 0; color: var(--label); background: transparent; text-align: left; cursor: default; touch-action: pan-y; transition: background var(--motion-fade-duration) ease, box-shadow var(--motion-fade-duration) ease; }
-.note-row-select { position: absolute; top: 50%; right: 6px; display: grid; width: 34px; height: 34px; transform: translateY(-50%); place-items: center; padding: 0; border: 0; border-radius: 9px; color: var(--label); background: transparent; opacity: 0; pointer-events: none; cursor: pointer; }
+.note-row-select { position: absolute; top: 3px; right: 6px; display: grid; width: 34px; height: 34px; place-items: center; padding: 0; border: 0; border-radius: 9px; color: var(--label); background: transparent; opacity: 0; pointer-events: none; cursor: pointer; }
 .note-row:is(:hover, :focus-within) .note-row-select, .note-list.is-note-selecting .note-row-select { opacity: 1; pointer-events: auto; }
 .note-row-select:disabled { cursor: not-allowed; }
 .note-row-select:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-.note-row-select-icon { display: grid; width: 24px; height: 24px; place-items: center; border: 2px solid var(--cyan); border-radius: 50%; background: transparent; transition: color var(--motion-fade-duration) ease, background var(--motion-fade-duration) ease, border-color var(--motion-fade-duration) ease; }
+.note-row-select-icon { display: grid; width: 24px; height: 24px; place-items: center; border: 2px solid var(--cyan); border-radius: 50%; background: var(--label); transition: color var(--motion-fade-duration) ease, background var(--motion-fade-duration) ease, border-color var(--motion-fade-duration) ease; }
 .note-row-select-icon svg { width: 16px; height: 16px; fill: none; stroke: var(--label); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
 .note-row-select.is-selected .note-row-select-icon { border-color: var(--cyan); background: var(--cyan); }
 .note-row-select.is-selected .note-row-select-icon svg { opacity: 1; }
 .note-row-select:hover .note-row-select-icon { border-color: var(--cyan); }
-.note-row-more-actions { position: absolute; top: 50%; right: 48px; display: grid; width: 34px; height: 34px; transform: translateY(-50%); place-items: center; padding: 0; border: 0; border-radius: 9px; color: var(--secondary-label); background: transparent; font: 600 20px/1 var(--font-sans); opacity: 0; pointer-events: none; cursor: pointer; }
+.note-row-more-actions { position: absolute; top: 3px; right: 48px; display: grid; width: 34px; height: 34px; place-items: center; padding: 0; border: 0; border-radius: 9px; color: var(--secondary-label); background: transparent; font: 600 20px/1 var(--font-sans); opacity: 0; pointer-events: none; cursor: pointer; }
 .note-row:is(:hover, :focus-within) .note-row-more-actions { opacity: 1; pointer-events: auto; }
 .note-row-more-actions:hover, .note-row-more-actions:focus-visible, .note-row-more-actions[aria-expanded="true"] { color: var(--label); background: var(--surface-control); }
 .note-row-more-actions:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
@@ -863,6 +863,17 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 #note-list .note-row:is(:hover, :focus-within) .note-row-title { padding-right: 88px; }
 #note-list.is-note-selecting .note-row-title { padding-right: 44px; }
 #note-list.is-note-selecting .note-row:is(:hover, :focus-within) .note-row-title { padding-right: 88px; }
+.note-selection-toolbar { position: absolute; z-index: 12; bottom: 14px; left: 50%; display: flex; width: max-content; max-width: calc(100% - 24px); min-height: 48px; align-items: center; justify-content: center; gap: 6px; padding: 6px; transform: translateX(-50%); border: 1px solid var(--separator); border-radius: 14px; color: var(--label); background: var(--surface-elevated); box-shadow: 0 12px 36px #0008; }
+.note-selection-toolbar[hidden] { display: none; }
+.note-selection-toolbar-count { min-width: 24px; padding: 0 8px; color: var(--secondary-label); font: 600 12px/1 var(--font-sans); font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
+.note-selection-toolbar-button { display: grid; width: 36px; height: 36px; flex: 0 0 36px; place-items: center; padding: 0; border: 0; border-radius: 9px; color: var(--label); background: transparent; cursor: pointer; }
+.note-selection-toolbar-button:hover, .note-selection-toolbar-button:focus-visible { background: var(--surface-control); }
+.note-selection-toolbar-button:focus-visible, .note-selection-toolbar-done:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.note-selection-toolbar-button:disabled { color: var(--tertiary-label); cursor: not-allowed; }
+.note-selection-toolbar-button svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.note-selection-toolbar-done { min-height: 34px; padding: 0 11px; border: 0; border-radius: 8px; color: var(--label); background: var(--surface-control); font: 600 12px/1 var(--font-sans); cursor: pointer; }
+.note-selection-toolbar-done:hover { filter: brightness(1.12); }
+.list-panel.is-note-selecting #note-list { padding-bottom: 82px; }
 #note-list .note-row-folder { min-width: 0; gap: 5px; margin: 0; font: 500 12px/1.25 var(--font-sans); }
 #note-list .note-row-folder svg { width: 13px; height: 11px; stroke-width: 1.25; stroke-linejoin: round; }
 .note-row-folder-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -881,9 +892,6 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
   #note-title, #rich-editor .note-body { width: 100%; }
 }
 @media (hover: none), (pointer: coarse) {
-  #note-list .note-row-title { padding-right: calc(92px / var(--app-scale)); }
-  .note-row-more-actions { right: calc(8px + 44px / var(--app-scale)); width: calc(44px / var(--app-scale)); height: calc(44px / var(--app-scale)); min-width: calc(44px / var(--app-scale)); min-height: calc(44px / var(--app-scale)); opacity: 1; pointer-events: auto; font-size: 22px; }
-  .note-row-select { right: 4px; width: calc(44px / var(--app-scale)); height: calc(44px / var(--app-scale)); min-width: calc(44px / var(--app-scale)); min-height: calc(44px / var(--app-scale)); opacity: 1; pointer-events: auto; }
   #note-attach-button { min-width: 44px; min-height: 44px; }
   .note-body li input[type="checkbox"] { width: 44px; height: 44px; }
   .note-location button { min-height: 44px; }
@@ -892,7 +900,7 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 .note-body :is(ul, ol):has(+ :is(ul, ol)[data-list-continuation]) { margin-bottom: 4px; }
 .note-body ul li[data-indent-level="1"] { list-style-type: circle; }
 .note-body ul li[data-indent-level="2"] { list-style-type: square; }
-.note-body ol li[data-indent-level="1"] { list-style-type: lower-alpha; }
+.note-body ol li[data-indent-level="1"] { list-style-type: decimal; }
 .note-body ol li[data-indent-level="2"] { list-style-type: lower-roman; }
 .note-body li { padding-left: 2px; }
 .note-body [data-checklist="true"] > li[data-native-list-prefix] { list-style: none; }

@@ -238,10 +238,6 @@
           <img src="./icons/notes-on-top-of-each-other.svg" alt="">
           <span>All Notes</span>
         </button>
-        <button class="all-notes-link nav-row" id="unfiled-notes-button" type="button" title="Unfiled" hidden>
-          <img src="./icons/folder-stroke.svg" alt="">
-          <span>Unfiled</span>
-        </button>
         <button class="all-notes-link search-nav-button nav-row" id="search-nav-button" type="button" aria-label="Search notes" data-shortcut-tooltip data-tooltip-label="Search" data-tooltip-shortcut-id="focus-search">
           <svg class="search-nav-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.7" cy="8.7" r="5.7"></circle><path d="m13 13 4 4"></path></svg>
           <span>Search</span>
@@ -321,6 +317,22 @@
       <p class="sr-only" id="note-selection-result" role="status" aria-live="polite"></p>
       <div id="folder-proposals" class="folder-proposals" aria-label="Folder suggestions" hidden></div>
       <div class="note-list" id="note-list" role="group" aria-label="Notes"></div>
+      <div class="note-selection-toolbar" id="note-selection-toolbar" role="toolbar" aria-label="Selected note actions" hidden>
+        <span class="note-selection-toolbar-count" id="note-selection-toolbar-count"></span>
+        <button class="note-selection-toolbar-button" id="note-selection-toolbar-move" type="button" title="Move to Folder" aria-label="Move selected notes to folder">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5h6l1.8 2h9.2v8.8a1.7 1.7 0 0 1-1.7 1.7H5.2a1.7 1.7 0 0 1-1.7-1.7z"></path><path d="M7 13h10m-4-4 4 4-4 4"></path></svg>
+        </button>
+        <button class="note-selection-toolbar-button" id="note-selection-toolbar-new-folder" type="button" title="New Folder with Selection" aria-label="New folder with selected notes">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5h6l1.8 2h9.2v8.8a1.7 1.7 0 0 1-1.7 1.7H5.2a1.7 1.7 0 0 1-1.7-1.7z"></path><path d="M16 5v6m-3-3h6"></path></svg>
+        </button>
+        <button class="note-selection-toolbar-button" id="note-selection-toolbar-archive" type="button" title="Move to Archive" aria-label="Move selected notes to Archive">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 5.5h17v4h-17z"></path><path d="M5 9.5h14v9a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 18.5z"></path><path d="M9 13h6"></path></svg>
+        </button>
+        <button class="note-selection-toolbar-button" id="note-selection-toolbar-select-all" type="button" title="Select All" aria-label="Select all notes in this list">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"></rect><path d="m8 12 2.5 2.5L16 9"></path></svg>
+        </button>
+        <button class="note-selection-toolbar-done" id="note-selection-toolbar-done" type="button">Done</button>
+      </div>
       <div class="list-message list-empty" id="list-message" role="status" aria-live="polite" hidden><span id="list-message-text"></span><button class="list-message-retry" id="list-message-retry" type="button" hidden>Try again</button></div>
     </section>
     <div class="pane-resizer list-resizer" id="list-resizer" role="separator" aria-controls="list-panel" aria-description="Use the arrow keys to resize. Double-click or press Enter to reset." aria-orientation="vertical" aria-label="Resize note list" aria-valuemin="240" aria-valuemax="620" aria-valuenow="340" tabindex="0"></div>

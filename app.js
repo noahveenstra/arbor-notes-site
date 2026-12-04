@@ -188,7 +188,6 @@
     restoreHiddenNoteName: "",
     selectedFolder: "",
     showingArchive: false,
-    showingUnfiled: false,
     actionMenuRecordName: null,
     actionMenuInvoker: null,
     actionMenuSelection: false,
@@ -749,7 +748,6 @@
     state.nativeZoneID = null;
     state.nativeZoneExists = false;
     state.selectedFolder = "";
-    state.showingUnfiled = false;
     state.showingArchive = false;
     state.actionMenuRecordName = null;
     state.actionMenuInvoker = null;
@@ -2378,8 +2376,8 @@
       suggestionPreference.isEnabledForAccount(autoFilingStorage(), account);
   }
   function refreshProposals(force = false) {
-    const viewing = () => state.showingUnfiled && config.folderSuggestionsEnabled === true &&
-      !state.showingArchive && !state.selectedFolder && !frame.classList.contains("is-arbors-open");
+    const viewing = () => config.folderSuggestionsEnabled === true && !state.showingArchive &&
+      !state.selectedFolder && !state.query && !frame.classList.contains("is-arbors-open");
     if (!viewing() || !browserLibraryOwner()) { proposalUI?.reset(); return; }
     proposalModule ||= import("./proposal-review.mjs").then(module => {
       proposalUI = module.proposalReview({host:$("folder-proposals"), contextFor:filingContext,
@@ -3064,20 +3062,210 @@
     return given ? given.slice(0, 80) : "";
   }
 
+  const welcomeQuips = Object.freeze([
+    "What’s taking up space in your head?",
+    "Catch the thought before it wanders off.",
+    "What would feel good to get down on paper?",
+    "Give that loose idea somewhere to land.",
+    "What are you figuring out lately?",
+    "Start with one thought. The rest can follow.",
+    "What do you want to remember from today?",
+    "Leave yourself a note for later.",
+    "What’s the next small thing to untangle?",
+    "Make a little room for a new idea.",
+    "What’s one thing you don’t want to forget?",
+    "Write the rough version. You can shape it later.",
+    "What would be useful to have in front of you?",
+    "Capture the detail while it’s still fresh.",
+    "What’s been circling back around?",
+    "Turn that passing thought into something you can find.",
+    "What do you want to work through?",
+    "A sentence is enough to get started.",
+    "What’s one idea worth keeping?",
+    "Make a note of what’s on your mind.",
+    "What’s changed around the {topic} since your last note?",
+    "Add the next piece to that {topic} thread.",
+    "Want to keep following the thread on the {topic}?",
+    "What else have you noticed about the {topic}?",
+    "Put today’s note about the {topic} beside the others.",
+    "What’s the part of the {topic} you want to remember?",
+    "You’ve been writing about the {topic} in the {writingPeriod}. What’s next?",
+    "Give that {topic} thread a quick check-in.",
+    "What’s a new angle on the {topic}?",
+    "Keep the {topic} thread going, if it’s still on your mind.",
+    "What belongs in {folder} today?",
+    "Add a fresh thought to {folder}.",
+    "What would make {folder} more useful to future you?",
+    "Pick up where you left off in {folder}.",
+    "A quick note in {folder} could help later.",
+    "What do you want to keep close in {folder}?",
+    "You often add to {folder} in the {folderPeriod}. Anything to capture?",
+    "What’s one detail to add to {folder}?",
+    "Let’s make your next thought easy to find.",
+    "What’s something you learned that you want to keep?",
+    "What are you planning, even loosely?",
+    "What question would be useful to come back to?",
+    "What’s one thing you can take off your mental stack?",
+    "Save the half-formed idea. It may grow later.",
+    "What’s worth a second look?",
+    "Write down the thing you keep meaning to write down.",
+    "What’s a small win or useful detail from today?",
+    "Make a note for the version of you who comes back later.",
+    "What do you want to explore next?",
+    "Start anywhere. A thought can find its shape here."
+  ]);
+  const welcomeStopWords = new Set(("about after again against all also and any are around back because been before being between both but can could day did do does doing down each few for from further get got had has have having here how into its just keep like long made make many may more most much must near need never not now off once only other our out over own same say see she should since some such than that the their them then there these they thing things this those through time too under until use very was way we were what when where which while who why will with would you your note notes idea ideas think thinking today yesterday tomorrow arbor meeting created modified" ).split(/\s+/));
+  const welcomeGreetingStyles = Object.freeze([
+    { morning: "Morning", afternoon: "Afternoon", night: "Evening" },
+    { morning: "Good morning", afternoon: "Good afternoon", night: "Good evening" },
+    { morning: "A fresh morning", afternoon: "A fresh afternoon", night: "A quieter evening" },
+    { morning: "Ready for a thought", afternoon: "Ready for a thought", night: "Ready for a thought" },
+    { morning: "A little space to think", afternoon: "A little space to think", night: "A little space to think" }
+  ]);
+  const welcomeTimeEmoji = Object.freeze({ morning: "☕", afternoon: "☀️", night: "🌙" });
+  let welcomeRefreshTimer = 0;
+  let lastWelcomeSignature = "";
+  let lastWelcomeIndex = -1;
+
+  function welcomeDate(value) {
+    if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+    if (typeof value === "number") {
+      const parsed = new Date(value);
+      return Number.isNaN(parsed.getTime()) ? null : parsed;
+    }
+    if (typeof value === "string" && value.trim()) {
+      const parsed = new Date(value);
+      return Number.isNaN(parsed.getTime()) ? null : parsed;
+    }
+    return null;
+  }
+
+  function welcomeDaypart(date) {
+    const hour = date.getHours();
+    return hour >= 5 && hour < 12 ? "morning" : hour >= 12 && hour < 17 ? "afternoon" : "night";
+  }
+
+  function welcomePeriodLabel(period) {
+    return period === "morning" ? "mornings" : period === "afternoon" ? "afternoons" : "evenings";
+  }
+
+  function dominantWelcomePeriod(notes, field) {
+    const counts = new Map();
+    for (const note of notes) {
+      const date = welcomeDate(note[field]);
+      if (!date) continue;
+      const period = welcomeDaypart(date);
+      counts.set(period, (counts.get(period) || 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] || "";
+  }
+
+  function welcomeContext(now) {
+    const cutoff = now.getTime() - 7 * 24 * 60 * 60 * 1000;
+    const recent = allLibraryNotes().filter(function (note) {
+      if (noteIsArchived(note)) return false;
+      const activity = welcomeDate(note.modifiedAt) || welcomeDate(note.createdAt);
+      return activity && activity.getTime() >= cutoff && activity.getTime() <= now.getTime() + 5 * 60 * 1000;
+    });
+    const topicNotes = new Map();
+    const accountTerms = new Set((accountDisplayName().toLocaleLowerCase().match(/[a-z0-9]{3,}/g) || []));
+    for (const note of recent) {
+      const words = new Set((String(note.title || "") + " " + String(note.preview || ""))
+        .toLocaleLowerCase().match(/[a-z0-9]{3,}/g) || []);
+      for (const word of words) {
+        if (welcomeStopWords.has(word) || accountTerms.has(word)) continue;
+        if (!topicNotes.has(word)) topicNotes.set(word, []);
+        topicNotes.get(word).push(note);
+      }
+    }
+    const topicEntry = [...topicNotes.entries()]
+      .filter(entry => entry[1].length >= 3)
+      .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))[0];
+    const topicNotesList = topicEntry ? topicEntry[1] : [];
+    const topic = topicEntry ? topicEntry[0].replace(/\b[a-z]/g, letter => letter.toUpperCase()) : "";
+    const topicWritingPeriod = dominantWelcomePeriod(topicNotesList, "modifiedAt") ||
+      dominantWelcomePeriod(topicNotesList, "createdAt");
+
+    const recentCreations = recent.filter(note => welcomeDate(note.createdAt));
+    const folderNotes = new Map();
+    for (const note of recentCreations) {
+      const folder = String(note.folderPath || "").trim();
+      if (!folder) continue;
+      if (!folderNotes.has(folder)) folderNotes.set(folder, []);
+      folderNotes.get(folder).push(note);
+    }
+    const folderEntry = [...folderNotes.entries()]
+      .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))[0];
+    const folderPath = folderEntry?.[0] || "";
+    const folder = folderPath ? folderPath.split("/").pop() : "";
+    const folderCreationPeriod = folderEntry ? dominantWelcomePeriod(folderEntry[1], "createdAt") : "";
+    const daypart = welcomeDaypart(now);
+    return {
+      daypart: daypart,
+      topic: topic,
+      writingPeriod: welcomePeriodLabel(topicWritingPeriod || daypart),
+      folder: folder,
+      folderPeriod: welcomePeriodLabel(folderCreationPeriod || daypart),
+      signature: [daypart, topic.toLocaleLowerCase(), topicWritingPeriod, folderPath, folderCreationPeriod, accountDisplayName()].join("\u001f")
+    };
+  }
+
+  function welcomeHash(value) {
+    let hash = 2166136261;
+    for (let index = 0; index < value.length; index += 1) {
+      hash ^= value.charCodeAt(index);
+      hash = Math.imul(hash, 16777619);
+    }
+    return hash >>> 0;
+  }
+
+  function currentWelcomeQuip(now) {
+    const context = welcomeContext(now);
+    let index = welcomeHash(context.signature) % welcomeQuips.length;
+    if (lastWelcomeSignature && lastWelcomeSignature !== context.signature && index === lastWelcomeIndex) {
+      index = (index + 1) % welcomeQuips.length;
+    }
+    lastWelcomeSignature = context.signature;
+    lastWelcomeIndex = index;
+    const style = welcomeGreetingStyles[index % welcomeGreetingStyles.length];
+    const name = accountDisplayName();
+    const prefix = style[context.daypart];
+    let greeting;
+    if (index % welcomeGreetingStyles.length === 0) greeting = prefix + (name ? ", " + name : "") + "! " + welcomeTimeEmoji[context.daypart];
+    else if (index % welcomeGreetingStyles.length === 1) greeting = prefix + (name ? ", " + name : "") + "! " + welcomeTimeEmoji[context.daypart];
+    else if (index % welcomeGreetingStyles.length === 2) greeting = prefix + (name ? ", " + name : "") + ". " + welcomeTimeEmoji[context.daypart];
+    else if (index % welcomeGreetingStyles.length === 3) greeting = (name ? "Hey " + name + ", ready for a thought?" : "Ready for a thought?") + " " + welcomeTimeEmoji[context.daypart];
+    else greeting = prefix + (name ? ", " + name : "") + ". " + welcomeTimeEmoji[context.daypart];
+    const prompt = welcomeQuips[index]
+      .replace(/\{topic\}/g, context.topic || "idea")
+      .replace(/\{writingPeriod\}/g, context.writingPeriod)
+      .replace(/\{folder\}/g, context.folder || "your notes")
+      .replace(/\{folderPeriod\}/g, context.folderPeriod);
+    return { greeting: greeting, prompt: prompt };
+  }
+
+  function scheduleWelcomeQuipRefresh(now) {
+    if (welcomeRefreshTimer) window.clearTimeout(welcomeRefreshTimer);
+    const next = new Date(now.getTime());
+    const hour = now.getHours();
+    const boundary = hour < 5 ? 5 : hour < 12 ? 12 : hour < 17 ? 17 : 29;
+    next.setHours(boundary % 24, 0, 0, 1000);
+    if (boundary === 29) next.setDate(next.getDate() + 1);
+    welcomeRefreshTimer = window.setTimeout(renderAccountGreeting, Math.max(1000, next.getTime() - now.getTime()));
+  }
+
   function renderAccountGreeting() {
     const now = new Date();
-    const hour = now.getHours();
-    const phrase = displayNameTools?.greetingPhrase(hour) || (hour >= 5 && hour < 12 ? "Good morning" : hour >= 12 && hour < 17 ? "Good afternoon" : "Good evening");
-    const timeOfDay = phrase.replace(/^Good\s+/i, "");
-    const greeting = timeOfDay.charAt(0).toUpperCase() + timeOfDay.slice(1);
-    const emoji = hour >= 5 && hour < 12 ? "☕" : hour >= 12 && hour < 17 ? "☀️" : "🌙";
-    const name = accountDisplayName();
+    const quip = currentWelcomeQuip(now);
     const loading = Boolean(state.loadingRecords && !state.selectedRecordName);
     const emptyGreeting = $("editor-greeting");
     if (emptyGreeting) {
-      emptyGreeting.textContent = greeting + (name ? ", " + name : "") + "! " + emoji;
+      emptyGreeting.textContent = quip.greeting;
       emptyGreeting.hidden = loading;
     }
+    const emptyCopy = $("empty-state-copy");
+    if (emptyCopy && !loading) emptyCopy.textContent = quip.prompt;
+    scheduleWelcomeQuipRefresh(now);
   }
 
   function updateArborName() {
@@ -3651,7 +3839,6 @@
         state.noteSelectionNavigationRevision += 1;
         flushSave().finally(function () {
           state.showingArchive = false;
-          state.showingUnfiled = false;
           state.selectedFolder = folder.path;
           if (!state.preferences.tabsEnabled) {
             state.selectedRecordName = null;
@@ -3757,7 +3944,6 @@
     if (state.pendingNewNoteRecords.has(note.recordName) && note.title === "Untitled" && !String(note.editorBody || "")) return false;
     if (state.showingArchive !== noteIsArchived(note)) return false;
     if (state.showingArchive) return true;
-    if (state.showingUnfiled) return !note.folderPath;
     if (state.selectedFolder && !(note.folderPath === state.selectedFolder || note.folderPath.indexOf(state.selectedFolder + "/") === 0) &&
         !notePinVisibleInFolder(note, notePinIndex.get(note.recordName), state.selectedFolder)) return false;
     return true;
@@ -4343,9 +4529,9 @@
     const archive = Boolean(state.showingArchive);
     const folder = archive ? "" : state.selectedFolder;
     const owner = state.demo ? "sample-preview" : String(state.connectionUserID || "signed-out");
-    const label = archive ? "Archive" : state.showingUnfiled ? "Unfiled" : (folder ? "folder " + folder : "All Notes");
+    const label = archive ? "Archive" : (folder ? "folder " + folder : "All Notes");
     return {
-      key: owner + "\u001f" + String(state.accountSession) + "\u001f" + "library\u001f" + (archive ? "archive" : state.showingUnfiled ? "unfiled" : "notes") + "\u001f" + folder,
+      key: owner + "\u001f" + String(state.accountSession) + "\u001f" + "library\u001f" + (archive ? "archive" : "notes") + "\u001f" + folder,
       label: label,
       ids: (visible || orderedVisibleNotes()).map(function (note) { return note.recordName; })
     };
@@ -4361,7 +4547,27 @@
     state.noteSelectionSelectedIDs = new Set(selection.selectedIds);
     updateMoveFolderControl();
     const list = $("note-list");
+    const panel = $("list-panel");
+    panel.classList.toggle("is-note-selecting", selection.active);
     list.classList.toggle("is-note-selecting", selection.active);
+    const toolbar = $("note-selection-toolbar");
+    toolbar.hidden = !selection.active;
+    const selectedCount = selection.selectedIds.length;
+    $("note-selection-toolbar-count").textContent = selectedCount + " selected";
+    const libraryNotes = allLibraryNotes();
+    const selectedNotes = selection.selectedIds.map(function (id) { return libraryNotes.find(note => note.recordName === id); }).filter(Boolean);
+    const batchAvailable = selectedCount > 0 && !state.noteSelectionBusy && Boolean(state.database) && !state.accountCacheSuspended && !browserOffline();
+    const archivedScope = Boolean(state.showingArchive);
+    const cannotMoveRich = selectedNotes.some(note => note.rich && config.adaptiveFilingEnabled !== true);
+    const cannotArchiveShared = selectedNotes.some(note => note.rich && note.shared === true);
+    $("note-selection-toolbar-move").disabled = !batchAvailable || archivedScope || cannotMoveRich;
+    $("note-selection-toolbar-new-folder").disabled = !batchAvailable || archivedScope || cannotMoveRich;
+    $("note-selection-toolbar-archive").disabled = !batchAvailable || archivedScope || cannotArchiveShared;
+    $("note-selection-toolbar-select-all").disabled = state.noteSelectionBusy || selectedCount >= selection.scopeIds.length;
+    $("note-selection-toolbar-done").disabled = state.noteSelectionBusy;
+    $("note-selection-toolbar-move").hidden = archivedScope;
+    $("note-selection-toolbar-new-folder").hidden = archivedScope;
+    $("note-selection-toolbar-archive").hidden = archivedScope;
     if (!selection.active) state.noteSelectionResult = "";
     renderNoteSelectionResult();
   }
@@ -4494,7 +4700,7 @@
       count.textContent = String(visible.length);
       count.removeAttribute("aria-label");
     }
-    $("list-heading").textContent = state.showingArchive ? "Archive" : state.showingUnfiled ? "Unfiled" : (state.selectedFolder ? state.selectedFolder.split("/").pop() : "All Notes");
+    $("list-heading").textContent = state.showingArchive ? "Archive" : (state.selectedFolder ? state.selectedFolder.split("/").pop() : "All Notes");
     updateNoteSortMenu();
     if (!visible.length) {
       list.replaceChildren();
@@ -4517,7 +4723,7 @@
         setListMessage(state.loadRecordsErrorMessage, true, true, true);
         return;
       }
-      const message = state.showingArchive ? "Archive is empty." : state.showingUnfiled ? "No unfiled notes." : (state.query ? "No notes match that search." : (state.selectedFolder ? "This folder is empty. Create a note or drag one here." : (state.nativeSchema ? (state.nativeZoneExists ? "This iCloud account has no notes in Arbor yet." : "No synced Arbor notes were found in this iCloud account yet. Open Arbor on an Apple device and allow its notes to finish syncing, then reload here.") : "No notes yet. Create a note to get started.")));
+      const message = state.showingArchive ? "Archive is empty." : (state.query ? "No notes match that search." : (state.selectedFolder ? "This folder is empty. Create a note or drag one here." : (state.nativeSchema ? (state.nativeZoneExists ? "This iCloud account has no notes in Arbor yet." : "No synced Arbor notes were found in this iCloud account yet. Open Arbor on an Apple device and allow its notes to finish syncing, then reload here.") : "No notes yet. Create a note to get started.")));
       setListMessage(message, true, false);
       return;
     }
@@ -4669,7 +4875,6 @@
       closeSearchResults(false);
       collapseSearchField({ clear: true, restoreFocus: false });
       state.showingArchive = kind === "archive";
-      state.showingUnfiled = false;
       state.selectedFolder = kind === "folder" ? path : "";
       if (!state.preferences.tabsEnabled) {
         state.selectedRecordName = null;
@@ -4930,14 +5135,9 @@
         emptyStateCopy.textContent = state.libraryLoadSlow
           ? (state.libraryLoadSlowMessage || (state.notes.length ? "Still checking iCloud for updates…" : "Still loading your notes from iCloud…"))
           : (state.notes.length ? "Refreshing your notes…" : "Loading your notes…");
-      } else emptyStateCopy.textContent = "What’s on your mind today?";
+      } else emptyStateCopy.textContent = currentWelcomeQuip(new Date()).prompt;
     }
-    const showingAllNotes = !frame.classList.contains("is-arbors-open") && !state.showingArchive && !state.showingUnfiled && state.selectedFolder === "";
-    const unfiled = $("unfiled-notes-button");
-    unfiled.hidden = config.folderSuggestionsEnabled !== true;
-    unfiled.classList.toggle("is-selected", state.showingUnfiled);
-    if (state.showingUnfiled) unfiled.setAttribute("aria-current", "page");
-    else unfiled.removeAttribute("aria-current");
+    const showingAllNotes = !frame.classList.contains("is-arbors-open") && !state.showingArchive && state.selectedFolder === "";
     $("all-notes-button").classList.toggle("is-selected", showingAllNotes);
     $("all-notes-button").classList.toggle("is-active", showingAllNotes);
     if (showingAllNotes) $("all-notes-button").setAttribute("aria-current", "page");
@@ -7419,7 +7619,6 @@
     collapseSearchField({ clear: true, restoreFocus: false });
     arborsBeta?.leave();
     state.showingArchive = false;
-    state.showingUnfiled = false;
     state.selectedFolder = "";
     return openNote(recordName, { skipHistory: Boolean(fromHistory), skipBrowserHistory: true }).then(async function (opened) {
       if (!opened || !candidate || !accountSessionCurrent(session)) { renderAll(); return; }
@@ -8314,7 +8513,7 @@
     const level = Math.ceil(item.dataset.indent.length / 2);
     item.dataset.indentLevel = String(level);
     item.style.marginLeft = level ? (level * 1.35) + "em" : "";
-    item.style.listStyleType = item.parentElement.tagName === "OL" ? (level === 1 ? "lower-alpha" : level === 2 ? "lower-roman" : "decimal") : (level === 1 ? "circle" : level === 2 ? "square" : "disc");
+    item.style.listStyleType = item.parentElement.tagName === "OL" ? (level === 2 ? "lower-roman" : "decimal") : (level === 1 ? "circle" : level === 2 ? "square" : "disc");
   }
 
   function removeOneListIndent(indentation) {
@@ -8324,34 +8523,9 @@
 
   function indentListItem(item, direction) {
     const list = item.parentElement;
-    if (activeRichNote) {
-      const selection = window.getSelection();
-      const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
-      if (direction > 0) {
-        const previous = item.previousElementSibling;
-        if (!previous) return false;
-        let nested = previous.lastElementChild;
-        if (nested?.tagName !== list.tagName || nested.dataset.checklist !== list.dataset.checklist) {
-          nested = list.cloneNode(false);
-          nested.removeAttribute("start");
-          previous.append(nested);
-        }
-        nested.append(item);
-      } else {
-        const parentItem = list.parentElement.closest("li");
-        if (!parentItem) return false;
-        if (item.nextElementSibling) {
-          const tail = list.cloneNode(false);
-          while (item.nextElementSibling) tail.append(item.nextElementSibling);
-          item.append(tail);
-        }
-        parentItem.after(item);
-        if (!list.children.length) list.remove();
-      }
-      if (anchorNode?.isConnected && focusNode?.isConnected) selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
-      scheduleSave();
-      return true;
-    }
+    // Both editor modes store list depth on each line. Keep the DOM list flat
+    // so the rich-note Y.Text adapter can round-trip the indent without
+    // inferring it from nested <ol>/<ul> ancestry.
     const indentation = item.dataset.indent != null ? item.dataset.indent : (list.dataset.indent || "");
     if (direction < 0 && !indentation.length) return false;
     updateListItemIndent(item, direction < 0 ? removeOneListIndent(indentation) : indentation + "  ");
@@ -15764,7 +15938,6 @@
       syncDerivedCollections();
       if (!settings.preserveSelection) {
         state.selectedFolder = path;
-        state.showingUnfiled = false;
         state.showingArchive = false;
       }
       renderAll();
@@ -16959,14 +17132,13 @@
   }
 
   function navigationSnapshot() {
-    return { note: state.selectedRecordName, folder: state.selectedFolder, archive: Boolean(state.showingArchive), unfiled: state.showingUnfiled };
+    return { note: state.selectedRecordName, folder: state.selectedFolder, archive: Boolean(state.showingArchive) };
   }
 
   function restoreHistoryNavigation(snapshot) {
     const target = snapshot || {};
     state.selectedFolder = String(target.folder || "");
     state.showingArchive = Boolean(target.archive);
-    state.showingUnfiled = !!target.unfiled && !state.showingArchive && !state.selectedFolder;
     closeNoteActions();
     const note = target.note && allLibraryNotes().find(function (item) { return item.recordName === target.note && !noteIsArchived(item); });
     state.selectedRecordName = note ? note.recordName : null;
@@ -18505,9 +18677,9 @@
   }
 
   function openNoteContextMenu(recordName, clientX, clientY, invoker) {
-    const note = state.notes.find(function (item) { return item.recordName === recordName; }) ||
+    const clickedNote = state.notes.find(function (item) { return item.recordName === recordName; }) ||
       allLibraryNotes().find(item => item.recordName === recordName);
-    if (!note) return;
+    if (!clickedNote) return;
     closeNoteActions(false);
     const menu = $("note-context-menu");
     const submenu = $("note-folder-submenu");
@@ -18516,15 +18688,16 @@
     const openButton = $("context-open-note");
     const moveEarlierButton = $("context-move-note-earlier");
     const moveLaterButton = $("context-move-note-later");
-    const archived = noteIsArchived(note);
     const invokerRow = invoker?.classList?.contains("note-card") ? invoker : invoker?.closest?.(".note-card");
     const fromRail = Boolean(invokerRow);
-    const selected = fromRail && state.noteSelectionSelectedIDs.has(recordName);
-    if (fromRail && !selected && noteSelection.snapshot().active) {
-      if (state.noteSelectionBusy) return;
-      exitNoteSelection();
-    }
-    state.actionMenuRecordName = recordName;
+    const selection = noteSelection.snapshot();
+    const selected = fromRail && (state.noteSelectionSelectedIDs.has(recordName) ||
+      (selection.active && selection.selectedIds.length > 1));
+    const note = selected && selection.selectedIds.length
+      ? (allLibraryNotes().find(item => item.recordName === selection.selectedIds[0]) || clickedNote)
+      : clickedNote;
+    const archived = noteIsArchived(note);
+    state.actionMenuRecordName = note.recordName;
     state.actionMenuInvoker = invoker || document.activeElement;
     state.actionMenuSelection = selected;
     menu.setAttribute("aria-label", selected ? "Selected note actions" : "Note actions");
@@ -18543,7 +18716,8 @@
     $("context-select-note").hidden = selected || !fromRail;
     $("context-select-note").disabled = state.noteSelectionBusy;
     const showManualOrderActions = !archived && state.preferences.noteSortOrder === "manual";
-    const manualMove = showManualOrderActions ? manualOrderMoveContext(recordName) : null;
+    const manualTarget = selected ? (selection.selectedIds[0] || recordName) : recordName;
+    const manualMove = showManualOrderActions ? manualOrderMoveContext(manualTarget) : null;
     const canMoveManualOrder = Boolean(state.database && !state.accountCacheSuspended && !state.noteSelectionBusy &&
       !browserOffline() && browserLibraryOwner());
     const manualSelectionLabel = manualMove?.moving.length > 1 ? manualMove.moving.length + " selected notes" : "note";
@@ -18993,11 +19167,10 @@
     window.addEventListener("resize", updateEditorToolbarViewport);
     window.visualViewport?.addEventListener("resize", updateEditorToolbarViewport);
     window.visualViewport?.addEventListener("scroll", updateEditorToolbarViewport);
-    for (const id of ["all-notes-button", "unfiled-notes-button"]) $(id).addEventListener("click", function () {
+    $("all-notes-button").addEventListener("click", function () {
       state.noteSelectionNavigationRevision += 1;
       flushSave().finally(function () {
         state.showingArchive = false;
-        state.showingUnfiled = id === "unfiled-notes-button";
         state.selectedFolder = "";
         closeNoteActions();
         if (!state.preferences.tabsEnabled) selectNote(null);
@@ -19030,7 +19203,6 @@
     $("archive-notes-button").addEventListener("click", function () {
       state.noteSelectionNavigationRevision += 1;
       flushSave().finally(function () {
-        state.showingUnfiled = false;
         state.showingArchive = true;
         state.selectedFolder = "";
         closeNoteActions();
@@ -19066,6 +19238,25 @@
     });
     $("note-selection-done").addEventListener("click", function () {
       closeNoteActions(true);
+      exitNoteSelection(true);
+    });
+    $("note-selection-toolbar-move").addEventListener("click", function () {
+      openSelectedMovePicker(this);
+    });
+    $("note-selection-toolbar-new-folder").addEventListener("click", function () {
+      createFolderWithSelectedNotes();
+    });
+    $("note-selection-toolbar-archive").addEventListener("click", function () {
+      confirmDeleteSelectedNotes();
+    });
+    $("note-selection-toolbar-select-all").addEventListener("click", function () {
+      if (state.noteSelectionBusy) return;
+      noteSelection.selectAll();
+      announceNoteSelection(true);
+      renderNoteSelectionControls(orderedVisibleNotes());
+      applyListCursor();
+    });
+    $("note-selection-toolbar-done").addEventListener("click", function () {
       exitNoteSelection(true);
     });
     $("note-selection-new-folder").addEventListener("click", function () {
@@ -19567,7 +19758,7 @@
       setMobileNavigationOpen(!frame.classList.contains("sidebar-open"));
     });
     $("sidebar").addEventListener("click", function (event) {
-      if (event.target.closest("#all-notes-button, #unfiled-notes-button, #archive-notes-button, .folder-row")) arborsBeta?.leave();
+      if (event.target.closest("#all-notes-button, #archive-notes-button, .folder-row")) arborsBeta?.leave();
     }, true);
     $("settings-arbors-beta").addEventListener("change", function () {
       const scope = arborsBetaScope();
@@ -20236,7 +20427,6 @@
     if (!eligible() || verified.resolutionStatus !== "resolved") return false;
     closeSearchResults(false);
     state.showingArchive = false;
-    state.showingUnfiled = false;
     state.selectedFolder = "";
     if (!await openNote(anchor.noteId, { eligible }) || !eligible()) return false;
     renderAll();

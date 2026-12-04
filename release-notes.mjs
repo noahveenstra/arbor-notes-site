@@ -1,6 +1,13 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.21";
+export const WEB_VERSION = "0.1.22";
 export const releaseNotes = [
+  {
+    version: "0.1.22", date: "2026-12-04",
+    New: ["A floating toolbar keeps bulk note actions close while you select notes. The ⋯ menu can act on the full selection.",
+      "Get one of 50 capture-focused welcome prompts, with local topic and folder context when your recent notes reveal a trend."],
+    Improved: ["Folder suggestions appear in All Notes; the separate Unfiled view has been removed.",
+      "Sorting controls stay above the scrolling note list, and ordered-list structure and spacing persist when notes reopen or reload."]
+  },
   {
     version: "0.1.21", date: "2026-12-04",
     Fixed: ["Sharing options work for rich notes. People you invite get the note’s underline, highlight, and fonts. A note that contains files can’t be shared yet, because those files are not copied into the shared note."]

@@ -1,6 +1,10 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.28";
+export const WEB_VERSION = "0.1.29";
 export const releaseNotes = [
+  {
+    version: "0.1.29", date: "2026-12-06",
+    Fixed: ["Loading a note preview no longer replaces its title and pin controls or breaks later list refreshes."],
+  },
   {
     version: "0.1.28", date: "2026-12-04",
     Fixed: ["CloudKit attachment and sharing uploads now use bounded, fixed-length requests. Upload rejections report their HTTP status accurately."],
@@ -153,6 +157,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.29": { title: "Steadier note lists", summary: "Note titles and controls stay intact while previews load." },
   "0.1.26": { title: "Share notes with their files", summary: "Invite people to rich notes with attachments and use the new 100% workspace baseline." },
   "0.1.25": { title: "Find the passage you remember", summary: "Recall uses the words, headings, and dates in your notes to find and open original passages." },
   "0.1.24": { title: "Recall and note controls", summary: "Open General settings from your profile and choose whether to show note breadcrumbs." },

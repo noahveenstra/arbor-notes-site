@@ -1348,9 +1348,39 @@
     const note = state.notes.find(function (item) { return item.recordName === recordName; });
     if (!note) return;
     const title = row.querySelector(".note-row-title");
-    if (title && title.textContent !== note.title) title.textContent = note.title;
+    if (title) updateNoteCardTitle(title, note);
     const preview = row.querySelector(".note-row-excerpt");
     if (preview) renderNotePreview(preview, note);
+  }
+
+  function updateNoteCardTitle(title, note) {
+    if (!title) return null;
+    let pin = title.querySelector(".note-row-pin-icon");
+    if (!pin) {
+      pin = document.createElement("span");
+      pin.className = "note-row-pin-icon";
+      pin.setAttribute("aria-hidden", "true");
+      pin.innerHTML = '<svg viewBox="0 0 24 24"><path d="M8 7V4a4 4 0 0 1 8 0v3l2 2v2h-5v7l-1 2-1-2v-7H6V9z"/></svg>';
+      pin.hidden = true;
+      title.insertBefore(pin, title.firstChild);
+    }
+    let titleText = title.querySelector(".note-row-title-text");
+    if (!titleText) {
+      // Preview hydration can run between list renders. Preserve the pin icon
+      // and restore the text node if a stale or malformed row lost its span.
+      for (const child of Array.from(title.childNodes)) {
+        if (child.nodeType === Node.TEXT_NODE) child.remove();
+      }
+      titleText = document.createElement("span");
+      titleText.className = "note-row-title-text";
+      pin.after(titleText);
+    }
+    const titleValue = note.title || "Untitled";
+    if (titleText.textContent !== titleValue) titleText.textContent = titleValue;
+    const pinned = notePinVisibleInFolder(note, notePinIndex.get(note.recordName));
+    title.classList.toggle("is-pinned", pinned);
+    pin.hidden = !pinned;
+    return titleText;
   }
 
   function renderNotePreview(preview, note) {
@@ -4205,12 +4235,9 @@
 
   function updateNoteCard(card, note, dateField) {
     const title = card.querySelector(".note-row-title");
-    const titleText = title.querySelector(".note-row-title-text");
-    const titleValue = note.title || "Untitled";
-    if (titleText.textContent !== titleValue) titleText.textContent = titleValue;
-    const pinned = notePinVisibleInFolder(note, notePinIndex.get(note.recordName));
-    title.classList.toggle("is-pinned", pinned);
-    title.querySelector(".note-row-pin-icon").hidden = !pinned;
+    if (!title) return;
+    const titleText = updateNoteCardTitle(title, note);
+    if (!titleText) return;
     card.setAttribute("aria-label", note.title || "Untitled");
     renderNotePreview(card.querySelector(".note-row-excerpt"), note);
     const date = card.querySelector(".note-row-date");

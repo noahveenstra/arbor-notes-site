@@ -7,7 +7,7 @@ import { createSharedNoteProfiles } from "./shared-note-profiles.mjs";
 const noteType = "ArborCollaborativeNote";
 const snapshotType = "ArborCollaborativeSnapshot";
 const uuidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u;
-const absent = new Set(["NOT_FOUND", "UNKNOWN_ITEM", "ZONE_NOT_FOUND"]);
+const absent = new Set(["NOT_FOUND", "RECORD_NOT_FOUND", "UNKNOWN_ITEM", "ZONE_NOT_FOUND"]);
 const existing = new Set(["ALREADY_EXISTS", "EXISTS", "CONFLICT"]);
 export const ownerAccessInterval = 12_000;
 const checkpointKeys = ["currentSnapshotRecordName"];
@@ -158,7 +158,8 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
       revision: encrypted("BYTES", snapshot.stateVector),
       createdAt: encrypted("TIMESTAMP", now),
     } };
-    let attachCheckpoint = { operationType: "create", record: { ...checkpoint, parent: { recordName: noteID, action: "NONE" } } };
+    // CloudKit Web Services accepts only recordName in the special parent field.
+    let attachCheckpoint = { operationType: "create", record: { ...checkpoint, parent: { recordName: noteID } } };
     let sharedAttachmentRecords = [];
     if (!publishedView && source.attachments?.length) {
       const { stageSharedAttachmentRecords } = await import("./attachments/shared-copy.mjs");
@@ -186,7 +187,7 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
       }
       checkCurrent();
       attachCheckpoint = { operationType: "update", record: { recordType: snapshotType, recordName: snapID,
-        recordChangeTag: tag, parent: { recordName: noteID, action: "NONE" } } };
+        recordChangeTag: tag, parent: { recordName: noteID } } };
     }
     const priorSnapshot = previous && publishedView
       ? await readCollaborationCheckpoint(privateDatabase, previous).catch(() => null) : null;

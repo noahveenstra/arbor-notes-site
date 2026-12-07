@@ -2200,9 +2200,13 @@
       }
     } catch (error) {
       if (current()) {
-        sharingError = error?.operation === "assets/transfer" && error.code === "NETWORK_ERROR"
-          ? "The browser couldn’t reach Arbor’s upload relay. No upload response was available."
-          : readableError(error);
+        if (error?.operation === "assets/transfer" && error.code === "NETWORK_ERROR") {
+          sharingError = "The browser couldn’t reach Arbor’s upload relay. No upload response was available.";
+        } else if (error?.operation === "records/modify" && error.code === "BAD_REQUEST") {
+          sharingError = "iCloud couldn’t save the sharing records. (records/modify · HTTP 400 · BAD_REQUEST)";
+        } else {
+          sharingError = readableError(error);
+        }
         if ($("about-note-panel").inert) showToast(sharingError, true);
       }
     } finally {
@@ -16552,6 +16556,27 @@
     if (done) showToast("Folder archived. Its notes are in Archive.");
   }
 
+  async function richMoveDestinationCurrent(path, destination, context, active) {
+    const currentFolder = () => state.folders.find(folder => folder.path === path);
+    const matches = folder => folder && folder.uuid === destination.uuid &&
+      folder.record?.recordName === destination.record?.recordName;
+    if (!active() || !matches(currentFolder())) return false;
+    // Older imports can expose a folder path without a separate folder record.
+    if (!destination.record) return true;
+    const parts = path.split("/");
+    const lineage = context.native ? parts.map((_, index) =>
+      state.folders.find(folder => folder.path === parts.slice(0, index + 1).join("/"))?.record
+    ) : [destination.record];
+    if (lineage.some(record => !record?.recordChangeTag)) return false;
+    const result = await context.database.fetchRecords(lineage.map(record => record.recordName), { zoneID: context.zoneID });
+    const fresh = new Map((result?.records || []).map(record => [record.recordName, record]));
+    return active() && matches(currentFolder()) && !result?.hasErrors && !result?.errors?.length &&
+      lineage.every(record => {
+        const latest = fresh.get(record.recordName);
+        return latest && !latest.deleted && !latest.serverErrorCode && latest.recordChangeTag === record.recordChangeTag;
+      });
+  }
+
   async function moveNote(recordName, folderPath, options) {
     const settings = options || {};
     const operationContext = settings.operationContext || null;
@@ -16564,7 +16589,7 @@
     if (!operationContext) await flushSave();
     if (!isCurrent()) return { ok: false, error: "The account or source collection changed before the move finished." };
     if (state.dirty) return { ok: false, error: "Your latest edit is still on this browser. Sync it before moving this note." };
-    if (config.adaptiveFilingEnabled === true && richLibrary?.notes.has(recordName)) {
+    if (richLibrary?.notes.has(recordName)) {
       try {
         const c = await filingContext();
         if (!c?.current() || !isCurrent()) throw Error("Reconnect to move this note.");
@@ -16601,29 +16626,31 @@
           if (!settings.silent) showUndoToast("Note moved to " + (to || "All Notes") + ".", undoAction);
           return { ok: true, undoAction: undoAction };
         }
-        const {filingSnapshot} = await import("./filing-snapshot.mjs");
-        const lib = await filingSnapshot({...c,noteIds:new Set([recordName])});
-        const source = lib.sources.get(recordName);
-        const from = source?.folderId ? lib.folders.find(f => f.id === source.folderId)?.path : "";
-        const destination = folderPath && lib.folders.find(f => f.path === folderPath);
-        if (!source || from === undefined || folderPath && !destination) throw Error("The note or folder is unavailable.");
-        if (from === folderPath) return {ok:true,skipped:true};
-        const moveId = crypto.randomUUID(), revision = source.projection.revision;
+        const id = recordName.slice("rich-note-".length);
+        const to = folderPath || "", from = richNote?.folderPath || "";
+        const destination = to && state.folders.find(folder => folder.path === to);
+        if (!richNote || !richNote.revision || to && !destination) throw Error("The note or folder is unavailable.");
+        if (from === to) return { ok: true, skipped: true };
+        const moveId = crypto.randomUUID(), revision = richNote.revision;
         const active = () => isCurrent() && c.current();
-        const saved = await c.richLibrary.withFilingHandle(recordName.slice(10),async handle =>
-          await handle.relocate({revision,approvedRevision:revision,from,to:folderPath,moveId,allowed:active,
-            validate:async()=> active() && await c.privateNote(source.record,true) && await lib.unchanged() && active()}) &&
+        const saved = await c.richLibrary.withFilingHandle(id, async handle =>
+          await handle.relocate({ revision, approvedRevision: revision, from, to, moveId, allowed: active,
+            validate: () => to ? richMoveDestinationCurrent(to, destination, c, active) : active() }) &&
           handle.undoRevision(moveId));
         if (!saved) throw Error("The note changed. Review its current folder.");
-        if (active()) {
-          const rejected = c.feedback.read().find(f=>f.noteId === recordName && f.folderId === source.folderId && f.disposition === "pending");
-          if (rejected) c.feedback.record(recordName,source.folderId,"undo",source.projection.title + " " + source.projection.body);
-          if (destination) await c.markers.record(recordName,saved,destination.id,"manual",moveId).catch(()=>false);
-        }
+        if (!active()) return { ok: false, error: "The account or source collection changed before the move finished." };
+        const previousId = state.folders.find(folder => folder.path === from)?.uuid;
+        if (c.adaptiveEnabled) void (async () => {
+          const record = { recordName, fields: { noteUUID: field(id) } };
+          if (!await c.privateNote(record, true) || !active()) return;
+          const rejected = c.feedback.read().find(entry => entry.noteId === recordName && entry.folderId === previousId && entry.disposition === "pending");
+          if (rejected) c.feedback.record(recordName, previousId, "undo", rejected.terms.join(" "));
+          if (destination?.uuid) await c.markers.record(recordName, saved, destination.uuid, "manual", moveId);
+        })().catch(() => { /* A filing receipt cannot fail a completed manual move. */ });
         renderAll();
         const undoAction = {
           kind: "rich-note-location", target: recordName, label: "Move note", shared: false,
-          from: from || "", to: folderPath || "", moveId: moveId, movedRevision: saved,
+          from: from, to: to, moveId: moveId, movedRevision: saved,
           navigationBefore: navigationBefore, navigationAfter: navigationSnapshot(), updatedAt: Date.now()
         };
         if (!settings.deferHistory) recordUndoAction(undoAction);

@@ -15,7 +15,7 @@ export async function copyPublishedFiles({ client, zoneID, snapshot, publication
     const name = copyName(snapshot, data.id);
     check();
     const asset = await uploadOriginal(client, zoneID, name, file, check);
-    const record = { recordType, recordName: name, parent: { recordName: snapshot, action: "NONE" },
+    const record = { recordType, recordName: name, parent: { recordName: snapshot },
       fields: { asset: { type: "ASSET", value: asset } } };
     const result = await client.modifyRecords([{ operationType: "create", record }], zoneID, true);
     check();

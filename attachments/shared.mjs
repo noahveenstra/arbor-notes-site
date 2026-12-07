@@ -73,7 +73,7 @@ export function sharedAttachments({ client, share, account, current, verifyAcces
       if (!row) {
         const asset = await uploadOriginal(client, zoneID, name, file, check);
         await authorize(true);
-        const record = { recordType, recordName: name, parent: { recordName: noteID, action: "NONE" },
+        const record = { recordType, recordName: name, parent: { recordName: noteID },
           fields: { metadata: metadata(data), asset: { type: "ASSET", value: asset } } };
         // If the response is lost, Retry uses the same ID and verifies the committed record.
         const result = await client.modifyRecords([{ operationType: "create", record }], zoneID, true);

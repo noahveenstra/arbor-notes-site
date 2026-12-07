@@ -57,7 +57,7 @@ export function createSharedNotePresence({ client, share, displayName, currentSe
         record: {
           recordName,
           recordType: type,
-          parent: { recordName: noteID, action: "NONE" },
+          parent: { recordName: noteID },
           ...(newRecord ? {} : { recordChangeTag: previous.recordChangeTag }),
           fields: {
             selection: { type: "BYTES", value: btoa(json), isEncrypted: true },

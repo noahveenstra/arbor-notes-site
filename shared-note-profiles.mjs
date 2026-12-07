@@ -91,7 +91,7 @@ export function createSharedNoteProfiles({ client, share, accountID, currentSess
         recordType,
         ...(!create && { recordChangeTag: previous.recordChangeTag }),
         ...(bytes !== null && {
-          parent: { recordName: noteID, action: "NONE" },
+          parent: { recordName: noteID },
           fields: { avatar: { type: "BYTES", isEncrypted: true, value: bytes } },
         }),
       };

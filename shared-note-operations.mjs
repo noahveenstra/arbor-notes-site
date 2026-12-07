@@ -128,7 +128,7 @@ export function createSharedNoteOperations({ client, noteID, zoneID, permission,
         record: {
           recordName,
           recordType,
-          parent: { recordName: noteID, action: "NONE" },
+          parent: { recordName: noteID },
           fields: {
             documentID: { type: "STRING", value: noteID.toUpperCase(), isEncrypted: true },
             operationID: { type: "STRING", value: id.toUpperCase(), isEncrypted: true },

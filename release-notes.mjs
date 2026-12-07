@@ -1,6 +1,11 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.29";
+export const WEB_VERSION = "0.1.30";
 export const releaseNotes = [
+  {
+    version: "0.1.30", date: "2026-12-07",
+    Fixed: ["Moving a note to a folder no longer depends on automatic filing evidence.",
+      "Web sharing now sends CloudKit the documented parent reference for snapshots and shared files."],
+  },
   {
     version: "0.1.29", date: "2026-12-06",
     Fixed: ["Loading a note preview no longer replaces its title and pin controls or breaks later list refreshes."],
@@ -157,6 +162,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.30": { title: "Folder moves and sharing" },
   "0.1.29": { title: "Steadier note lists", summary: "Note titles and controls stay intact while previews load." },
   "0.1.26": { title: "Share notes with their files", summary: "Invite people to rich notes with attachments and use the new 100% workspace baseline." },
   "0.1.25": { title: "Find the passage you remember", summary: "Recall uses the words, headings, and dates in your notes to find and open original passages." },

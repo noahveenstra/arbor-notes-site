@@ -32,7 +32,7 @@ export async function stageSharedAttachmentRecords({ client, zoneID, noteID, att
     }
     const data = { version: 1, id: item.id, note: noteID, name: fileName, type,
       size: item.file.size, digest, anchor, removed: false };
-    records.push({ recordType, recordName: name, parent: { recordName: noteID, action: "NONE" },
+    records.push({ recordType, recordName: name, parent: { recordName: noteID },
       fields: { metadata: metadata(data), asset: { type: "ASSET", value: asset } } });
   }
   return records;

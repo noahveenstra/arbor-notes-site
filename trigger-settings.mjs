@@ -197,7 +197,7 @@ function overlaps(a, b) {
   return false;
 }
 
-function validate(value) {
+export function validateSettings(value) {
   if (!record(value) || value.version !== 1 || !record(value.overrides) ||
       Object.keys(value).some(k => !["version","overrides"].includes(k))) throw new Error("Unsupported Markdown settings.");
   const clean = defaultSettings();
@@ -222,7 +222,7 @@ function validate(value) {
 
 // Reading an absent, corrupt or newer local settings value never writes to storage.
 export function loadSettings(serialized) {
-  try { return validate(JSON.parse(serialized)); }
+  try { return validateSettings(JSON.parse(serialized)); }
   catch { return defaultSettings(); }
 }
 
@@ -232,12 +232,12 @@ export function changeSetting(settings, id, changes) {
     throw new Error("Unknown Markdown setting.");
   }
   const item = { trigger:rule.defaultTrigger, enabled:true, ...settings.overrides[id], ...changes };
-  return validate({version:1,overrides:{...settings.overrides,[id]:item}});
+  return validateSettings({version:1,overrides:{...settings.overrides,[id]:item}});
 }
 
 export function resetSetting(settings,id) {
   if (!byId.has(id)) throw new Error("Unknown Markdown setting.");
   const overrides = {...settings.overrides};
   delete overrides[id];
-  return validate({version:1,overrides});
+  return validateSettings({version:1,overrides});
 }

@@ -1,5 +1,6 @@
 import { changeSetting, defaultSettings, effectiveRules, loadSettings, resetSetting, RULES } from "./trigger-settings.mjs";
 import { matchPrefix, matchPair } from "./markdown-typing-rules.mjs";
+import { markdownPreferenceDelta } from "./writing-preference-sync.mjs";
 
 const storageKey = "arbor.web.markdown-typing.v1";
 const control = name => document.getElementById("markdown-typing-" + name);
@@ -15,12 +16,14 @@ let profile = readSettings(defaultSettings());
 let rules = effectiveRules(profile);
 let pairRules = activePairs();
 let sessionOnly = false;
+let writeAccountSettings = null;
 
 function activePairs() {
   return rules.filter(item => item.enabled && item.form === "pair");
 }
 
 function setProfile(next) {
+  if (!Object.keys(markdownPreferenceDelta(profile, next)).length) return;
   profile = next;
   rules = effectiveRules(profile);
   pairRules = activePairs();
@@ -44,12 +47,20 @@ function showRule() {
   enabled.checked = selected.enabled;
 }
 
-function update(action) {
+function update(action, resetIDs = []) {
   let next;
   try {
-    // Use the latest stored overrides so an open tab preserves edits to other rules.
-    const current = sessionOnly ? profile : readSettings(profile);
+    // Account state already includes any explicit edits waiting for iCloud.
+    const current = writeAccountSettings || sessionOnly ? profile : readSettings(profile);
     next = action(current);
+    if (writeAccountSettings) {
+      const delta = markdownPreferenceDelta(current, next);
+      for (const id of resetIDs) delta["markdown:" + id] = null;
+      const durable = writeAccountSettings(delta);
+      showRule();
+      status.textContent = durable ? "Typing shortcut updated." : "Typing shortcut applied for this visit.";
+      return;
+    }
   } catch (error) {
     trigger.setAttribute("aria-invalid", "true");
     trigger.setAttribute("aria-errormessage", status.id);
@@ -75,10 +86,10 @@ form.addEventListener("submit", event => {
   event.preventDefault();
   update(current => changeSetting(current, rule.value, { trigger: trigger.value, enabled: enabled.checked }));
 });
-control("reset").addEventListener("click", () => update(current => resetSetting(current, rule.value)));
-control("reset-all").addEventListener("click", () => update(defaultSettings));
+control("reset").addEventListener("click", () => update(current => resetSetting(current, rule.value), [rule.value]));
+control("reset-all").addEventListener("click", () => update(defaultSettings, RULES.map(item => item.id)));
 window.addEventListener("storage", event => {
-  if (event.storageArea !== localStorage || (event.key !== storageKey && event.key !== null)) return;
+  if (writeAccountSettings || event.storageArea !== localStorage || (event.key !== storageKey && event.key !== null)) return;
   const previous = rules.find(item => item.id === rule.value);
   const hasDraft = trigger.value !== previous.trigger || enabled.checked !== previous.enabled;
   sessionOnly = false;
@@ -93,6 +104,19 @@ showRule();
 form.hidden = false;
 status.textContent = "";
 window.ArborMarkdownTyping = Object.freeze({
+  browserSettings: () => readSettings(sessionOnly ? profile : defaultSettings()),
+  bindAccount(next, save) {
+    const switchingAccount = writeAccountSettings !== save;
+    const previous = rules.find(item => item.id === rule.value);
+    const hasDraft = trigger.value !== previous.trigger || enabled.checked !== previous.enabled;
+    writeAccountSettings = save;
+    const effective = next ?? readSettings(defaultSettings());
+    const changed = Object.keys(markdownPreferenceDelta(profile, effective)).length > 0;
+    setProfile(effective);
+    if (switchingAccount || !hasDraft) showRule();
+    if (switchingAccount) status.textContent = "";
+    else if (changed && hasDraft) status.textContent = "Settings changed on another device. Apply to save your edits.";
+  },
   matchPrefix: marker => matchPrefix(marker, rules),
   matchPair: (source, end, typed) => matchPair(source, end, typed, pairRules),
   canClosePair: data => pairRules.some(item => item.trigger.endsWith(data)),

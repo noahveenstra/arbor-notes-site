@@ -42,7 +42,7 @@
   <script src="./cloudkit-config.js?v=arb-215-popup-20261128-b" data-required-global="ARBOR_CLOUDKIT_CONFIG"></script>
   <script type="module" src="./shortcuts.js?v=arb-445-recall-20261204" data-required-global="ArborShortcuts"></script>
   <script src="./markdown.js?v=arb-264-list-spacing" data-required-global="ArborMarkdown" defer></script>
-  <script type="module" src="./markdown-typing-ui.mjs?v=arb-216-typing-rules-20261128-a"></script>
+  <script type="module" src="./markdown-typing-ui.mjs?v=arb-484-writing-sync"></script>
   <script src="./personal-dictionary.js?v=arb-112-dictionary-contract-20261120-a" defer></script>
   <script src="./proofreading-dictionary-sync.js?v=arb-212-startup-20261126-a" defer></script>
   <script src="./keyboard-shortcut-preferences.js?v=arb-179-shortcut-preferences-20261124-a" data-required-global="ArborKeyboardShortcutPreferences" defer></script>
@@ -1036,9 +1036,10 @@
               <label class="settings-setting-row settings-toggle-row" for="proofreading-grammar-suggestions" data-setting-label="Grammar and phrasing suggestions" data-setting-search="grammar check grammar as i write suggestions clarity wording style"><span class="settings-setting-copy"><strong id="proofreading-grammar-suggestions-label">Check grammar as I write</strong><small id="proofreading-grammar-suggestions-help">Underlines update as you write. Dashed underlines suggest optional wording changes. Select a suggestion to apply it. The first check downloads about 137 MB onto this device from Arbor (about 21 MB for Harper and about 116 MB for a grammar model). If the writing model is not already on this device, that is about 97 MB more. The note stays in this browser and is not sent anywhere.</small></span><input id="proofreading-grammar-suggestions" type="checkbox" aria-labelledby="proofreading-grammar-suggestions-label" aria-describedby="proofreading-grammar-suggestions-help" checked></label>
             </div>
           </div>
+          <p class="settings-description" id="writing-preferences-sync-status" role="status">Sign in to sync writing preferences across your devices.</p>
           <div class="settings-group" data-setting-label="Markdown typing shortcuts" data-setting-search="markdown typing triggers lists bullets numbers headings quotes bold italic inline code strikethrough underline highlights checklist reset">
             <h3>Markdown typing shortcuts</h3>
-            <p class="settings-description">Choose what you type to format your notes. These preferences stay in this browser.</p>
+            <p class="settings-description">Choose what you type to format your notes. Shortcuts follow your Apple Account on devices that support them.</p>
             <form class="settings-card" id="markdown-typing-form" hidden>
               <div class="settings-setting-row">
                 <div class="settings-setting-copy"><label for="markdown-typing-rule">Shortcut</label><small id="markdown-typing-availability"></small></div>

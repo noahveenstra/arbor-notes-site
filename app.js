@@ -804,6 +804,7 @@
     pendingSharedInvite = null;
     stopAppearanceSync();
     stopAutoFilingSync();
+    stopWritingPreferenceSync();
     filingUI?.reset();
     firstFilingHandle = null;
     const session = ++state.accountSession;
@@ -2812,6 +2813,147 @@
   function autoFilingStorage() {
     try { return window.localStorage; }
     catch (_) { return null; }
+  }
+
+  const writingPreferenceKeys = {
+    spelling: "autoCorrectHighConfidence", capitalization: "checkSentenceCapitalization", grammar: "checkGrammarSuggestions"
+  };
+  let writingPreferenceSync;
+  let browserWritingStarter;
+
+  function writingValues() {
+    return Object.fromEntries(Object.entries(writingPreferenceKeys).map(([key, preference]) => [key, state.preferences[preference] === true]));
+  }
+
+  function syncWritingCheckboxes() {
+    $("proofreading-autocorrect").checked = state.preferences.autoCorrectHighConfidence;
+    $("proofreading-sentence-capitalization").checked = state.preferences.checkSentenceCapitalization;
+    $("proofreading-grammar-suggestions").checked = state.preferences.checkGrammarSuggestions;
+  }
+
+  function applyWritingValues(values) {
+    const before = writingValues();
+    Object.entries(writingPreferenceKeys).forEach(([key, pref]) => { state.preferences[pref] = values[key]; });
+    syncWritingCheckboxes();
+    refreshWritingAssistance(before);
+  }
+
+  function refreshWritingAssistance(before) {
+    const after = writingValues();
+    if (before.grammar && !after.grammar) {
+      window.clearTimeout(state.cascadeTimer);
+      state.cascadeGeneration += 1;
+      state.cascadeSentences.clear();
+    }
+    if (before.capitalization && !after.capitalization) {
+      window.clearTimeout(state.capitalizationContextTimer);
+      window.clearTimeout(state.capitalizationContextTimeout);
+      state.capitalizationContextRequestId += 1;
+      state.capitalizationContextPending = null;
+      state.capitalizationContextRerun = false;
+      state.capitalizationContextLastKey = "";
+      state.capitalizationContextCache.clear();
+    }
+    const body = $("note-body");
+    if (body && Object.keys(after).some(key => before[key] !== after[key])) {
+      scheduleProofreading(body, 0);
+      if (!before.grammar && after.grammar) scheduleCascadeProofreading(body, 0);
+    }
+  }
+
+  function writingPreferenceStatus(status) {
+    const messages = {
+      loading: "Checking writing preferences in iCloud…",
+      synced: "Writing preferences follow your Apple Account.",
+      pending: "Writing changes are saved here and will sync when iCloud is available.",
+      session: "Browser storage is unavailable. Keep this tab open to sync your writing changes.",
+      unavailable: "Couldn’t check writing preferences in iCloud. Your current settings still work.",
+      conflict: "A shortcut conflicts with a change from another device. Choose a different trigger.",
+      local: "Writing preferences still work here while iCloud is unavailable.",
+      signedOut: "Sign in to sync writing preferences across your devices."
+    };
+    $("writing-preferences-sync-status").textContent = messages[status];
+  }
+
+  function stopWritingPreferenceSync() {
+    if (!writingPreferenceSync) return;
+    clearTimeout(writingPreferenceSync.timer);
+    clearInterval(writingPreferenceSync.interval);
+    writingPreferenceSync = null;
+    applyWritingValues(browserWritingStarter);
+    window.ArborMarkdownTyping?.bindAccount(null, null);
+    writingPreferenceStatus("signedOut");
+  }
+
+  function queueWritingPreferences(delta) {
+    const run = writingPreferenceSync;
+    if (!run) {
+      browserWritingStarter = writingValues();
+      return true;
+    }
+    if (!run.current()) return false;
+    if (!run.manager) {
+      Object.assign(run.pending, delta);
+      return true;
+    }
+    const stored = run.manager.queue(delta);
+    if (!stored) writingPreferenceStatus("session");
+    clearTimeout(run.timer);
+    // A quick succession of toggles shares one conditional CloudKit write.
+    run.timer = setTimeout(() => refreshWritingPreferences(), 500);
+    return stored;
+  }
+
+  function refreshWritingPreferences() {
+    const run = writingPreferenceSync;
+    if (!run?.manager) return;
+    if (!run.current()) { stopWritingPreferenceSync(); return; }
+    if (cloudCooldown() > 0) return;
+    void run.manager.sync();
+  }
+
+  function startWritingPreferenceSync(session, accountID) {
+    const transport = state.arborCloudKitTransport;
+    if (state.demo || !accountID || !transport || config.environment !== "production" ||
+        config.containerIdentifier !== "iCloud.com.noahveenstra.arbor") return;
+    browserWritingStarter = writingValues();
+    const run = { manager: null, pending: {} };
+    writingPreferenceSync = run;
+    const current = () => writingPreferenceSync === run && accountSessionCurrent(session) &&
+      state.connectionUserID === accountID && browserLibraryOwner() && state.arborCloudKitTransport === transport;
+    run.current = current;
+    const available = () => current() && !browserOffline() && transport.hasToken();
+    writingPreferenceStatus("loading");
+    Promise.all([import("./writing-preference-sync.mjs"), import("./markdown-typing-ui.mjs?v=arb-484-writing-sync")])
+      .then(([{ createWritingPreferenceSync }]) => {
+        if (!current()) return;
+        const typing = window.ArborMarkdownTyping;
+        const client = new window.ArborCloudKitWebServices.CloudKitEncryptedWebServices({
+          containerIdentifier: config.containerIdentifier, environment: "production", apiToken: config.apiToken,
+          databaseScope: "private",
+          authTokenStore: {
+            getToken: key => available() ? transport.authTokenStore.getToken(key) : null,
+            putToken: (...args) => { if (current()) transport.authTokenStore.putToken(...args); }
+          },
+          fetchImpl: (url, init) => transport.fetchForSession(url, init, available)
+        });
+        run.manager = createWritingPreferenceSync({
+          client, accountID, storage: autoFilingStorage(), current, available,
+          starter: { version: 1, ...browserWritingStarter, markdownTyping: typing.browserSettings() },
+          changed(values, status) {
+            if (!current()) return;
+            applyWritingValues(values);
+            typing.bindAccount(values.markdownTyping, queueWritingPreferences);
+            writingPreferenceStatus(status);
+          }
+        });
+        run.manager.publish();
+        if (Object.keys(run.pending).length) queueWritingPreferences(run.pending);
+        run.interval = setInterval(() => {
+          if (document.visibilityState === "visible") refreshWritingPreferences();
+        }, 60000);
+        refreshWritingPreferences();
+      }).catch(() => { if (current()) writingPreferenceStatus("unavailable"); });
   }
 
   function syncAutoFilingControls() {
@@ -6040,12 +6182,7 @@
     const showBreadcrumbs = $("settings-show-breadcrumbs");
     if (showBreadcrumbs) showBreadcrumbs.checked = state.preferences.showBreadcrumbs;
     updateArborName();
-    const sentenceCapitalization = $("proofreading-sentence-capitalization");
-    const grammarSuggestions = $("proofreading-grammar-suggestions");
-    if (grammarSuggestions) grammarSuggestions.checked = state.preferences.checkGrammarSuggestions;
-    if (sentenceCapitalization) sentenceCapitalization.checked = state.preferences.checkSentenceCapitalization;
-    const autoCorrect = $("proofreading-autocorrect");
-    if (autoCorrect) autoCorrect.checked = state.preferences.autoCorrectHighConfidence;
+    syncWritingCheckboxes();
     syncAutoFilingControls();
     renderPersonalDictionarySettings();
     document.querySelectorAll("[data-settings-section]").forEach(function (button) {
@@ -6085,7 +6222,12 @@
   }
 
   function persistSettingsPreferences() {
-    try { localStorage.setItem("arbor.web.preferences.v1", JSON.stringify(state.preferences)); } catch (_) {}
+    // Never make another account's effective settings this browser's starter.
+    const browserPreferences = { ...state.preferences };
+    if (writingPreferenceSync) {
+      for (const [key, pref] of Object.entries(writingPreferenceKeys)) browserPreferences[pref] = browserWritingStarter[key];
+    }
+    try { localStorage.setItem("arbor.web.preferences.v1", JSON.stringify(browserPreferences)); } catch (_) {}
   }
 
   function persistOpenNoteTabs() {
@@ -12884,6 +13026,7 @@
     }
     stopAppearanceSync();
     stopAutoFilingSync();
+    stopWritingPreferenceSync();
     filingUI?.reset();
     firstFilingHandle = null;
     const session = ++state.accountSession;
@@ -13015,6 +13158,7 @@
     }
     startAppearanceSync(session, userID).catch(() => {});
     startAutoFilingSync(session, userID);
+    startWritingPreferenceSync(session, userID);
     state.loadingRecords = true;
     state.libraryLoadSlow = false;
     state.libraryLoadSlowMessage = "";
@@ -17616,16 +17760,28 @@
     recordUndoAction({ kind: "preferences", target: "preferences", label: label || "Change settings", groupKey: groupKey || "", before: before, after: after, updatedAt: Date.now() });
   }
 
-  function applyPreferences(snapshot) {
+  function applyPreferences(snapshot, alternate) {
     const value = snapshot || {};
     const previousNoteSortOrder = state.preferences.noteSortOrder;
     const previousWeekStart = state.preferences.weekStart;
     const previousShowBreadcrumbs = state.preferences.showBreadcrumbs;
     const previousSharedAppearance = sharedAppearanceValues();
+    const previousWriting = writingValues();
     state.layout = Object.assign({}, state.layout, value.layout || {});
     state.appearance = Object.assign({}, state.appearance, value.appearance || {});
     state.preferences = Object.assign({}, state.preferences, value.preferences || {});
+    const writingDelta = {};
+    for (const [key, pref] of Object.entries(writingPreferenceKeys)) {
+      const desired = value.preferences?.[pref];
+      if (typeof desired === "boolean" && desired !== alternate?.preferences?.[pref]) {
+        if (desired !== previousWriting[key]) writingDelta[key] = desired;
+      } else {
+        state.preferences[pref] = previousWriting[key];
+      }
+    }
     normalizeSettingsPreferences();
+    if (Object.keys(writingDelta).length) queueWritingPreferences(writingDelta);
+    refreshWritingAssistance(previousWriting);
     persistLayout();
     persistAppearance();
     if (!sameSharedAppearance(previousSharedAppearance, sharedAppearanceValues())) queueWebAppearanceSync();
@@ -18279,7 +18435,7 @@
     if (action.kind === "rich-note-archive") return applyRichNoteArchiveHistory(action, direction, context);
     if (action.kind === "created-record") return applyCreatedRecordHistory(action, direction, context);
     if (action.kind === "preferences") {
-      applyPreferences(direction === "undo" ? action.before : action.after);
+      applyPreferences(direction === "undo" ? action.before : action.after, direction === "undo" ? action.after : action.before);
       return;
     }
     throw new Error("Arbor cannot replay this action yet.");
@@ -18608,6 +18764,7 @@
     frame.inert = true;
     focusSettingsStart();
     if (!$("settings-page-account").hidden) refreshAccountProfile();
+    if (!$("settings-page-writing").hidden) refreshWritingPreferences();
   }
 
   function closeSettings(afterClose) {
@@ -20445,6 +20602,7 @@
       }
       clearSettingsSearch();
       if (section === "account") refreshAccountProfile();
+      if (section === "writing") refreshWritingPreferences();
     }
     const settingsTabs = Array.from(document.querySelectorAll("[data-settings-section]"));
     const settingsSectionsNav = document.querySelector(".settings-sections");
@@ -20682,54 +20840,22 @@
       suppressAutoDictionaryTerm(button.dataset.dictionaryRemove);
       queuePersonalDictionaryOperation(button.dataset.dictionaryRemove, true);
     });
-    if (autoCorrect) {
-      autoCorrect.addEventListener("change", function () {
+    [
+      [autoCorrect, "spelling", "Change automatic spelling correction"],
+      [grammarSuggestions, "grammar", "Change grammar suggestions"],
+      [sentenceCapitalization, "capitalization", "Change sentence capitalization checking"]
+    ].forEach(([control, key, label]) => {
+      control?.addEventListener("change", function () {
         const before = capturePreferences();
-        state.preferences.autoCorrectHighConfidence = autoCorrect.checked;
+        const previousWriting = writingValues();
+        state.preferences[writingPreferenceKeys[key]] = control.checked;
+        queueWritingPreferences({ [key]: control.checked });
+        refreshWritingAssistance(previousWriting);
         persistSettingsPreferences();
         syncSettingsControls();
-        recordPreferenceChange(before, "Change automatic spelling correction", "proofreading-autocorrect");
+        recordPreferenceChange(before, label, control.id);
       });
-    }
-    if (grammarSuggestions) {
-      grammarSuggestions.addEventListener("change", function () {
-        const before = capturePreferences();
-        state.preferences.checkGrammarSuggestions = grammarSuggestions.checked;
-        persistSettingsPreferences();
-        syncSettingsControls();
-        recordPreferenceChange(before, "Change grammar suggestions", "proofreading-grammar-suggestions");
-        if (!grammarSuggestions.checked) {
-          window.clearTimeout(state.cascadeTimer);
-          state.cascadeGeneration += 1;
-          state.cascadeSentences.clear();
-        }
-        const body = $("note-body");
-        if (body) {
-          scheduleProofreading(body, 0);
-          if (grammarSuggestions.checked) scheduleCascadeProofreading(body, 0);
-        }
-      });
-    }
-    if (sentenceCapitalization) {
-      sentenceCapitalization.addEventListener("change", function () {
-        const before = capturePreferences();
-        state.preferences.checkSentenceCapitalization = sentenceCapitalization.checked;
-        if (!sentenceCapitalization.checked) {
-          window.clearTimeout(state.capitalizationContextTimer);
-          window.clearTimeout(state.capitalizationContextTimeout);
-          state.capitalizationContextRequestId += 1;
-          state.capitalizationContextPending = null;
-          state.capitalizationContextRerun = false;
-          state.capitalizationContextLastKey = "";
-          state.capitalizationContextCache.clear();
-        }
-        persistSettingsPreferences();
-        syncSettingsControls();
-        recordPreferenceChange(before, "Change sentence capitalization checking", "proofreading-sentence-capitalization");
-        const body = $("note-body");
-        if (body) scheduleProofreading(body, 0);
-      });
-    }
+    });
     $("settings-display-name").addEventListener("input", () => {
       accountNameEdited = true;
       $("settings-display-name-status").textContent = "";
@@ -20862,6 +20988,7 @@
   });
   window.addEventListener("focus", function () {
     refreshAutoFilingPreference();
+    refreshWritingPreferences();
     void discoverPrivateRichNotes();
     void refreshNotePins(true);
     void refreshManualOrders(true);
@@ -20870,15 +20997,24 @@
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
       refreshAutoFilingPreference();
+      refreshWritingPreferences();
       void discoverPrivateRichNotes();
       void refreshNotePins(true);
       void refreshManualOrders(true);
       void refreshManualFolderOrders(true);
     }
   });
+  window.addEventListener("storage", event => {
+    if (event.storageArea !== localStorage) return;
+    const run = writingPreferenceSync;
+    if (!run) return;
+    if (!run.current()) { stopWritingPreferenceSync(); return; }
+    run.manager?.storageKeyChanged(event.key);
+  });
   window.addEventListener("offline", refreshAutoFilingPreference);
   window.addEventListener("online", function () {
     refreshAutoFilingPreference();
+    refreshWritingPreferences();
     void refreshNotePins(true);
     void refreshManualOrders(true);
     void refreshManualFolderOrders(true);

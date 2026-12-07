@@ -1,4 +1,5 @@
 import { applyFiling, proposeFilings } from "./note-filing.mjs";
+import { cloudKitRetryDelay } from "./cloudkit-encrypted-web-services.mjs";
 
 const element = id => document.getElementById(id);
 const button = (label, action) => {
@@ -9,16 +10,16 @@ const button = (label, action) => {
   return button;
 };
 
-export function filingControls({ contextFor, enabled, verifyEnabled, active }) {
-  let visit, timer, settingsRequest = 0;
+export function filingControls({ contextFor, enabled, verifyEnabled, active, cooldown, onBackgroundMove }) {
+  let timer, running = false, settingsRequest = 0;
+  const pending = new Map(), finished = new WeakSet();
   const editor = element("editor-filing-result"), summary = element("import-filing-result"), preview = element("filing-preview");
 
   function clear(panel) { panel.replaceChildren(); panel.hidden = true; }
-  function leave() { clearTimeout(timer); visit = undefined; clear(editor); }
-  function start(handle) { leave(); visit = { handle, generation: 0, finished: false }; }
-  function stopPending() { if (visit) visit.generation++; clearTimeout(timer); }
+  function leave() { clear(editor); }
+  function stopPending() { pending.clear(); clearTimeout(timer); }
   function closePreview() { settingsRequest++; clear(preview); }
-  function reset() { leave(); closePreview(); clear(summary); clear(element("welcome-filing-result")); }
+  function reset() { stopPending(); leave(); closePreview(); clear(summary); clear(element("welcome-filing-result")); }
 
   function showMove(panel, move, single) {
     const row = document.createElement("div");
@@ -53,28 +54,67 @@ export function filingControls({ contextFor, enabled, verifyEnabled, active }) {
   }
 
   function edited(handle) {
-    if (visit?.handle !== handle || visit.finished) return;
-    stopPending();
-    if (!enabled()) return;
-    const token = visit, generation = visit.generation;
-    const current = () => active() === handle && token === visit && token.generation === generation && enabled();
-    timer = setTimeout(async () => {
-      try {
-        if (!current() || !(await verifyEnabled()) || !current()) return;
-        await handle.sync();
-        const receipt = handle.filingReceipt();
-        if (!current() || !receipt) return;
-        const context = await contextFor();
-        if (!context || !current()) return;
-        const [plan] = await proposeFilings(context, [receipt]);
-        if (!plan || !current()) return;
-        const move = await applyFiling(plan, current, verifyEnabled);
-        if (move && active() === handle && token === visit) {
-          visit.finished = true;
-          showMove(editor, move, true);
-        }
-      } catch { /* Leave the saved note in place when verification fails. */ }
-    }, 2500);
+    if (finished.has(handle)) return;
+    // Only edits made through the new-note entry points reach this queue.
+    // Never scan the library for old receipts to resume automatically.
+    if (pending.size >= 12 && !pending.has(handle.id)) return;
+    const now = Date.now();
+    pending.set(handle.id, { handle, moveId: crypto.randomUUID(), due: now + 2500, expires: now + 45000, attempts: 0 });
+    schedule();
+  }
+
+  function schedule() {
+    clearTimeout(timer);
+    if (running || !pending.size) return;
+    const job = [...pending.values()].reduce((next, item) => next.due <= item.due ? next : item);
+    const now = Date.now();
+    const wait = Math.max(job.due - now, cooldown());
+    timer = setTimeout(() => run(job), Math.min(wait, job.expires - now));
+  }
+
+  async function run(job) {
+    const { handle, expires } = job;
+    const queued = () => pending.get(handle.id) === job;
+    const current = () => queued() && Date.now() < expires;
+    let retryDelay = null;
+    running = true;
+    try {
+      if (!current()) return;
+      if (!await verifyEnabled()) { retryDelay = 2000; return; }
+      if (!current()) return;
+      const context = await contextFor();
+      if (!context || !current()) { retryDelay = 2000; return; }
+      // Save/reopen through the note's own lease. A closing handle no longer
+      // has a readable receipt, and a reused record must never create one.
+      const receipt = await context.richLibrary.withFilingHandle(handle.id, async currentHandle => {
+        if (!current()) return null;
+        await currentHandle.sync();
+        return currentHandle.filingReceipt();
+      });
+      if (!receipt) { retryDelay = 2000; return; }
+      if (!current()) return;
+      const [plan] = await proposeFilings(context, [receipt]);
+      if (!plan || !current()) return;
+      const move = await applyFiling(plan, () => current() && enabled(), verifyEnabled, job.moveId);
+      if (!move && current() && cooldown() > 0) retryDelay = 2000;
+      if (move && context.current()) {
+        finished.add(handle);
+        if (active() === handle) showMove(editor, move, true);
+        else onBackgroundMove(move);
+      }
+    } catch (error) {
+      // A throttled read leaves an acknowledged note safe to retry. A stale
+      // receipt or incomplete library never authorizes a metadata write.
+      retryDelay = cloudKitRetryDelay(error);
+    } finally {
+      if (queued()) {
+        const next = retryDelay === null ? expires : Date.now() + Math.max(retryDelay, cooldown());
+        if (next < expires && ++job.attempts < 4) job.due = next;
+        else pending.delete(handle.id);
+      }
+      running = false;
+      schedule();
+    }
   }
 
   async function imported(ids, current) {
@@ -136,5 +176,5 @@ export function filingControls({ contextFor, enabled, verifyEnabled, active }) {
       preview.append(confirm, cancel);
     } catch { if (current()) preview.textContent = "Arbor couldn’t verify these notes in iCloud. Try again."; }
   }
-  return { start, leave, edited, stopPending, reset, closePreview, imported, reorganize };
+  return { leave, edited, stopPending, reset, closePreview, imported, reorganize };
 }

@@ -664,6 +664,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           },
           markdown() { return portableMarkdown(encoder.encode(row.draft)); },
           sync,
+          isClosing: () => closing,
           close() {
             if (!closing) {
               closing = true;
@@ -717,7 +718,11 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
     },
     async withFilingHandle(id, action) {
       const existing = handles.get(id);
-      if (existing) return action(existing);
+      if (existing && !existing.isClosing()) return action(existing);
+      if (existing) await existing.close();
+      await replays.get(id);
+      const reopened = handles.get(id);
+      if (reopened && !reopened.isClosing()) return action(reopened);
       const handle = await open(id);
       try { return await action(handle); } finally { await handle.close(); }
     },

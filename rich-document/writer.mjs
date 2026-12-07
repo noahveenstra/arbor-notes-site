@@ -2454,7 +2454,7 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
       const result = proposalMetadata ? await client.request("changes/zone", {
         zones: [{ zoneID: richDocumentZone, ...cursor ? { syncToken: cursor } : {} }],
         resultsLimit: 200,
-        desiredKeys: ["noteUUID", "schemaEpoch", "relativePath", "archivedAt", "modifiedAt"]
+        desiredKeys: ["noteUUID", "schemaEpoch", "bodyStorageRaw", "relativePath", "archivedAt", "modifiedAt"]
       }) : await client.fetchRecordZoneChanges(richDocumentZone, cursor, 50);
       checkSession();
       if (filingIds && (result.zones?.length !== 1 || result.zones[0].moreComing != null && typeof result.zones[0].moreComing !== "boolean")) throw new Error("Incomplete private rich-note zone.");
@@ -2499,7 +2499,8 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
           entries.push({ id, omitted: true });
           continue;
         }
-        const unavailable = Boolean(record.share || record.parent || record.shareInfo || fields2.archivedAt?.value != null || /^Archive\//iu.test(path2 || ""));
+        const unavailable = Boolean(record.share || record.parent || record.shareInfo || fields2.archivedAt?.value != null ||
+          fields2.bodyStorageRaw?.value === "deleted" || /^Archive\//iu.test(path2 || ""));
         entries.push({
           id,
           revision: record.recordChangeTag,

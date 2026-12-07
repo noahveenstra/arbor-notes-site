@@ -1791,7 +1791,8 @@
       button.setAttribute("aria-label", "Undo " + String(undoAction.label || "note change").toLocaleLowerCase());
       button.addEventListener("click", function () {
         button.disabled = true;
-        void performHistoryCommand("undo", undoAction);
+        if (undoAction.undo) void undoAction.undo().catch(() => showToast("Couldn’t undo this move. Check the note’s current folder.", true));
+        else void performHistoryCommand("undo", undoAction);
       });
       toast.appendChild(button);
     } else toast.textContent = next;
@@ -2724,8 +2725,18 @@
   function filingControlsReady() {
     filingReady ||= import("./filing-controls.mjs").then(module => {
       filingUI = module.filingControls({ contextFor: filingContext, enabled: () => currentAutoFilingPreference().enabled,
-        verifyEnabled: verifyAutoFilingEnabled, active: () => activeRichNote });
-      if (firstFilingHandle && activeRichNote === firstFilingHandle) filingUI.start(firstFilingHandle);
+        verifyEnabled: verifyAutoFilingEnabled, active: () => activeRichNote, cooldown: cloudCooldown,
+        onBackgroundMove(move) {
+          if (state.saveProblemMessage) return;
+          showToast("Filed in " + move.path + ".", false, false, {
+            label: "filing",
+            async undo() {
+              if (await move.undo()) showToast("Filing undone.");
+              else showToast("Couldn’t undo this move. Check the note’s current folder.", true);
+            }
+          });
+        }
+      });
       return filingUI;
     }).catch(error => { filingReady = null; throw error; });
     return filingReady;
@@ -2749,6 +2760,11 @@
   }
 
   let filingPreferenceSync;
+  function filingWasTurnedOff(result = currentAutoFilingPreference()) {
+    return result.source === "synced" && !result.enabled || result.source === "pending" && result.checked === false ||
+      result.source === "session";
+  }
+
   function stopAutoFilingSync() { filingPreferenceSync = null; }
 
   function startAutoFilingSync(session, accountID) {
@@ -2788,7 +2804,8 @@
 
   async function verifyAutoFilingEnabled() {
     const run = filingPreferenceSync;
-    if (!await run?.manager?.sync() || filingPreferenceSync !== run) return false;
+    const manager = run?.manager || await run?.ready;
+    if (!manager || filingPreferenceSync !== run || !await manager.sync() || filingPreferenceSync !== run) return false;
     return currentAutoFilingPreference().enabled;
   }
 
@@ -2806,7 +2823,7 @@
       $(id).checked = suggestionsEnabled();
     }
     const result = currentAutoFilingPreference();
-    if (!result.enabled) filingUI?.stopPending();
+    if (filingWasTurnedOff(result)) filingUI?.stopPending();
     [$("welcome-auto-filing-enabled"), $("settings-auto-filing-enabled")].forEach(function (control) {
       if (!control) return;
       control.checked = Boolean(result.checked ?? result.enabled);
@@ -7577,10 +7594,7 @@
       selectNote(null);
       activeRichNote = handle;
       $("note-actions-button").hidden = false;
-      if (folder === "") {
-        firstFilingHandle = handle;
-        filingUI?.start(handle);
-      }
+      if (folder === "") firstFilingHandle = handle;
       const name = "rich-note-" + id;
       const note = library.notes.get(name);
       state.listCursor = name;
@@ -7630,9 +7644,11 @@
     try {
       const change = activeRichNote.edit(readRichDocument());
       if (change) richAttachments?.edited();
-      if (change && activeRichNote === firstFilingHandle && currentAutoFilingPreference().enabled) {
-        const handle = activeRichNote;
-        void filingControlsReady().then(ui => { if (activeRichNote === handle) ui.edited(handle); }).catch(() => {});
+      if (change && activeRichNote === firstFilingHandle && config.autoFilingEnabled !== false && !filingWasTurnedOff()) {
+        const handle = activeRichNote, session = state.accountSession;
+        void filingControlsReady().then(ui => {
+          if (accountSessionCurrent(session) && !filingWasTurnedOff()) ui.edited(handle);
+        }).catch(() => {});
       }
       if (change) {
         const target = "rich-note-" + activeRichNote.id;
@@ -11929,10 +11945,7 @@
   }
 
   async function prepareEditorNavigation() {
-    if (activeRichNote) {
-      filingUI?.stopPending();
-      return !richInputProblem || persistRichInput();
-    }
+    if (activeRichNote) return !richInputProblem || persistRichInput();
     if (sharedPage && sharedNoteDialog) return sharedNoteDialog.prepareToLeave();
     captureActiveNoteVersion();
     const recordName = state.selectedRecordName;

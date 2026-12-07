@@ -82,7 +82,7 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
   const absentToken = Symbol("absent private rich zone");
   async function richPage(token) {
     const page = await richStore.changes(token === absentToken ? undefined : token, {
-      filingIds: noteIds, includeUnfiled, proposalMetadata: proposalScan,
+      filingIds: noteIds, includeUnfiled, proposalMetadata: true,
     });
     if (allowAbsentRichZone && page.missing && (!token || token === absentToken)) {
       return {rows:[],more:false,token:"missing-rich-zone",absent:true};
@@ -149,7 +149,6 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
     sources.set(id, { record, folderId, projection });
     if (folderId) evidence.push({ id, revision, folderId, title: projection.title, text: projection.body, organization:projection.organization, accountId });
   }
-  const logicalNotes = new Set();
   const notes = rows.filter(record => record.recordType === types[1]);
   const richRecord = id => ({ recordName: id, fields: { noteUUID: { value: id.slice(10) } } });
   function verifiedLegacyBody(record, id, full) {
@@ -163,26 +162,38 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
     requireFact(!reply?.hasErrors && !reply?.errors?.length && reply?.records?.length === 1);
     return verifiedLegacyBody(record, id, reply.records[0]);
   }
+  // Legacy and rich records can legitimately coexist. Their physical record
+  // IDs differ and recency can pick either representation. Only use identities
+  // that appear once, including when a hidden shadow carries the other copy.
+  const identities = new Map();
+  const countIdentity = id => { if (id) identities.set(id, (identities.get(id) || 0) + 1); };
+  const legacyIdentity = record => {
+    const uuid = value(record, native ? "id" : "noteUUID");
+    return textId(uuid) ? uuid.toLowerCase() : "";
+  };
+  for (const { record } of legacy.records.values()) {
+    if (record.recordType !== types[1]) continue;
+    countIdentity(legacyIdentity(record));
+    const path = value(record, "relativePath");
+    if (proposalScan && !record.deleted && !isPermanentlyDeletedNote(record) && safePath(path) && !archived(record)) {
+      reservePath(directory(path));
+    }
+  }
+  for (const [id, row] of rich.records) {
+    countIdentity(id.slice(10).toLowerCase());
+    if (proposalScan && row.folder && !row.omitted && !row.removed) reservePath(row.folder);
+  }
+  const uniqueLegacy = record => {
+    const uuid = legacyIdentity(record);
+    return (!uuid || identities.get(uuid) === 1) && !rich.records.has(record.recordName);
+  };
+  const uniqueRich = id => identities.get(id.slice(10).toLowerCase()) === 1 && !legacy.records.has(id);
+
   if (proposalScan) {
-    const identities = new Map(), candidates = [];
-    const countIdentity = id => { if (id) identities.set(id, (identities.get(id) || 0) + 1); };
-    const legacyIdentity = record => {
-      const uuid = value(record, native ? "id" : "noteUUID");
-      return textId(uuid) ? uuid.toLowerCase() : "";
-    };
-    for (const { record } of legacy.records.values()) {
-      if (record.deleted || record.recordType !== types[1] || isPermanentlyDeletedNote(record)) continue;
-      countIdentity(legacyIdentity(record));
-      const path = value(record, "relativePath");
-      if (safePath(path) && !archived(record)) reservePath(directory(path));
-    }
-    for (const [id, row] of rich.records) {
-      if (!row.removed) countIdentity(id.slice(10));
-      if (row.folder && !row.omitted && !row.removed) reservePath(row.folder);
-    }
+    const candidates = [];
     for (const record of notes) {
-      const id = record.recordName, path = value(record, "relativePath"), uuid = legacyIdentity(record);
-      if (!native && !safePath(path) || uuid && identities.get(uuid) !== 1 || rich.records.has(id)) continue;
+      const id = record.recordName, path = value(record, "relativePath");
+      if (!native && !safePath(path) || !uniqueLegacy(record)) continue;
       const location = native ? value(record, "folderID") : directory(path);
       const folder = native ? folderIDs.has(location) && location : byPath.get(location)?.id;
       if (location && !folder) continue;
@@ -191,7 +202,7 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
         title: filingTitle(native, value(record, "userTitle"), importIds.has(id)) });
     }
     for (const [id, row] of rich.records) {
-      if (row.removed || row.omitted || !textId(row.revision) || identities.get(id.slice(10)) !== 1 || legacy.records.has(id)) continue;
+      if (row.removed || row.omitted || !textId(row.revision) || !uniqueRich(id)) continue;
       const folder = byPath.get(row.folder);
       if (row.folder && !folder) continue;
       candidates.push({ id, record: richRecord(id), revision: row.revision, folderId: folder?.id || "",
@@ -255,36 +266,39 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
   }
 
   async function collectFilingEvidence() {
-    const visible = notes.filter(record => includeUnfiled || noteIds.has(record.recordName) ||
-      (native ? value(record, "folderID") : directory(value(record, "relativePath") || "")));
-    const richVisible = [...rich.records.values()].filter(row => !row.omitted && !row.removed && (row.folder || includeUnfiled || noteIds.has(row.id)));
+    const visible = notes.filter(record => uniqueLegacy(record) && (includeUnfiled || noteIds.has(record.recordName) ||
+      (native ? value(record, "folderID") : directory(value(record, "relativePath") || ""))));
+    const richVisible = [...rich.records.values()].filter(row => uniqueRich(row.id) && !row.omitted && !row.removed &&
+      (row.folder || includeUnfiled || noteIds.has(row.id)));
     requireFact(visible.length + richVisible.length <= 400 + noteIds.size && folders.length <= 200);
     if (preparePrivate) await preparePrivate([...visible, ...richVisible.map(row => richRecord(row.id))]);
-    for (const record of notes) {
+    for (const record of visible) {
       const id = record.recordName;
       const path = value(record, "relativePath");
       requireFact(native || safePath(path));
-      const uuid = value(record, native ? "id" : "noteUUID")?.toLowerCase();
-      if (uuid) { requireFact(!logicalNotes.has(uuid)); logicalNotes.add(uuid); }
       const folder = native ? value(record, "folderID") : directory(path);
-      if (!folder && !includeUnfiled && !noteIds.has(id)) continue;
       const folderId = native ? folder : byPath.get(folder)?.id;
       if (folder) requireFact(folderIDs.has(folderId));
       await add(record, id, record.recordChangeTag, folderId || "", () => legacyBody(record, id),
         filingTitle(native, value(record, "userTitle"), importIds.has(id)));
     }
-    for (const [id, row] of rich.records) {
-      requireFact(!legacy.records.has(id));
-      if (row.removed) continue;
-      requireFact(!logicalNotes.has(id.slice(10)));
-      if (row.omitted) continue;
-      const folder = byPath.get(row.folder);
-      if (row.folder) requireFact(folder);
-      if (folder || includeUnfiled || noteIds.has(id)) await add(richRecord(id),
-        id, row.revision, folder?.id || "", async () => {
-          const { decodeDocument } = await import("./rich-document/writer.mjs");
-          return richFilingText(decodeDocument(row.body));
-        }, "");
+    const authorized = [];
+    for (const row of richVisible) {
+      requireFact(current() && textId(row.revision) && (!row.folder || byPath.has(row.folder)));
+      const record = richRecord(row.id);
+      if (await privateNote(record)) authorized.push({ row, record });
+    }
+    for (let start = 0; start < authorized.length; start += 20) {
+      requireFact(current());
+      const batch = authorized.slice(start, start + 20);
+      const ids = batch.map(({ row }) => row.id.slice(10));
+      const records = await richStore.readProposalBatch(ids, current);
+      for (const [index, { row, record }] of batch.entries()) {
+        const full = records.get(ids[index]);
+        requireFact(full?.revision === row.revision && full.folder === row.folder && !full.shared && !full.archived);
+        const { decodeDocument } = await import("./rich-document/writer.mjs");
+        await add(record, row.id, row.revision, byPath.get(row.folder)?.id || "", () => richFilingText(decodeDocument(full.body)), "");
+      }
     }
   }
   async function unchanged() {

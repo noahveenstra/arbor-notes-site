@@ -62,12 +62,13 @@ function renameDocumentTitle(document, title) {
 
 // Discovery keeps the searchable text projection in memory. Opened bodies and unsent edits
 // use the account-scoped journal with the existing sign-out purge prefix.
-export function compositionLibrary({ owner, current, notice, changed, mergeText, preferLocalEdit, canReconcile, paintReconciled, historyAuthor, writeHistory, historyError, filingRevision, readSharedPlacements, moveSharedPlacement }) {
+export function compositionLibrary({ owner, current, notice, changed, mergeText, preferLocalEdit, canReconcile, paintReconciled, historyAuthor, writeHistory, historyError, filingRevision, readSharedPlacements, moveSharedPlacement, readIndexSnapshot, writeIndexSnapshot }) {
   const prefix = "arbor.web.draft.rich-v1." + encodeURIComponent(owner) + ".";
   const notes = new Map();
   const handles = new Map();
   const replays = new Map();
   let remote = new Map(), generatedTitles = new Map(), cursor, discovery;
+  let discoveryReady = false;
   // Cached drafts can be edited before Apple restores the account session.
   let store;
   const connected = () => Boolean(store) && navigator.onLine;
@@ -99,7 +100,8 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
   function summary(row, doc) {
     const name = "rich-note-" + row.id;
     const {body:text, blocks:sourceBlocks, attachments:searchFiles, filingText} = richSourceText(doc);
-    return { rich: true, shared: row.shared, filingFolderId: row.filingFolderId,
+    return { rich: true, shared: row.shared, filingEligible: !row.sending && row.draft === row.base && !row.removed,
+      filingFolderId: row.filingFolderId,
       filingPlacementRevision: row.filingPlacementRevision, filingMove: row.filingMove,
       recordName: name, revision: row.revision, title: text.split("\n")[0]?.slice(0, 180) || "Untitled",
       hasAuthoredTitle: Boolean(text.split("\n")[0]?.trim()), bodyFingerprint: row.bodyFingerprint,
@@ -174,6 +176,33 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
   }
   loadIndex();
 
+  const indexCacheReady = (async () => {
+    try {
+      const cached = await readIndexSnapshot?.();
+      if (!current() || cached?.format !== 1 || !Array.isArray(cached.entries) ||
+          !Array.isArray(cached.generatedTitles) || cached.cursor != null && typeof cached.cursor !== "string") return;
+      const validEntry = ([name, note]) => typeof name === "string" && name.startsWith("rich-note-") &&
+        (note === null || note?.recordName === name && note.rich === true && typeof note.revision === "string" && typeof note.editorBody === "string");
+      const validTitle = ([name, title]) => typeof name === "string" && name.startsWith("rich-note-") &&
+        (title === null || typeof title === "string");
+      if (!cached.entries.every(validEntry) || !cached.generatedTitles.every(validTitle)) return;
+      remote = new Map(cached.entries);
+      generatedTitles = new Map(cached.generatedTitles.filter(([, title]) => typeof title === "string"));
+      cursor = cached.cursor || undefined;
+      loadIndex();
+      discoveryReady = true;
+      changed();
+    } catch { /* The first CloudKit change feed remains the recovery path. */ }
+  })();
+
+  async function persistIndexSnapshot() {
+    if (!writeIndexSnapshot || !current()) return;
+    try {
+      await writeIndexSnapshot({ format: 1, cursor: cursor || null,
+        entries: [...remote.entries()], generatedTitles: [...generatedTitles.entries()] });
+    } catch { /* Local cache failure must not interrupt note editing or sync. */ }
+  }
+
   // A confirmed deletion can hide a clean cache offline. Mark it only while
   // holding the same cross-tab lock used by the editor, and retain its bytes.
   async function rememberRemovals(updates) {
@@ -198,6 +227,8 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
   }
 
   async function refresh() {
+    await indexCacheReady;
+    check();
     let token = cursor;
     const updates = new Map();
     const titleUpdates = new Map();
@@ -255,7 +286,8 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
         for (const [name, entry] of updates) {
           if (entry === null) generatedTitles.delete(name);
         }
-        const sharedEntries = [...remote].filter(([, entry]) => entry?.shared === true);
+        const changedNames = new Set(updates.keys());
+        const sharedEntries = [...remote].filter(([name, entry]) => changedNames.has(name) && entry?.shared === true);
         if (sharedEntries.length) {
           const placements = await readSharedPlacements?.(sharedEntries.map(([name]) => name)) || new Map();
           check();
@@ -272,7 +304,9 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
         await rememberRemovals(updates);
         check();
         loadIndex();
+        discoveryReady = true;
         changed();
+        await persistIndexSnapshot();
         return;
       }
       if (page.cursor === token || seen.has(page.cursor)) throw new Error("iCloud repeated a rich-note change page.");
@@ -736,6 +770,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
     },
     connect(authenticatedStore) { check(); store = authenticatedStore; },
     notes, current, prefix, loadIndex, discover, editableDocument, remapTextSelection,
+    get discoveryReady() { return discoveryReady && !discovery; },
     retry: retryPending
   };
 }

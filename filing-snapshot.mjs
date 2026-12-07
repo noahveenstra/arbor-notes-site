@@ -38,7 +38,7 @@ async function scan(readPage, current) {
   throw new Error("The private folder snapshot exceeded its page limit.");
 }
 
-async function readText(record, native, fetchAsset, imported) {
+async function readText(record, native, fetchAsset, imported, rememberRaw) {
   const project = text => markdownFilingText(filingMarkdownSource(text, native, value(record,"relativePath"), imported));
   const raw = value(record, native ? "text" : "body");
   const asset = value(record, native ? "text_ckAsset" : "bodyAsset");
@@ -49,15 +49,19 @@ async function readText(record, native, fetchAsset, imported) {
     requireFact(response.ok);
     const bytes = await response.arrayBuffer();
     requireFact(bytes.byteLength === asset.size);
-    return project(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    rememberRaw?.(text);
+    return project(text);
   }
   requireFact(typeof raw === "string" && (native || [undefined, null, "inline"].includes(value(record, "bodyStorageRaw"))));
+  rememberRaw?.(raw);
   return project(raw);
 }
 
 export async function filingSnapshot({ accountId, appleId, current, database, zoneID, native, richStore,
-  privateNote, preparePrivate, organizationFor, noteIds = new Set(), includeUnfiled = false, allowAbsentRichZone = includeUnfiled,
-  proposalScan = includeUnfiled, importIds = new Set(), fetchAsset = fetch }) {
+  privateNote, preparePrivate, organizationFor, readLocalFilingBody, rememberLocalFilingBody,
+  noteIds = new Set(), includeUnfiled = false, allowAbsentRichZone = includeUnfiled,
+  proposalScan = includeUnfiled, importIds = new Set(), fetchAsset = fetch, localSnapshot = null }) {
   const zoneName = native ? "com.apple.coredata.cloudkit.zone" : "ArborNotes";
   const ownZone = zone => zone?.zoneName === zoneName && [zone.ownerName, zone.ownerRecordName]
     .every(owner => owner == null || owner === "_defaultOwner" || owner === appleId);
@@ -90,7 +94,17 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
     requireFact(!page.missing && Array.isArray(page.entries));
     return { rows: page.entries.map(entry => ({ ...entry, id: "rich-note-" + entry.id })), more: page.more, token: page.cursor };
   }
-  const [legacy, rich] = await Promise.all([scan(legacyPage, current), scan(richPage, current)]);
+  const localMode = Array.isArray(localSnapshot?.records) && Array.isArray(localSnapshot?.richNotes);
+  const legacy = localMode
+    ? { records: new Map(localSnapshot.records.map(record => [record.recordName, { id: record.recordName, record }])) }
+    : await scan(legacyPage, current);
+  const rich = localMode
+    ? { records: new Map(localSnapshot.richNotes.filter(note => note?.recordName).map(note => [note.recordName, {
+        id: note.recordName, revision: note.revision, folder: note.folderPath || "", modified: note.modifiedAt?.getTime?.() || 0,
+        shared: note.shared === true, archived: note.archived === true, removed: note.removed === true,
+        omitted: note.omitted === true, filingEligible: note.filingEligible !== false, filingText: note.filingText,
+      }])) }
+    : await scan(richPage, current);
   const folders = [], folderIDs = new Map(), byPath = new Map(), sources = new Map(), evidence = [];
   const reservedPaths = new Set();
   function reservePath(path) {
@@ -138,7 +152,7 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
   }
   async function add(record, id, revision, folderId, body, title) {
     requireFact(current() && textId(revision) && !sources.has(id));
-    if (!await privateNote(record)) return;
+    if (localMode ? shared(record) : !await privateNote(record)) return;
     requireFact(current());
     const projection = { id, revision, title: title || "", body: await body(), accountId };
     requireFact(current() && typeof projection.body === "string");
@@ -155,7 +169,7 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
     requireFact(full?.recordName === id &&
       full.recordType === record.recordType && full.recordChangeTag === record.recordChangeTag &&
       !full.serverErrorCode && (!full.zoneID || ownZone(full.zoneID)) && !shared(full) && !archived(full) && current());
-    return readText(full, native, fetchAsset, importIds.has(id));
+    return readText(full, native, fetchAsset, importIds.has(id), raw => rememberLocalFilingBody?.(id, record, raw));
   }
   async function legacyBody(record, id) {
     const reply = await database.fetchRecords([id], { zoneID });
@@ -202,7 +216,8 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
         title: filingTitle(native, value(record, "userTitle"), importIds.has(id)) });
     }
     for (const [id, row] of rich.records) {
-      if (row.removed || row.omitted || !textId(row.revision) || !uniqueRich(id)) continue;
+      if (row.removed || row.omitted || localMode && (row.shared || !row.filingEligible) ||
+          !textId(row.revision) || !uniqueRich(id)) continue;
       const folder = byPath.get(row.folder);
       if (row.folder && !folder) continue;
       candidates.push({ id, record: richRecord(id), revision: row.revision, folderId: folder?.id || "",
@@ -212,8 +227,8 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
       ...candidates.filter(note => !note.folderId).sort(newestFirst).slice(0, 150),
       ...candidates.filter(note => note.folderId).sort(newestFirst).slice(0, 250),
     ] : candidates.filter(note => noteIds.has(note.id));
-    if (preparePrivate) await preparePrivate(selected.map(note => note.record));
-    if (includeUnfiled) await readProposalBodies(selected);
+    if (!localMode && preparePrivate) await preparePrivate(selected.map(note => note.record));
+    if (includeUnfiled) await (localMode ? readLocalProposalBodies(selected) : readProposalBodies(selected));
     else for (const note of selected) await add(note.record, note.id, note.revision, note.folderId, () => "", note.title);
   } else await collectFilingEvidence();
 
@@ -254,6 +269,37 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
     }
   }
 
+  async function readLocalProposalBodies(selected) {
+    const legacy = selected.filter(note => !note.rich);
+    const missing = legacy.filter(note => typeof readLocalFilingBody?.(note.id, note.record) !== "string");
+    const fetched = new Map();
+    for (let start = 0; start < missing.length; start += 20) {
+      requireFact(current());
+      const batch = missing.slice(start, start + 20);
+      const rows = await legacyBatch(batch.map(note => note.id));
+      for (const note of batch) {
+        const full = rows.get(note.id);
+        requireFact(full?.recordType === note.record.recordType && full.recordChangeTag === note.revision);
+        fetched.set(note.id, full);
+      }
+    }
+    for (const note of selected) {
+      requireFact(current());
+      if (note.rich) {
+        const row = rich.records.get(note.id);
+        if (!row?.filingEligible || row.shared || typeof row.filingText !== "string") continue;
+        await add(note.record, note.id, note.revision, note.folderId, () => row.filingText, note.title);
+        continue;
+      }
+      const cachedBody = readLocalFilingBody?.(note.id, note.record);
+      const full = fetched.get(note.id);
+      const body = typeof cachedBody === "string"
+        ? () => markdownFilingText(filingMarkdownSource(cachedBody, native, value(note.record, "relativePath"), importIds.has(note.id)))
+        : () => verifiedLegacyBody(note.record, note.id, full);
+      await add(note.record, note.id, note.revision, note.folderId, body, note.title);
+    }
+  }
+
   async function legacyBatch(ids) {
     const reply = await database.fetchRecords(ids, { zoneID });
     const rateLimit = reply?.errors?.find(error => cloudKitRetryDelay(error) !== null);
@@ -271,7 +317,21 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
     const richVisible = [...rich.records.values()].filter(row => uniqueRich(row.id) && !row.omitted && !row.removed &&
       (row.folder || includeUnfiled || noteIds.has(row.id)));
     requireFact(visible.length + richVisible.length <= 400 + noteIds.size && folders.length <= 200);
-    if (preparePrivate) await preparePrivate([...visible, ...richVisible.map(row => richRecord(row.id))]);
+    if (!localMode && preparePrivate) await preparePrivate([...visible, ...richVisible.map(row => richRecord(row.id))]);
+    const fetchedBodies = new Map();
+    if (localMode) {
+      const missing = visible.filter(record => typeof readLocalFilingBody?.(record.recordName, record) !== "string");
+      for (let start = 0; start < missing.length; start += 20) {
+        requireFact(current());
+        const batch = missing.slice(start, start + 20);
+        const fetched = await legacyBatch(batch.map(record => record.recordName));
+        for (const record of batch) {
+          const full = fetched.get(record.recordName);
+          requireFact(full?.recordType === record.recordType && full.recordChangeTag === record.recordChangeTag);
+          fetchedBodies.set(record.recordName, full);
+        }
+      }
+    }
     for (const record of visible) {
       const id = record.recordName;
       const path = value(record, "relativePath");
@@ -279,14 +339,25 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
       const folder = native ? value(record, "folderID") : directory(path);
       const folderId = native ? folder : byPath.get(folder)?.id;
       if (folder) requireFact(folderIDs.has(folderId));
-      await add(record, id, record.recordChangeTag, folderId || "", () => legacyBody(record, id),
+      const cachedBody = localMode ? readLocalFilingBody?.(id, record) : null;
+      const body = typeof cachedBody === "string"
+        ? () => markdownFilingText(filingMarkdownSource(cachedBody, native, path, importIds.has(id)))
+        : () => localMode ? verifiedLegacyBody(record, id, fetchedBodies.get(id)) : legacyBody(record, id);
+      await add(record, id, record.recordChangeTag, folderId || "", body,
         filingTitle(native, value(record, "userTitle"), importIds.has(id)));
     }
     const authorized = [];
     for (const row of richVisible) {
       requireFact(current() && textId(row.revision) && (!row.folder || byPath.has(row.folder)));
       const record = richRecord(row.id);
-      if (await privateNote(record)) authorized.push({ row, record });
+      if ((localMode ? row.filingEligible && row.shared !== true : await privateNote(record))) authorized.push({ row, record });
+    }
+    if (localMode) {
+      for (const { row, record } of authorized) {
+        requireFact(current() && typeof row.filingText === "string");
+        await add(record, row.id, row.revision, byPath.get(row.folder)?.id || "", () => row.filingText, "");
+      }
+      return;
     }
     for (let start = 0; start < authorized.length; start += 20) {
       requireFact(current());
@@ -303,6 +374,7 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
   }
   async function unchanged() {
     if (!current()) return false;
+    if (localMode) return true;
     const [a, b] = await Promise.all([legacyPage(legacy.token), richPage(rich.absent ? absentToken : rich.token)]);
     return current() && rich.absent === (b.absent === true) && !a.more && !b.more && !a.rows.length && !b.rows.length && textId(a.token) && textId(b.token);
   }

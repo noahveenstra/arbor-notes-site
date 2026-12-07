@@ -14,6 +14,9 @@ async function markerName(account, noteId, revision, folderId) {
 
 export function placementMarkers(client, account, appleId, current) {
   let ready;
+  let zoneMissingUntil = 0;
+  const cache = new Map();
+  const cacheLifetime = 5 * 60_000;
   function check() { if (!current()) throw Error("The filing account changed."); }
   function verifyZone(row) {
     if (row.zoneID && (row.zoneID.zoneName !== zone.zoneName ||
@@ -30,22 +33,36 @@ export function placementMarkers(client, account, appleId, current) {
       disposition:value.disposition,moveId:value.moveId,tag:row.recordChangeTag,terms:[]};
   }
   async function read(evidence) {
-    const signals = [];
-    for (let i=0;i<evidence.length;i+=200) {
+    if (Date.now() < zoneMissingUntil) return [];
+    const now = Date.now(), signals = [], pending = [];
+    for (const entry of evidence) {
       check();
-      const slice = evidence.slice(i,i+200);
-      const names = await Promise.all(slice.map(e=>markerName(account,e.id,e.revision,e.folderId)));
-      const requests = new Map(names.map((name,index)=>[name,slice[index]]));
+      const name = await markerName(account, entry.id, entry.revision, entry.folderId);
+      const cached = cache.get(name);
+      if (cached && now - cached.checked < cacheLifetime) {
+        if (cached.signal) signals.push(cached.signal);
+      } else pending.push({ name, entry });
+    }
+    for (let i=0;i<pending.length;i+=200) {
+      check();
+      const slice = pending.slice(i,i+200);
+      const requests = new Map(slice.map(item=>[item.name,item.entry]));
       let reply;
-      try { reply = await client.lookupRecords(names,zone,["payloadJSON"]); }
-      catch (error) { if (error.code === "ZONE_NOT_FOUND" && current()) return []; throw error; }
+      try { reply = await client.lookupRecords(slice.map(item=>item.name),zone,["payloadJSON"]); }
+      catch (error) {
+        if (error.code === "ZONE_NOT_FOUND" && current()) {
+          zoneMissingUntil = Date.now() + cacheLifetime;
+          return [];
+        }
+        throw error;
+      }
       check();
       for (const row of reply.records) {
         if (!requests.has(row.recordName)) throw Error("Unexpected placement marker.");
         const e = requests.get(row.recordName);
         requests.delete(row.recordName);
-        if (row.serverErrorCode === "ZONE_NOT_FOUND") continue;
-        const signal = decode(row,e);
+        const signal = row.serverErrorCode === "ZONE_NOT_FOUND" ? undefined : decode(row,e);
+        cache.set(row.recordName, { checked: Date.now(), signal: signal || null });
         if (signal) signals.push(signal);
       }
       if (requests.size) throw Error("Incomplete placement markers.");
@@ -55,6 +72,7 @@ export function placementMarkers(client, account, appleId, current) {
   async function record(noteId,revision,folderId,disposition,moveId) {
     check();
     if (!noteId || !revision || !folderId || !moveId) throw Error("Incomplete placement identity.");
+    zoneMissingUntil = 0;
     ready ||= client.ensureRecordZone(zone).catch(error=>{ ready = null; throw error; });
     await ready;
     const key = {id:noteId,revision,folderId};
@@ -73,11 +91,13 @@ export function placementMarkers(client, account, appleId, current) {
       } catch (error) {
         // A content save can carry the pending marker to this revision while
         // Keep is creating it. Recover only from a verified same-move record.
+        cache.delete(name);
         [known] = await read([key]);
         if (confirmed(known)) return true;
         if (!canConfirm(known)) throw error;
         continue;
       }
+      cache.delete(name);
       [known] = await read([key]);
       if (confirmed(known)) return true;
       if (!canConfirm(known)) return false;

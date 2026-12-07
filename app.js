@@ -579,7 +579,7 @@
     const opening = loadAccountCache().then(function (cache) {
       if (!window.indexedDB || state.accountCacheSuspended) return null;
       return new Promise(function (resolve) {
-        const request = indexedDB.open(cache.LIBRARY_CACHE_DATABASE, 2);
+        const request = indexedDB.open(cache.LIBRARY_CACHE_DATABASE, 3);
         let blocked = false;
         request.onupgradeneeded = function () {
           const db = request.result;
@@ -587,6 +587,7 @@
           if (!db.objectStoreNames.contains("noteBodies")) {
             db.createObjectStore("noteBodies", { keyPath: ["key", "name"] }).createIndex("library", "key");
           }
+          if (!db.objectStoreNames.contains("richIndexes")) db.createObjectStore("richIndexes", { keyPath: "key" });
         };
         request.onsuccess = function () {
           const db = request.result;
@@ -603,6 +604,34 @@
       if (!db && state.cacheDBPromise === opening) state.cacheDBPromise = null;
     });
     return opening;
+  }
+
+  async function readRichIndexSnapshot(cacheKey, session) {
+    if (!cacheKey || state.cacheKey !== cacheKey || !accountSessionCurrent(session)) return null;
+    const db = await openLibraryCacheDB();
+    if (!db || state.cacheKey !== cacheKey || !accountSessionCurrent(session) || !db.objectStoreNames.contains("richIndexes")) return null;
+    return await new Promise(resolve => {
+      try {
+        const request = db.transaction(["richIndexes"], "readonly").objectStore("richIndexes").get(cacheKey);
+        request.onsuccess = () => resolve(state.cacheKey === cacheKey && accountSessionCurrent(session) ? request.result || null : null);
+        request.onerror = () => resolve(null);
+      } catch { resolve(null); }
+    });
+  }
+
+  async function writeRichIndexSnapshot(cacheKey, session, snapshot) {
+    if (!cacheKey || state.cacheKey !== cacheKey || !accountSessionCurrent(session) || state.accountCacheSuspended) return false;
+    const db = await openLibraryCacheDB();
+    if (!db || state.cacheKey !== cacheKey || !accountSessionCurrent(session) || state.accountCacheSuspended) return false;
+    return await new Promise(resolve => {
+      try {
+        const tx = db.transaction(["richIndexes"], "readwrite");
+        tx.objectStore("richIndexes").put({ ...snapshot, key: cacheKey });
+        tx.oncomplete = () => resolve(state.cacheKey === cacheKey && accountSessionCurrent(session));
+        tx.onerror = () => resolve(false);
+        tx.onabort = () => resolve(false);
+      } catch { resolve(false); }
+    });
   }
 
   async function closeLibraryCacheDB() {
@@ -2460,7 +2489,7 @@
     $(heading).focus({ preventScroll: true });
   }
 
-  let filingProfileCache, proposalUI, proposalModule, suggestionSessionOptOut;
+  let filingProfileCache, proposalUI, proposalModule, suggestionSessionOptOut, filingContextCache;
   let proposalIdleTimer, proposalPausedUntil = 0;
   const suggestionPreference = window.ArborFolderSuggestionPreference;
   function suggestionsEnabled() {
@@ -2500,6 +2529,10 @@
       !browserOffline() && zoneID && accountSessionCurrent(session) && database === state.database &&
       zoneID === state.nativeZoneID && state.nativeZoneExists && accountId && browserLibraryOwner() === accountId;
     if (!current() || !transport?.hasToken()) return null;
+    if (filingContextCache?.accountId === accountId && filingContextCache.appleId === appleId &&
+        filingContextCache.session === session && filingContextCache.database === database &&
+        filingContextCache.zoneID === zoneID && filingContextCache.transport === transport &&
+        filingContextCache.current() && filingContextCache.richLibrary?.current()) return filingContextCache;
     const [{ openPrivateRichNotes }, { localFilingReceipts }, { importReceiptPrefix }, { privateFilingIds }, { sharedNotePlacements }, { manualNoteOrder, manualFolderOrder, reorderManualNoteIds }] = await Promise.all([
       import("./private-rich-notes.mjs"), import("./note-filing.mjs"), import("./filing-eligibility.mjs"), import("./filing-private.mjs"), import("./shared-note-placements.mjs"), import("./manual-note-order.mjs")
     ]);
@@ -2523,7 +2556,39 @@
     let privateIds;
     const prefix = importReceiptPrefix + encodeURIComponent(accountId) + ".";
     const receipts = () => localFilingReceipts(localStorage, accountId, library.prefix);
-    return { accountId, appleId, current, database, zoneID, native, richStore, richLibrary: library, receipts, feedback, markers, sharedPlacements, manualOrders, manualFolders, reorderManualNoteIds, profileCache:filingProfileCache.terms,
+    const context = { accountId, appleId, session, transport, current, database, zoneID, native, richStore, richLibrary: library, receipts, feedback, markers, sharedPlacements, manualOrders, manualFolders, reorderManualNoteIds, profileCache:filingProfileCache.terms,
+      filingSnapshotVersion() {
+        if (!current() || !richLibrary?.current()) return "stale";
+        const legacy = [...state.records.values()].filter(record => cloudKitWebZone.isLibraryRecord(record, native))
+          .map(record => [record.recordName, record.recordType, previewRecordRevision(record),
+            fieldValue(record, "relativePath") || "", fieldValue(record, "folderID") || "",
+            fieldValue(record, "folderUUID") || "", Boolean(fieldValue(record, "archivedAt")),
+            Boolean(record.share || record.parent || record.shareInfo), Boolean(record.deleted)])
+          .sort((a, b) => a[0].localeCompare(b[0]));
+        const rich = [...richLibrary.notes.values()]
+          .map(note => [note.recordName, note.revision, note.folderPath || "", Boolean(note.shared),
+            Boolean(note.archived), Boolean(note.removed), Boolean(note.omitted), Boolean(note.filingEligible)])
+          .sort((a, b) => a[0].localeCompare(b[0]));
+        const folders = state.folders.map(folder => [folder.uuid, folder.path]).sort((a, b) => a[0].localeCompare(b[0]));
+        return JSON.stringify([accountId, appleId, state.syncToken, folders, legacy, rich]);
+      },
+      async localFilingSnapshot() {
+        if (!current() || state.loadingRecords || state.prepareInitialNotes || !state.syncToken || !richLibrary?.current()) return null;
+        if (!richLibrary.discoveryReady) await richLibrary.discover(true);
+        if (!current() || state.loadingRecords || state.prepareInitialNotes || !state.syncToken || !richLibrary?.discoveryReady) return null;
+        return { records: [...state.records.values()].filter(record => cloudKitWebZone.isLibraryRecord(record, native) &&
+          Boolean(record.recordChangeTag) && !state.pendingNewNoteRecords.has(record.recordName)),
+          richNotes: [...richLibrary.notes.values()] };
+      },
+      readLocalFilingBody(recordName, record) {
+        if (!current() || state.records.get(recordName) !== record) return null;
+        return state.bodyCache.get(recordName) ?? null;
+      },
+      rememberLocalFilingBody(recordName, record, body) {
+        if (!current() || state.records.get(recordName) !== record || typeof body !== "string") return;
+        state.bodyCache.set(recordName, body);
+        scheduleLibraryCacheWrite(750);
+      },
       organizationFor(id,revision) {
         const note = richLibrary?.current() && richLibrary.notes.get(id) || state.notes.find(note => note.recordName === id);
         if (!note || revision !== (note.revision || note.record?.recordChangeTag)) return null;
@@ -2577,6 +2642,23 @@
         if (!id || !current()) return false;
         return (recheck ? await privateFilingIds(client, appleId, [id], current) : privateIds)?.has(id) === true;
       },
+      async validateFilingFolder(folder) {
+        const name = folder?.record?.recordName, expectedTag = folder?.record?.recordChangeTag;
+        if (!current() || !name || !expectedTag) return false;
+        const reply = await database.fetchRecords([name], { zoneID });
+        const saved = reply?.records?.[0];
+        if (!current() || reply?.hasErrors || reply?.errors?.length || reply?.records?.length !== 1 ||
+            saved?.recordName !== name || saved?.recordChangeTag !== expectedTag || saved?.serverErrorCode ||
+            saved.recordType !== (native ? "CD_NoteFolder" : "ArborFolder")) return false;
+        const id = fieldValue(saved, native ? "id" : "folderUUID");
+        const path = fieldValue(saved, "relativePath");
+        if (String(id || "").toLowerCase() !== String(folder.id || "").toLowerCase()) return false;
+        if (!native) return path === folder.path;
+        const parentPath = folder.path.split("/").slice(0, -1).join("/");
+        const expectedParent = parentPath ? state.folders.find(item => item.path === parentPath)?.uuid || "" : "";
+        const actualParent = String(fieldValue(saved, "parentID") || "").toLowerCase();
+        return fieldValue(saved, "name") === folder.name && actualParent === String(expectedParent).toLowerCase();
+      },
       pathOccupied(path, id) { return state.notes.some(note => note.recordName !== id && note.path?.toLowerCase() === path.toLowerCase()); },
       update(operation) {
         if (!current()) throw new Error("The active account changed.");
@@ -2592,6 +2674,8 @@
       },
       forgetImport(id) { if (current()) localStorage.removeItem(prefix + encodeURIComponent(id)); }
     };
+    filingContextCache = context;
+    return context;
   }
 
   async function notePinContext() {
@@ -2760,13 +2844,13 @@
     return filingPreferenceSync?.manager?.status() || { available: false, enabled: false, source: "unverified" };
   }
 
-  let filingPreferenceSync;
+  let filingPreferenceSync, filingPreferenceVerifiedAt = 0, filingPreferenceVerifiedAccount = "";
   function filingWasTurnedOff(result = currentAutoFilingPreference()) {
     return result.source === "synced" && !result.enabled || result.source === "pending" && result.checked === false ||
       result.source === "session";
   }
 
-  function stopAutoFilingSync() { filingPreferenceSync = null; }
+  function stopAutoFilingSync() { filingPreferenceSync = null; filingPreferenceVerifiedAt = 0; filingPreferenceVerifiedAccount = ""; }
 
   function startAutoFilingSync(session, accountID) {
     const transport = state.arborCloudKitTransport;
@@ -2790,12 +2874,19 @@
       run.manager = createAutoFilingSync({ client, accountID, storage: autoFilingStorage(), available,
         legacy: () => autoFilingPreference.read(autoFilingStorage(), accountID), changed: syncAutoFilingControls });
       syncAutoFilingControls();
-      void run.manager.sync();
+      void run.manager.sync().then(verified => {
+        if (verified && filingPreferenceSync === run) {
+          filingPreferenceVerifiedAt = Date.now();
+          filingPreferenceVerifiedAccount = accountID;
+        }
+      });
       return run.manager;
     }).catch(() => null);
   }
 
   function refreshAutoFilingPreference() {
+    filingPreferenceVerifiedAt = 0;
+    filingPreferenceVerifiedAccount = "";
     if (!state.demo && browserOffline()) {
       syncAutoFilingControls();
       return;
@@ -2804,9 +2895,16 @@
   }
 
   async function verifyAutoFilingEnabled() {
+    const account = autoFilingAccountID();
+    if (!currentAutoFilingPreference().enabled) return false;
+    if (filingPreferenceVerifiedAccount === account && Date.now() - filingPreferenceVerifiedAt < 60_000) {
+      return currentAutoFilingPreference().enabled;
+    }
     const run = filingPreferenceSync;
     const manager = run?.manager || await run?.ready;
     if (!manager || filingPreferenceSync !== run || !await manager.sync() || filingPreferenceSync !== run) return false;
+    filingPreferenceVerifiedAt = Date.now();
+    filingPreferenceVerifiedAccount = account;
     return currentAutoFilingPreference().enabled;
   }
 
@@ -2998,6 +3096,8 @@
     if (!control || !autoFilingPreference) return;
     if (!state.demo) {
       if (!filingPreferenceSync?.manager) return;
+      filingPreferenceVerifiedAt = 0;
+      filingPreferenceVerifiedAccount = "";
       const saved = filingPreferenceSync.manager.save(control.checked);
       syncAutoFilingControls();
       if (!saved) showToast("This browser couldn’t keep your filing choice for a later retry.", true);
@@ -7601,10 +7701,13 @@
     if (!owner || !usesRichComposition()) return;
     if (richReady && richOwner === owner) return richReady;
     richOwner = owner;
+    const cacheKey = state.cacheKey, cacheSession = state.accountSession;
     const current = () => richReady === ready && browserLibraryOwner() === owner;
     const ready = import("./rich-document/composition.mjs").then(adapter => {
       if (!current()) return;
       richLibrary = adapter.compositionLibrary({ owner, current,
+        readIndexSnapshot: () => readRichIndexSnapshot(cacheKey, cacheSession),
+        writeIndexSnapshot: snapshot => writeRichIndexSnapshot(cacheKey, cacheSession, snapshot),
         async readSharedPlacements(noteIds) {
           const context = await filingContext();
           if (!context?.current()) throw new Error("Reconnect to read your shared note folders.");

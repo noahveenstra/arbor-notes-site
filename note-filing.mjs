@@ -3,6 +3,12 @@ import { filingSnapshot } from "./filing-snapshot.mjs";
 import { filingReceiptCurrent, importReceiptPrefix } from "./filing-eligibility.mjs";
 import { adaptiveMatch, folderProfiles } from "./filing-profiles.mjs";
 import { createNoteMetadataUpdate } from "./note-metadata.mjs";
+import { verifiedOrganization } from "./organization-features.mjs";
+
+// Filing evidence is a projection of the library the regular sync already
+// loaded. Keep it for this account/session and replace it only when that local
+// snapshot changes; do not replay both CloudKit zones for each new note.
+const localSnapshots = new WeakMap();
 
 export function localFilingReceipts(storage, accountId, journalPrefix) {
   const receipts = [];
@@ -25,10 +31,58 @@ export function localFilingReceipts(storage, accountId, journalPrefix) {
 
 export async function proposeFilings(context, receipts) {
   if (!receipts.length || !context.current()) return [];
+  async function snapshotFor(options) {
+    let localSnapshot;
+    if (context.localFilingSnapshot) {
+      localSnapshot = await context.localFilingSnapshot();
+      // If the app has not finished its normal sync yet, defer filing. Do not
+      // start a second full-library CloudKit scan to compensate for that.
+      if (!localSnapshot || !context.current()) return null;
+    }
+    return filingSnapshot({ ...context, ...options, localSnapshot });
+  }
   const corrections = context.adaptiveEnabled ? context.feedback.read().filter(f=>f.disposition === "undo").slice(-200) : [];
-  const noteIds = new Set([...receipts.map(r=>r.noteId),...corrections.map(f=>f.noteId)]);
-  const library = await filingSnapshot({ ...context, noteIds,
-    importIds: new Set(receipts.filter(receipt => receipt.origin === "import").map(receipt => receipt.noteId)) });
+  const imports = receipts.filter(receipt => receipt.origin === "import");
+  const version = context.filingSnapshotVersion?.();
+  let cached = version && localSnapshots.get(context);
+  if (!cached || cached.version !== version || imports.length) {
+    const library = await snapshotFor({ noteIds: new Set(imports.map(r=>r.noteId)),
+      importIds: new Set(imports.map(receipt => receipt.noteId)) });
+    if (!library) return [];
+    cached = { version, library };
+    if (version && !imports.length) localSnapshots.set(context, cached);
+  }
+  const library = cached.library;
+  const snapshotVersion = cached.version;
+  // The selected source and destination are revalidated individually before
+  // writing. Unrelated edits no longer trigger a full-zone change-feed probe.
+  if (snapshotVersion) {
+    library.unchanged = async () => context.current() && context.filingSnapshotVersion?.() === snapshotVersion;
+  }
+  for (const receipt of receipts) {
+    if (receipt.origin === "import" || library.sources.has(receipt.noteId)) continue;
+    if (!context.receiptCurrent(receipt)) continue;
+    const note = context.richLibrary?.notes.get(receipt.noteId);
+    if (!note) {
+      // A receipt without a local rich projection is unusual (for example, an
+      // older journal). Preserve the prior verified path as a bounded fallback.
+      const refreshed = await snapshotFor({ noteIds: new Set([receipt.noteId]) });
+      if (!refreshed) continue;
+      const source = refreshed.sources.get(receipt.noteId);
+      if (source) library.sources.set(receipt.noteId, source);
+      continue;
+    }
+    if (note.revision !== receipt.revision || note.folderPath || note.shared || note.archived ||
+        typeof note.filingText !== "string") continue;
+    const record = { recordName: receipt.noteId, fields: { noteUUID: { value: receipt.noteId.slice("rich-note-".length) } } };
+    if (!await context.privateNote(record, true) || !context.current()) continue;
+    const projection = { id: receipt.noteId, revision: receipt.revision, title: "",
+      body: note.filingText, accountId: context.accountId };
+    projection.organization = await verifiedOrganization(projection.title, projection.body,
+      context.organizationFor?.(receipt.noteId, receipt.revision));
+    if (!context.current() || !context.receiptCurrent(receipt)) continue;
+    library.sources.set(receipt.noteId, { record, folderId: "", projection });
+  }
   let profiles;
   if (context.adaptiveEnabled) {
     const approvals = await context.markers.read(library.evidence);
@@ -81,8 +135,11 @@ export async function writeLegacy(context, record, folder, allowed, validate = a
 export async function applyFiling(plan, allowed, verifyAllowed = () => true, moveId = crypto.randomUUID()) {
   const { context, library, receipt, source, folder } = plan;
   const current = () => context.current() && allowed() && context.receiptCurrent(receipt);
+  let folderValidated = false;
   const validate = async () => current() && await context.privateNote(source.record, true) &&
-    await library.unchanged() && await verifyAllowed() && current();
+    await library.unchanged() &&
+    (!context.validateFilingFolder || folderValidated || (folderValidated = await context.validateFilingFolder(folder))) &&
+    await verifyAllowed() && current();
   if (!current()) return null;
   const id = receipt.noteId;
   const title = plan.title;
@@ -100,6 +157,15 @@ export async function applyFiling(plan, allowed, verifyAllowed = () => true, mov
     const savedRevision = await context.richLibrary.withFilingHandle(id.slice(10), async handle => await handle.relocate({
       revision: receipt.revision, approvedRevision: receipt.origin === "import" ? receipt.revision : undefined, from: "", to: folder.path, moveId, allowed: current, validate }) && handle.undoRevision(moveId));
     if (!savedRevision) return null;
+    const movedProjection = { ...source.projection, revision: savedRevision };
+    library.evidence.push({ id, revision: savedRevision, folderId: folder.id, title: movedProjection.title,
+      text: movedProjection.body, organization: movedProjection.organization, accountId: context.accountId });
+    library.sources.set(id, { ...source, folderId: folder.id, projection: movedProjection });
+    const cached = localSnapshots.get(context);
+    if (cached?.library === library && context.filingSnapshotVersion) {
+      cached.version = context.filingSnapshotVersion();
+      library.unchanged = async () => context.current() && context.filingSnapshotVersion?.() === cached.version;
+    }
     await mark(savedRevision,"pending");
     async function keep() {
       if (!context.adaptiveEnabled) return true;
@@ -118,7 +184,7 @@ export async function applyFiling(plan, allowed, verifyAllowed = () => true, mov
         const revision = handle.undoRevision(moveId);
         return !!revision && handle.relocate({ revision, from: folder.path, to: "", moveId, undo: true, allowed: context.current });
       });
-      if (undone) recordSignal("undo");
+      if (undone) { localSnapshots.delete(context); recordSignal("undo"); }
       return undone;
     } };
   }

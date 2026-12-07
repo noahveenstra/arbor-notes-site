@@ -149,7 +149,9 @@ export function proposalReview({ host, contextFor, enabled, owner, viewing, canS
         if (!scanAllowed()) return;
         const c = await contextFor();
         if (!c?.current() || !scanAllowed()) return;
-        const read = () => filingSnapshot({...c,includeUnfiled:true,current:()=>scanAllowed() && c.current()});
+        const localSnapshot = c.localFilingSnapshot ? await c.localFilingSnapshot() : null;
+        if (c.localFilingSnapshot && !localSnapshot || !c.current() || !scanAllowed()) return;
+        const read = () => filingSnapshot({...c,localSnapshot,includeUnfiled:true,current:()=>scanAllowed() && c.current()});
         let library;
         try { library = await read(); }
         catch (error) {

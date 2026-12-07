@@ -20,7 +20,7 @@ export async function prepareProposal(context, reviewed, selection, enabled) {
     if (!name || context.cleanName(name) !== name || name.toLowerCase() === "archive") throw Error("Choose a valid folder name.");
     const path = index ? folders[0].path + "/" + name : name;
     const key = path.normalize("NFC").toLowerCase();
-    if (names.has(key) || reviewed.library.folders.some(f => f.path.normalize("NFC").toLowerCase() === key)) throw Error("A folder with this name already exists.");
+    if (names.has(key) || reviewed.library.folderPathOccupied(path)) throw Error("A folder with this name already exists.");
     names.add(key);
     folders.push({path, id:await folderIdentity(context.accountId,path), parent:index ? folders[0].id : null});
     for (const {id,revision} of chosen) members.push({id,revision,path,move:crypto.randomUUID()});
@@ -28,7 +28,7 @@ export async function prepareProposal(context, reviewed, selection, enabled) {
   if (!members.length || new Set(members.map(m=>m.id)).size !== members.length) throw Error("Select at least one note.");
   return {id:crypto.randomUUID(),account:context.accountId,created:Date.now(),folders,members};
 }
-const lookup = (c, op, ids) => filingSnapshot({...c, allowAbsentRichZone:true, noteIds:new Set(ids), current:() => c.current() && c.accountId === op.account});
+const lookup = (c, op, ids) => filingSnapshot({...c, proposalScan:true, allowAbsentRichZone:true, noteIds:new Set(ids), current:() => c.current() && c.accountId === op.account});
 function report(op) {
   return { moved:op.members.filter(m=>m.saved && !m.undone && !m.superseded).length,
     superseded:op.members.filter(m=>m.superseded).length,selected:op.members.length,
@@ -48,6 +48,7 @@ export async function commitProposal(c, op, persist, enabled) {
           folder.tag && samePath.record.recordChangeTag !== folder.tag) throw Error("A reviewed folder has changed. Check the actual placements.");
       folder.tag = samePath.record.recordChangeTag;
     } else {
+      if (lib.folderPathOccupied(folder.path)) throw Error("A folder with this name already exists.");
       if (folder.tag || folder.parent && !lib.folders.some(f => f.id === folder.parent && f.record.recordChangeTag === op.folders[0].tag)) throw Error("A reviewed folder is unavailable.");
       if (!active() || !await lib.unchanged() || !active()) break;
       folder.started = true;

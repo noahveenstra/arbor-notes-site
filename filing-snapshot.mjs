@@ -14,6 +14,9 @@ const directory = path => path.split("/").slice(0, -1).join("/");
 const safePath = path => textId(path) && path.split("/").every(part => part.trim() && ![".", ".."].includes(part));
 const shared = record => Boolean(record.share || record.parent || record.shareInfo);
 const archived = record => value(record, "archivedAt") != null || /^Archive\//iu.test(value(record, "relativePath") || "");
+const pathKey = path => path.normalize("NFC").toLowerCase();
+const newestFirst = (a, b) => b.modified - a.modified || a.id.localeCompare(b.id);
+const time = value => new Date(value ?? 0).getTime() || 0;
 
 async function scan(readPage, current) {
   const records = new Map(), seen = new Set();
@@ -52,7 +55,8 @@ async function readText(record, native, fetchAsset, imported) {
 }
 
 export async function filingSnapshot({ accountId, appleId, current, database, zoneID, native, richStore,
-  privateNote, preparePrivate, organizationFor, noteIds = new Set(), includeUnfiled = false, allowAbsentRichZone = includeUnfiled, importIds = new Set(), fetchAsset = fetch }) {
+  privateNote, preparePrivate, organizationFor, noteIds = new Set(), includeUnfiled = false, allowAbsentRichZone = includeUnfiled,
+  proposalScan = includeUnfiled, importIds = new Set(), fetchAsset = fetch }) {
   const zoneName = native ? "com.apple.coredata.cloudkit.zone" : "ArborNotes";
   const ownZone = zone => zone?.zoneName === zoneName && [zone.ownerName, zone.ownerRecordName]
     .every(owner => owner == null || owner === "_defaultOwner" || owner === appleId);
@@ -76,7 +80,9 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
   // legacy-only proposal. Recheck absence at each write boundary.
   const absentToken = Symbol("absent private rich zone");
   async function richPage(token) {
-    const page = await richStore.changes(token === absentToken ? undefined : token,{filingIds:noteIds,includeUnfiled});
+    const page = await richStore.changes(token === absentToken ? undefined : token, {
+      filingIds: noteIds, includeUnfiled, proposalMetadata: proposalScan,
+    });
     if (allowAbsentRichZone && page.missing && (!token || token === absentToken)) {
       return {rows:[],more:false,token:"missing-rich-zone",absent:true};
     }
@@ -85,11 +91,30 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
   }
   const [legacy, rich] = await Promise.all([scan(legacyPage, current), scan(richPage, current)]);
   const folders = [], folderIDs = new Map(), byPath = new Map(), sources = new Map(), evidence = [];
+  const reservedPaths = new Set();
+  function reservePath(path) {
+    for (let part = path; safePath(part); part = directory(part)) reservedPaths.add(pathKey(part));
+  }
   const types = native ? ["CD_NoteFolder", "CD_CapturedNote"] : ["ArborFolder", "ArborNote"];
   const rows = [...legacy.records.values()].map(entry => entry.record).filter(record =>
     !record.deleted && !shared(record) && !archived(record) && !isPermanentlyDeletedNote(record));
-  for (const record of rows.filter(record => record.recordType === types[0])) {
+  const folderRows = rows.filter(record => record.recordType === types[0]);
+  const folderIdCounts = new Map(), folderPathCounts = new Map();
+  if (proposalScan && !native) for (const record of folderRows) {
+    const id = value(record, "folderUUID"), path = value(record, "relativePath");
+    folderIdCounts.set(id, (folderIdCounts.get(id) || 0) + 1);
+    if (safePath(path)) {
+      reservePath(path);
+      const key = pathKey(path);
+      folderPathCounts.set(key, (folderPathCounts.get(key) || 0) + 1);
+    }
+  }
+  for (const record of folderRows) {
     const id = value(record, native ? "id" : "folderUUID");
+    if (proposalScan && !native) {
+      const path = value(record, "relativePath");
+      if (!textId(id) || !safePath(path) || folderIdCounts.get(id) !== 1 || folderPathCounts.get(pathKey(path)) !== 1) continue;
+    }
     requireFact(textId(id) && !folderIDs.has(id));
     folderIDs.set(id, record);
   }
@@ -106,6 +131,7 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
     const path = pathFor(id);
     requireFact(safePath(path) && !byPath.has(path));
     const folder = { id, name: path.split("/").pop(), path, accountId, record };
+    reservePath(path);
     byPath.set(path, folder);
     folders.push(folder);
   }
@@ -125,54 +151,126 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
   const logicalNotes = new Set();
   const notes = rows.filter(record => record.recordType === types[1]);
   const richRecord = id => ({ recordName: id, fields: { noteUUID: { value: id.slice(10) } } });
-  const visible = notes.filter(record => includeUnfiled || noteIds.has(record.recordName) ||
-    (native ? value(record, "folderID") : directory(value(record, "relativePath") || "")));
-  const richVisible = [...rich.records.values()].filter(row => !row.omitted && !row.removed && (row.folder || includeUnfiled || noteIds.has(row.id)));
-  requireFact(visible.length + richVisible.length <= 400 + noteIds.size && folders.length <= 200);
-  if (preparePrivate) await preparePrivate([...visible, ...richVisible.map(row => richRecord(row.id))]);
-  for (const record of notes) {
-    const id = record.recordName;
-    const path = value(record, "relativePath");
-    requireFact(native || safePath(path));
-    const uuid = value(record, native ? "id" : "noteUUID")?.toLowerCase();
-    if (uuid) { requireFact(!logicalNotes.has(uuid)); logicalNotes.add(uuid); }
-    const folder = native ? value(record, "folderID") : directory(path);
-    if (!folder && !includeUnfiled && !noteIds.has(id)) continue;
-    const folderId = native ? folder : byPath.get(folder)?.id;
-    if (folder) requireFact(folderIDs.has(folderId));
-    await add(record, id, record.recordChangeTag, folderId || "", async () => {
-      const reply = await database.fetchRecords([id], { zoneID });
-      const full = reply?.records?.[0];
-      requireFact(!reply?.hasErrors && !reply?.errors?.length && reply?.records?.length === 1 && full.recordName === id &&
-        full.recordType === record.recordType && full.recordChangeTag === record.recordChangeTag &&
-        !full.serverErrorCode && (!full.zoneID || ownZone(full.zoneID)) && !shared(full) && current());
-      return readText(full, native, fetchAsset, importIds.has(id));
-    }, filingTitle(native, value(record, "userTitle"), importIds.has(id)));
+  async function legacyBody(record, id) {
+    const reply = await database.fetchRecords([id], { zoneID });
+    const full = reply?.records?.[0];
+    requireFact(!reply?.hasErrors && !reply?.errors?.length && reply?.records?.length === 1 && full?.recordName === id &&
+      full.recordType === record.recordType && full.recordChangeTag === record.recordChangeTag &&
+      !full.serverErrorCode && (!full.zoneID || ownZone(full.zoneID)) && !shared(full) && !archived(full) && current());
+    return readText(full, native, fetchAsset, importIds.has(id));
   }
-  for (const [id, row] of rich.records) {
-    requireFact(!legacy.records.has(id));
-    if (row.removed) continue;
-    requireFact(!logicalNotes.has(id.slice(10)));
-    if (row.omitted) continue;
-    const folder = byPath.get(row.folder);
-    if (row.folder) requireFact(folder);
-    if (folder || includeUnfiled || noteIds.has(id)) await add(richRecord(id),
-      id, row.revision, folder?.id || "", async () => {
-        const { decodeDocument } = await import("./rich-document/writer.mjs");
-        return richFilingText(decodeDocument(row.body));
-      }, "");
+  if (proposalScan) {
+    const identities = new Map(), candidates = [];
+    const countIdentity = id => { if (id) identities.set(id, (identities.get(id) || 0) + 1); };
+    const legacyIdentity = record => {
+      const uuid = value(record, native ? "id" : "noteUUID");
+      return textId(uuid) ? uuid.toLowerCase() : "";
+    };
+    for (const { record } of legacy.records.values()) {
+      if (record.deleted || record.recordType !== types[1] || isPermanentlyDeletedNote(record)) continue;
+      countIdentity(legacyIdentity(record));
+      const path = value(record, "relativePath");
+      if (safePath(path) && !archived(record)) reservePath(directory(path));
+    }
+    for (const [id, row] of rich.records) {
+      if (!row.removed) countIdentity(id.slice(10));
+      if (row.folder && !row.omitted && !row.removed) reservePath(row.folder);
+    }
+    for (const record of notes) {
+      const id = record.recordName, path = value(record, "relativePath"), uuid = legacyIdentity(record);
+      if (!native && !safePath(path) || uuid && identities.get(uuid) !== 1 || rich.records.has(id)) continue;
+      const location = native ? value(record, "folderID") : directory(path);
+      const folder = native ? folderIDs.has(location) && location : byPath.get(location)?.id;
+      if (location && !folder) continue;
+      candidates.push({ id, record, revision: record.recordChangeTag, folderId: folder || "",
+        modified: time(value(record, "modifiedAt") ?? value(record, "createdAt")),
+        title: filingTitle(native, value(record, "userTitle"), importIds.has(id)),
+        read: () => legacyBody(record, id) });
+    }
+    for (const [id, row] of rich.records) {
+      if (row.removed || row.omitted || !textId(row.revision) || identities.get(id.slice(10)) !== 1 || legacy.records.has(id)) continue;
+      const folder = byPath.get(row.folder);
+      if (row.folder && !folder) continue;
+      candidates.push({ id, record: richRecord(id), revision: row.revision, folderId: folder?.id || "",
+        modified: time(row.modified), title: "", async read() {
+          const fresh = await richStore.read(id.slice(10));
+          requireFact(fresh?.revision === row.revision && fresh.folder === row.folder && !fresh.shared && !fresh.archived);
+          const { decodeDocument } = await import("./rich-document/writer.mjs");
+          return richFilingText(decodeDocument(fresh.body));
+        } });
+    }
+    const selected = includeUnfiled ? [
+      ...candidates.filter(note => !note.folderId).sort(newestFirst).slice(0, 150),
+      ...candidates.filter(note => note.folderId).sort(newestFirst).slice(0, 250),
+    ] : candidates.filter(note => noteIds.has(note.id));
+    if (preparePrivate) await preparePrivate(selected.map(note => note.record));
+    for (const note of selected) {
+      // The review only uses readable notes. Writes already have the approved
+      // revision and validate that exact note again at the write boundary.
+      let body = "";
+      if (includeUnfiled) {
+        try {
+          if (!await privateNote(note.record)) continue;
+          body = await note.read();
+        } catch {
+          requireFact(current());
+          continue;
+        }
+      }
+      await add(note.record, note.id, note.revision, note.folderId, () => body, note.title);
+    }
+  } else await collectFilingEvidence();
+
+  async function collectFilingEvidence() {
+    const visible = notes.filter(record => includeUnfiled || noteIds.has(record.recordName) ||
+      (native ? value(record, "folderID") : directory(value(record, "relativePath") || "")));
+    const richVisible = [...rich.records.values()].filter(row => !row.omitted && !row.removed && (row.folder || includeUnfiled || noteIds.has(row.id)));
+    requireFact(visible.length + richVisible.length <= 400 + noteIds.size && folders.length <= 200);
+    if (preparePrivate) await preparePrivate([...visible, ...richVisible.map(row => richRecord(row.id))]);
+    for (const record of notes) {
+      const id = record.recordName;
+      const path = value(record, "relativePath");
+      requireFact(native || safePath(path));
+      const uuid = value(record, native ? "id" : "noteUUID")?.toLowerCase();
+      if (uuid) { requireFact(!logicalNotes.has(uuid)); logicalNotes.add(uuid); }
+      const folder = native ? value(record, "folderID") : directory(path);
+      if (!folder && !includeUnfiled && !noteIds.has(id)) continue;
+      const folderId = native ? folder : byPath.get(folder)?.id;
+      if (folder) requireFact(folderIDs.has(folderId));
+      await add(record, id, record.recordChangeTag, folderId || "", () => legacyBody(record, id),
+        filingTitle(native, value(record, "userTitle"), importIds.has(id)));
+    }
+    for (const [id, row] of rich.records) {
+      requireFact(!legacy.records.has(id));
+      if (row.removed) continue;
+      requireFact(!logicalNotes.has(id.slice(10)));
+      if (row.omitted) continue;
+      const folder = byPath.get(row.folder);
+      if (row.folder) requireFact(folder);
+      if (folder || includeUnfiled || noteIds.has(id)) await add(richRecord(id),
+        id, row.revision, folder?.id || "", async () => {
+          const { decodeDocument } = await import("./rich-document/writer.mjs");
+          return richFilingText(decodeDocument(row.body));
+        }, "");
+    }
   }
   async function unchanged() {
     if (!current()) return false;
     const [a, b] = await Promise.all([legacyPage(legacy.token), richPage(rich.absent ? absentToken : rich.token)]);
     return current() && rich.absent === (b.absent === true) && !a.more && !b.more && !a.rows.length && !b.rows.length && textId(a.token) && textId(b.token);
   }
-  requireFact(await unchanged());
+  if (!await unchanged()) {
+    throw Object.assign(new Error("Folder evidence is incomplete or changed."), { code: "FILING_SNAPSHOT_CHANGED" });
+  }
   function pathAvailable(path, id, records = legacy.records) {
-    const target = path.toLowerCase();
+    const target = proposalScan ? pathKey(path) : path.toLowerCase();
     for (const { record } of records.values()) {
       if (record.recordName === id || record.deleted || isPermanentlyDeletedNote(record)) continue;
       const other = value(record, "relativePath");
+      if (proposalScan) {
+        if (pathKey(typeof other === "string" && other ? other : "Untitled.md") === target) return false;
+        continue;
+      }
       if (!safePath(other) || other.toLowerCase() === target) return false;
     }
     return true;
@@ -184,5 +282,5 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
     return current() && textId(changes.token) && !changes.more && !changes.rows.length;
   }
   return { snapshot: { accountId, id: crypto.randomUUID(), complete: true }, evidence, sources, folders,
-    pathAvailable, pathAvailableNow, unchanged };
+    pathAvailable, pathAvailableNow, unchanged, folderPathOccupied: path => reservedPaths.has(pathKey(path)) };
 }

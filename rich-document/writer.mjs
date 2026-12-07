@@ -2364,11 +2364,15 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
     const record = await lookup(id);
     return record ? readRecord(id, record) : null;
   }
-  async function changes(cursor, { filingIds, includeUnfiled = false } = {}) {
+  async function changes(cursor, { filingIds, includeUnfiled = false, proposalMetadata = false } = {}) {
     checkSession();
     let page;
     try {
-      const result = await client.fetchRecordZoneChanges(richDocumentZone, cursor, 50);
+      const result = proposalMetadata ? await client.request("changes/zone", {
+        zones: [{ zoneID: richDocumentZone, ...cursor ? { syncToken: cursor } : {} }],
+        resultsLimit: 200,
+        desiredKeys: ["noteUUID", "schemaEpoch", "relativePath", "archivedAt", "modifiedAt"]
+      }) : await client.fetchRecordZoneChanges(richDocumentZone, cursor, 50);
       checkSession();
       if (filingIds && (result.zones?.length !== 1 || result.zones[0].moreComing != null && typeof result.zones[0].moreComing !== "boolean")) throw new Error("Incomplete private rich-note zone.");
       page = result.zones?.find((zone) => ownZone(zone.zoneID));
@@ -2384,7 +2388,11 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
     }
     const entries = [];
     const generatedTitles = [];
-    for (const record of page.records) {
+    if (proposalMetadata && page.deletedRecords != null && !Array.isArray(page.deletedRecords)) {
+      throw new Error("iCloud returned incomplete rich-note deletions.");
+    }
+    const records = proposalMetadata ? [...page.records, ...(page.deletedRecords || []).map((record) => ({ ...record, deleted: true }))] : page.records;
+    for (const record of records) {
       const name = record.recordName;
       const generatedTitleID = !filingIds && generatedTitleNoteID(name);
       if (generatedTitleID) {
@@ -2401,6 +2409,23 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
       }
       if (record.zoneID && !ownZone(record.zoneID)) throw new Error("iCloud returned a different rich-note zone.");
       if (record.serverErrorCode) throw new Error("iCloud returned an incomplete rich-note change.");
+      if (proposalMetadata && !record.deleted) {
+        const fields2 = record.fields;
+        const path2 = fields2?.relativePath?.value;
+        if (record.recordType !== type || fields2?.schemaEpoch?.value !== 2 || fields2?.noteUUID?.value !== id || !record.recordChangeTag || path2 != null && typeof path2 !== "string") {
+          entries.push({ id, omitted: true });
+          continue;
+        }
+        const unavailable = Boolean(record.share || record.parent || record.shareInfo || fields2.archivedAt?.value != null || /^Archive\//iu.test(path2 || ""));
+        entries.push({
+          id,
+          revision: record.recordChangeTag,
+          omitted: unavailable,
+          folder: (path2 || "").split("/").slice(0, -1).join("/"),
+          modified: fields2.modifiedAt?.value ?? record.modified?.timestamp
+        });
+        continue;
+      }
       if (record.deleted || record.recordType !== type || record.fields?.schemaEpoch?.value !== 2) {
         if (filingIds && !record.deleted) throw new Error("Unknown rich-note format.");
         entries.push({ id, removed: true });

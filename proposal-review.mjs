@@ -147,7 +147,13 @@ export function proposalReview({ host, contextFor, enabled, owner, viewing }) {
         if (!allowed()) return;
         const c = await contextFor();
         if (!c?.current() || !allowed()) return;
-        const library = await filingSnapshot({...c,includeUnfiled:true,current:()=>allowed() && c.current()});
+        const read = () => filingSnapshot({...c,includeUnfiled:true,current:()=>allowed() && c.current()});
+        let library;
+        try { library = await read(); }
+        catch (error) {
+          if (error.code !== "FILING_SNAPSHOT_CHANGED" || !allowed() || !c.current()) throw error;
+          library = await read();
+        }
 
         if (!allowed()) return;
         const approvals = await c.markers.read(library.evidence);

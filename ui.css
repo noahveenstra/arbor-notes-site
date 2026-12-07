@@ -1472,7 +1472,6 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
   content: attr(data-arbor-generated-title);
   position: absolute;
   inset-inline: 0;
-  color: var(--text-muted, #8a8a8a);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -1,6 +1,10 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.32";
+export const WEB_VERSION = "0.1.33";
 export const releaseNotes = [
+  {
+    version: "0.1.33", date: "2026-12-07",
+    Fixed: ["Synced note titles use the same full color as other note titles."],
+  },
   {
     version: "0.1.32", date: "2026-12-07",
     Fixed: ["Folder Suggestions can check recent notes in larger libraries and skip unrelated notes it can’t verify."],
@@ -171,6 +175,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.33": { title: "Full color for synced titles" },
   "0.1.32": { title: "More reliable folder suggestions" },
   "0.1.31": { title: "Shared titles and filing preferences" },
   "0.1.30": { title: "Folder moves and sharing" },

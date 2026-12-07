@@ -2433,6 +2433,7 @@
   }
 
   let filingProfileCache, proposalUI, proposalModule, suggestionSessionOptOut;
+  let proposalIdleTimer, proposalPausedUntil = 0;
   const suggestionPreference = window.ArborFolderSuggestionPreference;
   function suggestionsEnabled() {
     const account = autoFilingAccountID();
@@ -2443,9 +2444,10 @@
     const viewing = () => config.folderSuggestionsEnabled === true && !state.showingArchive &&
       !state.selectedFolder && !state.query && !frame.classList.contains("is-arbors-open");
     if (!viewing() || !browserLibraryOwner()) { proposalUI?.reset(); return; }
+    if (!force && suggestionsEnabled() && Date.now() < proposalPausedUntil) return;
     proposalModule ||= import("./proposal-review.mjs").then(module => {
       proposalUI = module.proposalReview({host:$("folder-proposals"), contextFor:filingContext,
-        enabled:suggestionsEnabled, owner:browserLibraryOwner, viewing});
+        enabled:suggestionsEnabled, owner:browserLibraryOwner, viewing, canScan:()=>Date.now() >= proposalPausedUntil});
       return proposalUI;
     }).catch(error => { proposalModule = null; throw error; });
     void proposalModule.then(ui => {
@@ -2455,6 +2457,12 @@
         state.syncToken, state.folders.map(f => [f.uuid,f.path]), notes.map(n => [n.recordName,n.folderPath,n.revision || n.record?.recordChangeTag])]);
       ui.show(signature,force);
     }).catch(() => {});
+  }
+  function pauseProposalScans() {
+    if (!suggestionsEnabled()) return;
+    proposalPausedUntil = Date.now() + 5000;
+    clearTimeout(proposalIdleTimer);
+    proposalIdleTimer = setTimeout(() => refreshProposals(true), 5000);
   }
   async function filingContext() {
     const accountId = browserLibraryOwner(), appleId = state.connectionUserID;
@@ -14660,6 +14668,7 @@
   }
 
   function scheduleSave(bodyChanged, historyOptions) {
+    pauseProposalScans();
     if (activeRichNote) { persistRichInput(historyOptions); return; }
     if (sharedPage) { sharedNoteDialog?.change(); return; }
     if (!state.selectedRecord) return;

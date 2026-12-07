@@ -13,7 +13,7 @@ function action(label, fn) {
   node.type = "button"; node.onclick = fn;
   return node;
 }
-export function proposalReview({ host, contextFor, enabled, owner, viewing }) {
+export function proposalReview({ host, contextFor, enabled, owner, viewing, canScan = () => true }) {
   let generation = 0, last, timer, cancelDetection, busy = false;
   function detect(library, profiles) {
     const worker = new Worker(new URL("./folder-proposal-worker.mjs",import.meta.url),{type:"module"});
@@ -55,6 +55,7 @@ export function proposalReview({ host, contextFor, enabled, owner, viewing }) {
     const account = owner(), version = ++generation;
     const visible = () => viewing() && owner() === account && generation === version;
     const allowed = () => visible() && enabled();
+    const scanAllowed = () => allowed() && canScan();
     host.replaceChildren(); host.hidden = true;
     async function run(op, undo = false) {
       if (busy || !visible() || !undo && !allowed()) return;
@@ -144,25 +145,25 @@ export function proposalReview({ host, contextFor, enabled, owner, viewing }) {
           host.append(panel); host.hidden = false;
           return;
         }
-        if (!allowed()) return;
+        if (!scanAllowed()) return;
         const c = await contextFor();
-        if (!c?.current() || !allowed()) return;
-        const read = () => filingSnapshot({...c,includeUnfiled:true,current:()=>allowed() && c.current()});
+        if (!c?.current() || !scanAllowed()) return;
+        const read = () => filingSnapshot({...c,includeUnfiled:true,current:()=>scanAllowed() && c.current()});
         let library;
         try { library = await read(); }
         catch (error) {
-          if (error.code !== "FILING_SNAPSHOT_CHANGED" || !allowed() || !c.current()) throw error;
+          if (error.code !== "FILING_SNAPSHOT_CHANGED" || !scanAllowed() || !c.current()) throw error;
           library = await read();
         }
 
-        if (!allowed()) return;
+        if (!scanAllowed()) return;
         const approvals = await c.markers.read(library.evidence);
         const profiles = folderProfiles(library,approvals,c.profileCache);
-        if (!allowed()) return;
+        if (!scanAllowed()) return;
         const proposals = await detect(library,profiles);
         const ignored = dismissals(account);
-        if (allowed()) for (const tree of proposals) if (!wasDismissed(tree,ignored)) card(tree,library,c.titleFor);
-      } catch { if (allowed()) { host.append(el("p","Folder suggestions couldn’t be checked."),action("Retry",()=>show(signature,true))); host.hidden = false; } }
+        if (scanAllowed()) for (const tree of proposals) if (!wasDismissed(tree,ignored)) card(tree,library,c.titleFor);
+      } catch { if (scanAllowed()) { host.append(el("p","Folder suggestions couldn’t be checked."),action("Retry",()=>show(signature,true))); host.hidden = false; } }
     },350);
   }
   return {show,reset};

@@ -1692,6 +1692,32 @@ function rotatedWebAuthToken(response) {
   if (!headers || typeof headers.get !== "function") return null;
   return headers.get("x-apple-cloudkit-web-auth-token") || headers.get("x-apple-cloudkit-session") || null;
 }
+var rateLimitCodes = /* @__PURE__ */ new Set(["THROTTLED", "REQUEST_RATE_LIMITED", "TRY_AGAIN_LATER", "ZONE_BUSY"]);
+function cloudKitRetryDelay(error, fallback = 2e3) {
+  if (error?.httpStatus !== 429 && !rateLimitCodes.has(error?.code ?? error?.serverErrorCode)) return null;
+  return Number.isFinite(error.retryAfter) && error.retryAfter >= 0 ? Math.max(250, error.retryAfter * 1e3) : fallback;
+}
+function retryAfterHeader(response) {
+  const value = response?.headers?.get?.("Retry-After");
+  if (!value) return void 0;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds) && seconds >= 0) return seconds;
+  const when = Date.parse(value);
+  if (Number.isFinite(when)) return Math.max(0, (when - Date.now()) / 1e3);
+}
+function responseRetryDelay(response, payload, fallback = 2e3) {
+  const header = retryAfterHeader(response);
+  const delays = [
+    cloudKitRetryDelay({
+      serverErrorCode: payload?.serverErrorCode,
+      httpStatus: response?.status,
+      retryAfter: payload?.retryAfter ?? header
+    }, fallback),
+    ...Array.isArray(payload?.records) ? payload.records.map((record) => cloudKitRetryDelay(record, fallback)) : [],
+    ...Array.isArray(payload?.zones) ? payload.zones.map((zone) => cloudKitRetryDelay(zone, fallback)) : []
+  ].filter((delay) => delay !== null);
+  return delays.length ? Math.max(...delays, (header ?? 0) * 1e3) : null;
+}
 function createCloudKitAuthTransport({
   containerIdentifier: containerIdentifier2,
   fetchImpl = globalThis.fetch,
@@ -1716,6 +1742,7 @@ function createCloudKitAuthTransport({
   });
   let lastConsumedToken = null;
   let queue = Promise.resolve();
+  let rateLimitedUntil = 0;
   const setToken = (value) => authTokenStore.putToken(containerIdentifier2, typeof value === "string" && value ? value : null);
   function fetchSerialized(input, init, isCurrent) {
     const checkSession = () => {
@@ -1731,6 +1758,12 @@ function createCloudKitAuthTransport({
     queue = release.promise;
     return previous.then(async () => {
       checkSession();
+      const cooldown = rateLimitedUntil - Date.now();
+      if (cooldown > 0) throw Object.assign(new Error("iCloud is temporarily limiting requests."), {
+        code: "THROTTLED",
+        httpStatus: 429,
+        retryAfter: cooldown / 1e3
+      });
       const requestURL = cloudKitURL(input);
       const urlToken = requestURL.searchParams.get("ckWebAuthToken");
       const storedToken = authTokenStore.getToken(containerIdentifier2);
@@ -1751,10 +1784,12 @@ function createCloudKitAuthTransport({
         throw new Error("CloudKit did not return a usable response.");
       }
       checkSession();
+      const headerDelay = responseRetryDelay(response);
       const headerToken = rotatedWebAuthToken(response);
       const hasHeaderToken = typeof headerToken === "string" && Boolean(headerToken);
       if (hasHeaderToken) setToken(headerToken);
       if (!response || !response.body || typeof ReadableStream === "undefined" || typeof Response === "undefined") {
+        if (headerDelay !== null) rateLimitedUntil = Math.max(rateLimitedUntil, Date.now() + headerDelay);
         release.resolve();
         return response;
       }
@@ -1762,20 +1797,24 @@ function createCloudKitAuthTransport({
       const decoder = new TextDecoder();
       const tokenPattern = /"ckWebAuthToken"\s*:\s*("(?:\\.|[^"\\])*")/;
       let scanBuffer = "";
+      let responseSample = "";
       let foundReplacement = hasHeaderToken;
       let released = false;
-      const finish = (clearUnrotatedToken = true) => {
+      const finish = (clearUnrotatedToken = true, retryDelay = headerDelay) => {
         if (released) return;
         released = true;
-        if (clearUnrotatedToken && !foundReplacement) setToken(null);
+        if (retryDelay !== null) rateLimitedUntil = Math.max(rateLimitedUntil, Date.now() + retryDelay);
+        if (clearUnrotatedToken && !foundReplacement && retryDelay === null) setToken(null);
         release.resolve();
       };
       const inspect = (chunk, final) => {
-        if (foundReplacement) {
-          if (final) decoder.decode();
-          return;
+        if (responseSample === null && foundReplacement) return;
+        const decoded = decoder.decode(chunk || new Uint8Array(), { stream: !final });
+        if (responseSample !== null) {
+          responseSample = responseSample.length + decoded.length <= 8192 ? responseSample + decoded : null;
         }
-        scanBuffer += decoder.decode(chunk || new Uint8Array(), { stream: !final });
+        if (foundReplacement) return;
+        scanBuffer += decoded;
         const match = tokenPattern.exec(scanBuffer);
         if (match) {
           try {
@@ -1795,8 +1834,15 @@ function createCloudKitAuthTransport({
             checkSession();
             if (done) {
               inspect(null, true);
+              let retryDelay = headerDelay;
+              if (responseSample) {
+                try {
+                  retryDelay = responseRetryDelay(response, JSON.parse(responseSample));
+                } catch {
+                }
+              }
               controller.close();
-              finish();
+              finish(true, retryDelay);
               return;
             }
             inspect(value, false);
@@ -1833,6 +1879,7 @@ function createCloudKitAuthTransport({
       return fetchSerialized(input, init, isCurrent);
     },
     clearToken() {
+      rateLimitedUntil = 0;
       setToken(null);
     },
     hasToken() {
@@ -2156,13 +2203,19 @@ var CloudKitEncryptedWebServices = class {
         headers: { "Content-Type": "text/plain; charset=UTF-8" },
         body: JSON.stringify(body)
       });
-    } catch {
+    } catch (error) {
+      if (cloudKitRetryDelay(error) !== null) throw error;
       throw cloudKitError("CloudKit Web Services did not return a usable response", { serverErrorCode: "NETWORK_ERROR" }, { operation });
     }
     let payload;
     try {
       payload = await response.json();
     } catch {
+      if (response?.status === 429) throw cloudKitError(
+        "iCloud is temporarily limiting requests.",
+        { serverErrorCode: "THROTTLED", retryAfter: retryAfterHeader(response) },
+        { operation, httpStatus: 429 }
+      );
       throw cloudKitError("CloudKit Web Services returned an unreadable response", { serverErrorCode: "INVALID_RESPONSE" }, {
         operation,
         httpStatus: response && response.status
@@ -2170,14 +2223,17 @@ var CloudKitEncryptedWebServices = class {
     }
     const headerToken = rotatedWebAuthToken(response);
     const replacement = typeof headerToken === "string" && headerToken || payload && payload.ckWebAuthToken;
-    this.authTokenStore.putToken(
-      this.containerIdentifier,
-      typeof replacement === "string" && replacement ? replacement : null
-    );
+    const retryDelay = responseRetryDelay(response, payload, 0);
+    if (replacement || retryDelay === null) this.authTokenStore.putToken(this.containerIdentifier, replacement || null);
     const zoneAlreadyExists = operation === "zones/modify" && ["ZONE_ALREADY_EXISTS", "ALREADY_EXISTS", "EXISTS"].includes(safeErrorCode(payload));
     if (!response.ok && !zoneAlreadyExists || payload.serverErrorCode && !zoneAlreadyExists) {
-      throw cloudKitError("CloudKit Web Services request failed", payload, { operation, httpStatus: response.status });
+      throw cloudKitError("CloudKit Web Services request failed", {
+        ...payload,
+        serverErrorCode: payload?.serverErrorCode ?? (response.status === 429 ? "THROTTLED" : void 0),
+        retryAfter: retryDelay > 0 ? retryDelay / 1e3 : payload?.retryAfter
+      }, { operation, httpStatus: response.status });
     }
+    if (retryDelay !== null && !replacement) return payload;
     if (typeof replacement !== "string" || !replacement) {
       throw cloudKitError("CloudKit did not return a replacement authentication token", { serverErrorCode: "MISSING_AUTH_TOKEN" }, {
         operation,
@@ -2565,8 +2621,12 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
     try {
       const result = await client.modifyRecords([{ operationType: opened ? "update" : "create", record }], richDocumentZone, true);
       reply = result?.records?.[0];
-      if (reply?.serverErrorCode) throw Object.assign(new Error("iCloud rejected the rich note save."), { code: reply.serverErrorCode });
+      if (reply?.serverErrorCode) throw Object.assign(new Error("iCloud rejected the rich note save."), {
+        code: reply.serverErrorCode,
+        retryAfter: reply.retryAfter
+      });
     } catch (error) {
+      if (cloudKitRetryDelay(error) !== null) throw error;
       failure = error;
     }
     const saved = await read(id);

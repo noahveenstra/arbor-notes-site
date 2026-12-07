@@ -2,6 +2,7 @@ import { decodeDocument, encodeDocument, matchingGeneratedTitle, mergeDisjointRi
 import { richSourceText } from "../filing-text.mjs";
 import { newUnfiledReceipt } from "../filing-eligibility.mjs";
 import { editableDocument, remapTextSelection } from "./editor.mjs";
+import { cloudKitRetryDelay } from "../cloudkit-encrypted-web-services.mjs";
 export { editableDocument };
 
 const encoder = new TextEncoder();
@@ -70,6 +71,28 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
   // Cached drafts can be edited before Apple restores the account session.
   let store;
   const connected = () => Boolean(store) && navigator.onLine;
+  let retryAt = 0, rateLimitTimer, consecutiveLimits = 0;
+  function scheduleRateLimitRetry(error) {
+    const delay = cloudKitRetryDelay(error, Math.min(60_000, 2000 * 2 ** consecutiveLimits));
+    if (delay === null) return false;
+    if (!current()) return true;
+    consecutiveLimits = Math.min(5, consecutiveLimits + 1);
+    retryAt = Math.max(retryAt, Date.now() + delay);
+    clearTimeout(rateLimitTimer);
+    rateLimitTimer = setTimeout(resumeSync, Math.min(2 ** 31 - 1, retryAt - Date.now()));
+    return true;
+  }
+  function resumeSync() {
+    if (!current() || !connected()) return;
+    const remaining = retryAt - Date.now();
+    if (remaining > 0) {
+      rateLimitTimer = setTimeout(resumeSync, Math.min(2 ** 31 - 1, remaining));
+      return;
+    }
+    void retryPending().then(() => discover(true)).catch(error => {
+      if (!scheduleRateLimitRetry(error) && current()) notice(error.message);
+    });
+  }
   function check() {
     if (!current()) throw new Error("The rich-note account changed.");
   }
@@ -259,8 +282,8 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
   }
 
   function discover(quiet = false) {
-    if (!current() || !connected()) return;
-    discovery ??= refresh().catch(error => { if (current() && !quiet) notice(error.message); })
+    if (!current() || !connected() || Date.now() < retryAt) return;
+    discovery ??= refresh().catch(error => { if (!scheduleRateLimitRetry(error) && current() && !quiet) notice(error.message); })
       .finally(() => { discovery = undefined; });
     return discovery;
   }
@@ -438,6 +461,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
               continue;
             }
             check();
+            consecutiveLimits = 0;
             const acknowledged = { ...row, shared: confirmed.shared, revision: confirmed.revision, base: decoder.decode(confirmed.body) };
             if (row.revision === null && newFolder !== undefined) {
               const receipt = newUnfiledReceipt({ accountId: owner, noteId: "rich-note-" + id,
@@ -474,8 +498,9 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           clearTimeout(timer);
           void deliverHistory();
           if (locationFlight) return locationFlight.catch(() => {}).then(sync);
+          if (!flight && Date.now() < retryAt) return Promise.resolve();
           if (!flight) flight = drain().catch(error => {
-            if (current()) notice(error.message);
+            if (!scheduleRateLimitRetry(error) && current()) notice(error.message);
           }).finally(() => { flight = null; });
           return flight;
         }
@@ -667,6 +692,24 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
       }).catch(reject);
     });
   }
+  async function retryPending() {
+    if (!current() || !connected() || Date.now() < retryAt) return;
+    for (const name of [...notes.keys()]) {
+      if (!current() || Date.now() < retryAt) return;
+      const id = name.slice("rich-note-".length);
+      const active = handles.get(id);
+      if (active) { await active.sync(); continue; }
+      const row = readJournal(prefix + id);
+      if (row && (row.sending || row.base !== row.draft || row.historyQueue?.length || row.historyBurst)) {
+        if (replays.has(id)) continue;
+        const replay = open(id).then(handle => handle.close());
+        replays.set(id, replay);
+        try { await replay; }
+        catch (error) { if (!scheduleRateLimitRetry(error) && current()) notice(error.message); }
+        finally { replays.delete(id); }
+      }
+    }
+  }
   return {
     async open(id, folder, origin) {
       await replays.get(id);
@@ -688,23 +731,6 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
     },
     connect(authenticatedStore) { check(); store = authenticatedStore; },
     notes, current, prefix, loadIndex, discover, editableDocument, remapTextSelection,
-    async retry() {
-      if (!current() || !connected()) return;
-      for (const name of [...notes.keys()]) {
-        if (!current()) return;
-        const id = name.slice("rich-note-".length);
-        const active = handles.get(id);
-        if (active) { await active.sync(); continue; }
-        const row = JSON.parse(localStorage.getItem(prefix + id));
-        if (row && (row.sending || row.base !== row.draft || row.historyQueue?.length || row.historyBurst)) {
-          if (replays.has(id)) continue;
-          const replay = open(id).then(handle => handle.close());
-          replays.set(id, replay);
-          try { await replay; }
-          catch (error) { if (current()) notice(error.message); }
-          finally { replays.delete(id); }
-        }
-      }
-    }
+    retry: retryPending
   };
 }

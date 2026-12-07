@@ -1,6 +1,9 @@
 import { applyFiling, proposeFilings } from "./note-filing.mjs";
 import { cloudKitRetryDelay } from "./cloudkit-encrypted-web-services.mjs";
 
+// CloudKit can ask for a five-minute backoff. Keep the exact new-note
+// receipt eligible long enough to honor it without reopening old notes.
+const filingLifetimeMs = 10 * 60 * 1000;
 const element = id => document.getElementById(id);
 const button = (label, action) => {
   const button = document.createElement("button");
@@ -59,7 +62,7 @@ export function filingControls({ contextFor, enabled, verifyEnabled, active, coo
     // Never scan the library for old receipts to resume automatically.
     if (pending.size >= 12 && !pending.has(handle.id)) return;
     const now = Date.now();
-    pending.set(handle.id, { handle, moveId: crypto.randomUUID(), due: now + 2500, expires: now + 45000, attempts: 0 });
+    pending.set(handle.id, { handle, moveId: crypto.randomUUID(), due: now + 2500, expires: now + filingLifetimeMs, attempts: 0 });
     schedule();
   }
 
@@ -76,10 +79,13 @@ export function filingControls({ contextFor, enabled, verifyEnabled, active, coo
     const { handle, expires } = job;
     const queued = () => pending.get(handle.id) === job;
     const current = () => queued() && Date.now() < expires;
-    let retryDelay = null;
+    let retryDelay = null, attempted = false;
     running = true;
     try {
       if (!current()) return;
+      const delay = cooldown();
+      if (delay > 0) { retryDelay = delay; return; }
+      attempted = true;
       if (!await verifyEnabled()) { retryDelay = 2000; return; }
       if (!current()) return;
       const context = await contextFor();
@@ -105,11 +111,12 @@ export function filingControls({ contextFor, enabled, verifyEnabled, active, coo
     } catch (error) {
       // A throttled read leaves an acknowledged note safe to retry. A stale
       // receipt or incomplete library never authorizes a metadata write.
-      retryDelay = cloudKitRetryDelay(error);
+      retryDelay = cloudKitRetryDelay(error) ?? (error?.code === "FILING_SNAPSHOT_CHANGED" ? 2000 : null);
     } finally {
       if (queued()) {
         const next = retryDelay === null ? expires : Date.now() + Math.max(retryDelay, cooldown());
-        if (next < expires && ++job.attempts < 4) job.due = next;
+        if (attempted) job.attempts++;
+        if (next < expires && job.attempts < 4) job.due = next;
         else pending.delete(handle.id);
       }
       running = false;

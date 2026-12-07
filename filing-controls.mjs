@@ -9,7 +9,7 @@ const button = (label, action) => {
   return button;
 };
 
-export function filingControls({ contextFor, enabled, active }) {
+export function filingControls({ contextFor, enabled, verifyEnabled, active }) {
   let visit, timer, settingsRequest = 0;
   const editor = element("editor-filing-result"), summary = element("import-filing-result"), preview = element("filing-preview");
 
@@ -60,7 +60,7 @@ export function filingControls({ contextFor, enabled, active }) {
     const current = () => active() === handle && token === visit && token.generation === generation && enabled();
     timer = setTimeout(async () => {
       try {
-        if (!current()) return;
+        if (!current() || !(await verifyEnabled()) || !current()) return;
         await handle.sync();
         const receipt = handle.filingReceipt();
         if (!current() || !receipt) return;
@@ -68,7 +68,7 @@ export function filingControls({ contextFor, enabled, active }) {
         if (!context || !current()) return;
         const [plan] = await proposeFilings(context, [receipt]);
         if (!plan || !current()) return;
-        const move = await applyFiling(plan, current);
+        const move = await applyFiling(plan, current, verifyEnabled);
         if (move && active() === handle && token === visit) {
           visit.finished = true;
           showMove(editor, move, true);
@@ -78,7 +78,7 @@ export function filingControls({ contextFor, enabled, active }) {
   }
 
   async function imported(ids, current) {
-    if (!ids.length || !enabled() || !current()) return;
+    if (!ids.length || !enabled() || !current() || !(await verifyEnabled())) return;
     const context = await contextFor();
     if (!context) return;
     const allowed = () => current() && context.current() && enabled();
@@ -86,7 +86,7 @@ export function filingControls({ contextFor, enabled, active }) {
       if (!allowed()) return;
       try {
         const [plan] = await proposeFilings(context, [receipt]);
-        const move = plan && await applyFiling(plan, allowed);
+        const move = plan && await applyFiling(plan, allowed, verifyEnabled);
         if (move && current() && context.current()) showMove(element("welcome-screen").hidden ? summary : element("welcome-filing-result"), move, false);
       } catch { /* Independent filing failures do not fail the import. */ }
     }

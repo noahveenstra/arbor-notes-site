@@ -1467,6 +1467,17 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 [data-note-body-font^="averia"] #note-body :is(h1, h2, h3, h4, h5, h6) { font-family: var(--font-averia); }
 #note-body :is(h1, h2, h3, h4, h5, h6),
 #note-body :is(h1, h2, h3, h4, h5, h6) span[data-arbor-font] { font-weight: 700; font-synthesis: weight; }
+#note-body > h1[data-arbor-generated-title] { position: relative; }
+#note-body > h1[data-arbor-generated-title]::before {
+  content: attr(data-arbor-generated-title);
+  position: absolute;
+  inset-inline: 0;
+  color: var(--text-muted, #8a8a8a);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
 :root[data-note-header-font="pixel"] #note-title,
 :root[data-note-body-font="pixel"] #rich-editor .note-body,
 :root[data-default-note-header-font="pixel"] .settings-note-preview h2,

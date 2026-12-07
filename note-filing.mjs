@@ -78,10 +78,11 @@ export async function writeLegacy(context, record, folder, allowed, validate = a
   return saved;
 }
 
-export async function applyFiling(plan, allowed) {
+export async function applyFiling(plan, allowed, verifyAllowed = () => true) {
   const { context, library, receipt, source, folder } = plan;
   const current = () => context.current() && allowed() && context.receiptCurrent(receipt);
-  const validate = async () => current() && await context.privateNote(source.record, true) && await library.unchanged() && current();
+  const validate = async () => current() && await context.privateNote(source.record, true) &&
+    await library.unchanged() && await verifyAllowed() && current();
   if (!current()) return null;
   const id = receipt.noteId, moveId = crypto.randomUUID();
   const title = plan.title;

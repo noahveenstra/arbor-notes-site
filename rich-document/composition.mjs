@@ -1,4 +1,4 @@
-import { decodeDocument, encodeDocument, mergeDisjointRichEdits, portableMarkdown } from "./writer.mjs";
+import { decodeDocument, encodeDocument, matchingGeneratedTitle, mergeDisjointRichEdits, portableMarkdown } from "./writer.mjs";
 import { richSourceText } from "../filing-text.mjs";
 import { newUnfiledReceipt } from "../filing-eligibility.mjs";
 import { editableDocument, remapTextSelection } from "./editor.mjs";
@@ -66,7 +66,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
   const notes = new Map();
   const handles = new Map();
   const replays = new Map();
-  let remote = new Map(), cursor, discovery;
+  let remote = new Map(), generatedTitles = new Map(), cursor, discovery;
   // Cached drafts can be edited before Apple restores the account session.
   let store;
   const connected = () => Boolean(store) && navigator.onLine;
@@ -79,12 +79,19 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
     return { rich: true, shared: row.shared, filingFolderId: row.filingFolderId,
       filingPlacementRevision: row.filingPlacementRevision, filingMove: row.filingMove,
       recordName: name, revision: row.revision, title: text.split("\n")[0]?.slice(0, 180) || "Untitled",
+      hasAuthoredTitle: Boolean(text.split("\n")[0]?.trim()), bodyFingerprint: row.bodyFingerprint,
       sourceBlocks, searchFiles, filingText, hasLocation: row.hasLocation, archived: Boolean(row.archived), archivedAt: row.archivedAt ?? null,
       preview: text.slice(0, 240), editorBody: text, folderPath: row.folder || "", createdAt: new Date(row.created), modifiedAt: new Date(row.modified) };
   }
+  function display(note) {
+    const generatedTitle = matchingGeneratedTitle(note, generatedTitles.get(note.recordName));
+    return generatedTitle ? { ...note, title: generatedTitle, generatedTitle } : note;
+  }
   function remember(row, doc) {
     const note = summary(row, doc);
-    notes.set(note.recordName, note);
+    const indexed = remote.get(note.recordName);
+    const unchanged = indexed && row.base === row.draft && !row.sending && indexed.revision === row.revision;
+    notes.set(note.recordName, unchanged ? display({ ...note, bodyFingerprint: indexed.bodyFingerprint }) : note);
   }
   function persist(row) {
     check();
@@ -116,7 +123,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
     check();
     notes.clear();
     for (const [name, entry] of remote) {
-      if (entry) notes.set(name, entry);
+      if (entry) notes.set(name, display(entry));
     }
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
@@ -136,7 +143,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           persist(next);
         }
         // Notes created before folder paths were synced retain their local folder.
-        if (entry?.shared !== true && entry && !entry.hasLocation && !entry.folderPath && row.folder) notes.set(name, { ...entry, folderPath: row.folder });
+        if (entry?.shared !== true && entry && !entry.hasLocation && !entry.folderPath && row.folder) notes.set(name, { ...display(entry), folderPath: row.folder });
         continue;
       }
       remember(row, decodeDocument(encoder.encode(row.draft)));
@@ -170,6 +177,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
   async function refresh() {
     let token = cursor;
     const updates = new Map();
+    const titleUpdates = new Map();
     const seen = new Set();
     let restarted = false;
     // Keep rows created or changed locally while the initial scan was in flight.
@@ -184,6 +192,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           token = undefined;
           seen.clear();
           updates.clear();
+          titleUpdates.clear();
           continue;
         }
         throw error;
@@ -192,6 +201,10 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
       if (page.missing) {
         token = undefined;
         updates.clear();
+        titleUpdates.clear();
+      }
+      for (const entry of page.generatedTitles || []) {
+        titleUpdates.set("rich-note-" + entry.id, entry.value);
       }
       for (const entry of page.entries) {
         const name = "rich-note-" + entry.id;
@@ -208,8 +221,16 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
             if (!updates.has(name) && notes.get(name) === note) updates.set(name, null);
           }
           remote = updates;
+          generatedTitles = new Map();
         } else {
           for (const [name, entry] of updates) remote.set(name, entry);
+        }
+        for (const [name, value] of titleUpdates) {
+          if (value) generatedTitles.set(name, value);
+          else generatedTitles.delete(name);
+        }
+        for (const [name, entry] of updates) {
+          if (entry === null) generatedTitles.delete(name);
         }
         const sharedEntries = [...remote].filter(([, entry]) => entry?.shared === true);
         if (sharedEntries.length) {
@@ -380,7 +401,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           row = next;
           const document = decodeDocument(merged);
           remember(row, document);
-          remote.set("rich-note-" + id, summary({ ...row, modified: fresh.modified ?? row.modified }, decodeDocument(fresh.body)));
+          remote.set("rich-note-" + id, summary({ ...row, bodyFingerprint: fresh.bodyFingerprint, modified: fresh.modified ?? row.modified }, decodeDocument(fresh.body)));
           if (draft !== previous) paintReconciled(id, document);
           changed();
           return true;
@@ -446,7 +467,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
             const indexEntry = notes.get("rich-note-" + id);
             if (indexEntry) notes.set(indexEntry.recordName, { ...indexEntry, revision: row.revision });
             void deliverHistory();
-            remote.set("rich-note-" + id, summary({ ...row, modified: confirmed.modified ?? row.modified }, decodeDocument(confirmed.body)));
+            remote.set("rich-note-" + id, summary({ ...row, bodyFingerprint: confirmed.bodyFingerprint, modified: confirmed.modified ?? row.modified }, decodeDocument(confirmed.body)));
           }
         }
         function sync() {
@@ -483,7 +504,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           if (fresh.shared !== true && fresh.path != null) next.folder = fresh.folder;
           persist(next);
           row = next;
-          remote.set(name, summary(row, document));
+          remote.set(name, summary({ ...row, bodyFingerprint: fresh.bodyFingerprint }, document));
           remember(row, document);
           if (opened.base !== bytes) paint(document);
           changed();

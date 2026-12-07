@@ -800,6 +800,7 @@
     stopStorageMeter?.();
     pendingSharedInvite = null;
     stopAppearanceSync();
+    stopAutoFilingSync();
     filingUI?.reset();
     firstFilingHandle = null;
     const session = ++state.accountSession;
@@ -2689,7 +2690,7 @@
   function filingControlsReady() {
     filingReady ||= import("./filing-controls.mjs").then(module => {
       filingUI = module.filingControls({ contextFor: filingContext, enabled: () => currentAutoFilingPreference().enabled,
-        active: () => activeRichNote });
+        verifyEnabled: verifyAutoFilingEnabled, active: () => activeRichNote });
       if (firstFilingHandle && activeRichNote === firstFilingHandle) filingUI.start(firstFilingHandle);
       return filingUI;
     }).catch(error => { filingReady = null; throw error; });
@@ -2709,7 +2710,52 @@
   function currentAutoFilingPreference() {
     if (!autoFilingPreference || config.autoFilingEnabled === false) return { available: false, enabled: false, source: "unavailable" };
     if (unsavedFilingOptOut && unsavedFilingOptOut === autoFilingAccountID()) return { available: true, enabled: false, source: "session" };
-    return autoFilingPreference.read(autoFilingStorage(), autoFilingAccountID());
+    if (state.demo) return autoFilingPreference.read(autoFilingStorage(), autoFilingAccountID());
+    return filingPreferenceSync?.manager?.status() || { available: false, enabled: false, source: "unverified" };
+  }
+
+  let filingPreferenceSync;
+  function stopAutoFilingSync() { filingPreferenceSync = null; }
+
+  function startAutoFilingSync(session, accountID) {
+    const transport = state.arborCloudKitTransport;
+    if (state.demo || !accountID || !transport || config.autoFilingEnabled === false || config.environment !== "production") return;
+    const run = { manager: null, ready: null };
+    filingPreferenceSync = run;
+    const signedIn = () => filingPreferenceSync === run && accountSessionCurrent(session) &&
+      state.connectionUserID === accountID && browserLibraryOwner() && state.arborCloudKitTransport === transport;
+    const available = () => Boolean(signedIn() && !browserOffline());
+    run.ready = import("./auto-filing-sync.mjs").then(({ createAutoFilingSync }) => {
+      if (!signedIn()) return null;
+      const client = new window.ArborCloudKitWebServices.CloudKitEncryptedWebServices({
+        containerIdentifier: config.containerIdentifier, environment: "production", apiToken: config.apiToken,
+        databaseScope: "private",
+        authTokenStore: {
+          getToken: key => available() ? transport.authTokenStore.getToken(key) : null,
+          putToken: (...args) => { if (available()) transport.authTokenStore.putToken(...args); }
+        },
+        fetchImpl: (url, init) => transport.fetchForSession(url, init, available)
+      });
+      run.manager = createAutoFilingSync({ client, accountID, storage: autoFilingStorage(), available,
+        legacy: () => autoFilingPreference.read(autoFilingStorage(), accountID), changed: syncAutoFilingControls });
+      syncAutoFilingControls();
+      void run.manager.sync();
+      return run.manager;
+    }).catch(() => null);
+  }
+
+  function refreshAutoFilingPreference() {
+    if (!state.demo && browserOffline()) {
+      syncAutoFilingControls();
+      return;
+    }
+    void filingPreferenceSync?.manager?.sync();
+  }
+
+  async function verifyAutoFilingEnabled() {
+    const run = filingPreferenceSync;
+    if (!await run?.manager?.sync() || filingPreferenceSync !== run) return false;
+    return currentAutoFilingPreference().enabled;
   }
 
   function autoFilingStorage() {
@@ -2729,26 +2775,41 @@
     if (!result.enabled) filingUI?.stopPending();
     [$("welcome-auto-filing-enabled"), $("settings-auto-filing-enabled")].forEach(function (control) {
       if (!control) return;
-      control.checked = Boolean(result.enabled);
+      control.checked = Boolean(result.checked ?? result.enabled);
       control.disabled = !result.available;
     });
     $("settings-reorganize").disabled = config.autoFilingEnabled === false;
+    $("use-auto-filing-on-account").hidden = result.source !== "browser-default";
     const status = $("auto-filing-settings-status");
     const message = !result.available
       ? "Automatic filing is off because the current account preference could not be read."
       : result.source === "invalid"
         ? "The saved preference could not be read. Automatic filing is off until you save a new choice."
-        : "This preference stays on this browser for this Apple Account and does not sync. Turning it off leaves separately confirmed manual reorganization available.";
+        : result.source === "pending"
+          ? "Your choice will sync when iCloud is available. Automatic filing is paused."
+          : result.source === "unverified"
+            ? "Automatic filing is paused until Arbor can verify your choice in iCloud."
+            : result.source === "browser-default"
+              ? "Automatic filing is on in this browser. Choose Use on all devices to enable it for your Apple Account."
+              : state.demo ? "This sample choice does not sync."
+                : "This setting follows your Apple Account. You can still review and confirm suggested moves in Reorganize Library.";
     if (status) status.textContent = message;
     const onboardingStatus = $("welcome-auto-filing-status");
     if (onboardingStatus) {
-      onboardingStatus.hidden = result.available && result.source !== "invalid";
+      onboardingStatus.hidden = result.available && !["invalid", "unverified", "pending"].includes(result.source);
       onboardingStatus.textContent = message;
     }
   }
 
   function saveAutoFilingPreference(control) {
     if (!control || !autoFilingPreference) return;
+    if (!state.demo) {
+      if (!filingPreferenceSync?.manager) return;
+      const saved = filingPreferenceSync.manager.save(control.checked);
+      syncAutoFilingControls();
+      if (!saved) showToast("This browser couldn’t keep your filing choice for a later retry.", true);
+      return;
+    }
     const saved = autoFilingPreference.write(autoFilingStorage(), autoFilingAccountID(), control.checked);
     if (!saved) {
       if (!control.checked) unsavedFilingOptOut = autoFilingAccountID();
@@ -4183,6 +4244,7 @@
     const titleText = document.createElement("span");
     titleText.className = "note-row-title-text";
     titleText.textContent = note.title || "Untitled";
+    if (note.generatedTitle) titleText.title = "Generated by Arbor";
     title.append(pin, titleText);
     const preview = document.createElement("span");
     preview.className = "note-card-preview";
@@ -7390,6 +7452,7 @@
         changed: name => {
           manualOrderRichReady = true;
           if (activeRichNote && !richLibrary.notes.has("rich-note-" + activeRichNote.id)) selectNote(null);
+          updateRichGeneratedTitle();
           refreshLexicalIndex(name);
           renderNotes();
           if (activeRichNote && !$("about-note-panel").hidden) renderAboutPanel();
@@ -7494,6 +7557,7 @@
       fitTitle();
       renderNoteDate(note);
       createEditor("", handle.document);
+      updateRichGeneratedTitle();
       renderNotes();
       void refreshNotePins();
       if (window.matchMedia("(max-width: 760px)").matches) frame.classList.add("mobile-note-open", "mobile-editor-open");
@@ -7502,6 +7566,22 @@
     } catch (error) {
       if (current()) showToast(readableError(error), true);
       return false;
+    }
+  }
+
+  function updateRichGeneratedTitle() {
+    if (!activeRichNote) return;
+    const note = richLibrary.notes.get("rich-note-" + activeRichNote.id);
+    if (!note) return;
+    if ($("note-title").value !== note.title) { $("note-title").value = note.title; fitTitle(); }
+    const heading = $("note-body")?.firstElementChild;
+    if (heading?.tagName !== "H1") return;
+    if (note.generatedTitle && !heading.textContent.trim()) {
+      heading.dataset.arborGeneratedTitle = note.generatedTitle;
+      heading.setAttribute("aria-label", "Generated title: " + note.generatedTitle);
+    } else if (heading.hasAttribute("data-arbor-generated-title")) {
+      delete heading.dataset.arborGeneratedTitle;
+      heading.removeAttribute("aria-label");
     }
   }
 
@@ -7519,8 +7599,7 @@
           groupKey: historyOptions?.groupKey === null ? "" : "rich-editor:" + target });
       }
       richInputProblem = false;
-      const note = richLibrary.notes.get("rich-note-" + activeRichNote.id);
-      if ($("note-title").value !== note.title) { $("note-title").value = note.title; fitTitle(); }
+      updateRichGeneratedTitle();
       renderNoteLocation();
       return true;
     } catch (error) {
@@ -12750,6 +12829,7 @@
       resetSharedNote();
     }
     stopAppearanceSync();
+    stopAutoFilingSync();
     filingUI?.reset();
     firstFilingHandle = null;
     const session = ++state.accountSession;
@@ -12879,6 +12959,7 @@
       }).catch(error => { if (isCurrent()) showToast(readableError(error), true); });
     }
     startAppearanceSync(session, userID).catch(() => {});
+    startAutoFilingSync(session, userID);
     state.loadingRecords = true;
     state.libraryLoadSlow = false;
     state.libraryLoadSlowMessage = "";
@@ -19275,10 +19356,15 @@
         refreshProposals(true);
       });
     }
+    $("use-auto-filing-on-account").addEventListener("click", () => saveAutoFilingPreference($("settings-auto-filing-enabled")));
     for (const id of ["welcome-auto-filing-enabled", "settings-auto-filing-enabled"]) {
       $(id).addEventListener("change", event => saveAutoFilingPreference(event.currentTarget));
     }
     window.addEventListener("storage", event => {
+      if (filingPreferenceSync?.manager && event.key === filingPreferenceSync.manager.pendingKey) {
+        syncAutoFilingControls();
+        refreshAutoFilingPreference();
+      }
       if (event.key === suggestionPreference.keyForAccount(autoFilingAccountID()) ||
           event.key?.startsWith("arbor.web.folder-proposal.v1." + encodeURIComponent(browserLibraryOwner()) + ".")) {
         syncAutoFilingControls();
@@ -19287,6 +19373,7 @@
       if (event.key === autoFilingPreference?.keyForAccount(autoFilingAccountID())) {
         if (event.newValue === "false") filingUI?.stopPending();
         syncAutoFilingControls();
+        refreshAutoFilingPreference();
       }
     });
     $("expanded-search-results").addEventListener("pointerdown", function (event) {
@@ -20617,6 +20704,7 @@
         (!event.newValue || event.newValue !== state.connectionUserID)) clearCapture();
   });
   window.addEventListener("focus", function () {
+    refreshAutoFilingPreference();
     void discoverPrivateRichNotes();
     void refreshNotePins(true);
     void refreshManualOrders(true);
@@ -20624,13 +20712,16 @@
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
+      refreshAutoFilingPreference();
       void discoverPrivateRichNotes();
       void refreshNotePins(true);
       void refreshManualOrders(true);
       void refreshManualFolderOrders(true);
     }
   });
+  window.addEventListener("offline", refreshAutoFilingPreference);
   window.addEventListener("online", function () {
+    refreshAutoFilingPreference();
     void refreshNotePins(true);
     void refreshManualOrders(true);
     void refreshManualFolderOrders(true);

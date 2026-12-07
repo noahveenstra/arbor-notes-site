@@ -2221,11 +2221,39 @@ function decodeDocument(bytes) {
   return doc;
 }
 
+// generated-title.mjs
+var generatedTitlePrefix = "generated-title-";
+var uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u;
+var fingerprintPattern = /^[0-9a-f]{64}$/u;
+var encoder2 = new TextEncoder();
+var placeholders = /* @__PURE__ */ new Set(["untitled", "new note", "voice note"]);
+var graphemes = new Intl.Segmenter(void 0, { granularity: "grapheme" });
+function generatedTitleNoteID(recordName2) {
+  if (typeof recordName2 !== "string" || !recordName2.startsWith(generatedTitlePrefix)) return null;
+  const id = recordName2.slice(generatedTitlePrefix.length);
+  return uuid.test(id) ? id : null;
+}
+function readGeneratedTitlePayload(value, noteID) {
+  if (typeof value !== "string" || encoder2.encode(value).length > 8192) return null;
+  let payload;
+  try {
+    payload = JSON.parse(value);
+  } catch {
+    return null;
+  }
+  if (!payload || Object.keys(payload).sort().join(",") !== "bodyFingerprint,noteID,title,version" || payload.version !== 1 || payload.noteID !== noteID || !uuid.test(noteID) || typeof payload.bodyFingerprint !== "string" || !fingerprintPattern.test(payload.bodyFingerprint) || typeof payload.title !== "string" || !payload.title || payload.title !== payload.title.trim() || encoder2.encode(payload.title).length > 2048 || placeholders.has(payload.title.toLowerCase()) || /[\r\n\u0085\u2028\u2029]/u.test(payload.title) || [...graphemes.segment(payload.title)].length > 100) return null;
+  return payload;
+}
+function matchingGeneratedTitle(note, metadata) {
+  if (note?.shared !== false || note.title !== "Untitled" || note.hasAuthoredTitle || !metadata || note.bodyFingerprint !== metadata.bodyFingerprint || note.recordName !== "rich-note-" + metadata.noteID) return "";
+  return metadata.title;
+}
+
 // cloudkit-document.mjs
 var richDocumentZone = Object.freeze({ zoneName: "ArborRichDocuments-v1" });
 var type = "ArborNote";
 var inlineLimit = 256 * 1024;
-var uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u;
+var uuid2 = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u;
 var text = new TextDecoder("utf-8", { fatal: true });
 var utf82 = new TextEncoder();
 var field = (type2, value) => ({ type: type2, value });
@@ -2246,7 +2274,7 @@ function sameBytes(left, right) {
   return left.length === right.length && left.every((byte, index) => byte === right[index]);
 }
 function recordName(id) {
-  if (!uuid.test(id)) throw new TypeError("Expected a lowercase note UUID.");
+  if (!uuid2.test(id)) throw new TypeError("Expected a lowercase note UUID.");
   return "rich-note-" + id;
 }
 function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset = fetch }) {
@@ -2326,6 +2354,7 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
       revision: record.recordChangeTag,
       format: "arbor.rich-text",
       body,
+      bodyFingerprint: fields.contentFingerprint.value,
       created: fields.createdAt?.value ?? record.created?.timestamp,
       authoredAt: fields.modifiedAt?.value ?? null,
       modified: fields.modifiedAt?.value ?? record.modified?.timestamp
@@ -2354,11 +2383,19 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
       throw new Error("iCloud returned an incomplete rich-note change page.");
     }
     const entries = [];
+    const generatedTitles = [];
     for (const record of page.records) {
       const name = record.recordName;
+      const generatedTitleID = !filingIds && generatedTitleNoteID(name);
+      if (generatedTitleID) {
+        if (record.zoneID && !ownZone(record.zoneID)) continue;
+        const valid = !record.deleted && !record.serverErrorCode && record.recordType === "ArborMetadataState" && record.recordChangeTag && !record.share && !record.parent && !record.shareInfo;
+        generatedTitles.push({ id: generatedTitleID, value: valid ? readGeneratedTitlePayload(record.fields?.payloadJSON?.value, generatedTitleID) : null });
+        continue;
+      }
       if (typeof name !== "string" || !name.startsWith("rich-note-")) continue;
       const id = name.slice("rich-note-".length);
-      if (!uuid.test(id)) {
+      if (!uuid2.test(id)) {
         if (filingIds) throw new Error("Invalid rich-note identity.");
         continue;
       }
@@ -2391,6 +2428,7 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
       entries.push({
         id,
         body: checked.body,
+        bodyFingerprint: checked.bodyFingerprint,
         revision: checked.revision,
         folder: path.slice(0, Math.max(0, path.lastIndexOf("/"))),
         hasLocation: fields.relativePath?.value != null,
@@ -2402,7 +2440,7 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
       });
     }
     checkSession();
-    return { entries, cursor: page.syncToken || cursor, more: !!page.moreComing };
+    return { entries, generatedTitles, cursor: page.syncToken || cursor, more: !!page.moreComing };
   }
   async function moveFolder(id, revision, fromFolder, toFolder, canWrite, validate2 = async () => true) {
     const name = recordName(id);
@@ -4713,6 +4751,7 @@ export {
   createCloudKitAuthTransport,
   decodeDocument,
   encodeDocument,
+  matchingGeneratedTitle,
   mergeDisjointRichEdits,
   portableMarkdown,
   renderBody

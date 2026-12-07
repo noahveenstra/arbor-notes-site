@@ -1694,7 +1694,7 @@ function rotatedWebAuthToken(response) {
 }
 var rateLimitCodes = /* @__PURE__ */ new Set(["THROTTLED", "REQUEST_RATE_LIMITED", "TRY_AGAIN_LATER", "ZONE_BUSY"]);
 function cloudKitRetryDelay(error, fallback = 2e3) {
-  if (error?.httpStatus !== 429 && !rateLimitCodes.has(error?.code ?? error?.serverErrorCode)) return null;
+  if (![error?.httpStatus, error?.status, error?.statusCode].includes(429) && ![error?.code, error?.serverErrorCode, error?.errorCode].some((code2) => rateLimitCodes.has(code2))) return null;
   return Number.isFinite(error.retryAfter) && error.retryAfter >= 0 ? Math.max(250, error.retryAfter * 1e3) : fallback;
 }
 function retryAfterHeader(response) {
@@ -1873,6 +1873,7 @@ function createCloudKitAuthTransport({
   }
   return Object.freeze({
     authTokenStore,
+    retryDelay: () => Math.max(0, rateLimitedUntil - Date.now()),
     fetch: (input, init) => fetchSerialized(input, init),
     fetchForSession(input, init, isCurrent) {
       if (typeof isCurrent !== "function") throw new TypeError("A current Apple Account session is required.");
@@ -2420,6 +2421,32 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
     const record = await lookup(id);
     return record ? readRecord(id, record) : null;
   }
+  async function readProposalBatch(ids, active) {
+    checkSession();
+    if (!active() || !ids.length) return /* @__PURE__ */ new Map();
+    const names = new Set(ids.map(recordName));
+    const result = await client.lookupRecords([...names], richDocumentZone);
+    const records = /* @__PURE__ */ new Map();
+    for (const record of result.records || []) {
+      const name = record.recordName;
+      if (names.has(name)) records.set(name, records.has(name) ? null : record);
+    }
+    const readable = /* @__PURE__ */ new Map();
+    for (const id of ids) {
+      checkSession();
+      if (!active()) break;
+      const record = records.get(recordName(id));
+      if (cloudKitRetryDelay(record) !== null) throw record;
+      if (!record || record.deleted || record.serverErrorCode || record.share || record.parent || record.shareInfo || record.fields?.archivedAt?.value != null) continue;
+      try {
+        readable.set(id, await readRecord(id, record));
+      } catch (error) {
+        checkSession();
+        if (cloudKitRetryDelay(error) !== null) throw error;
+      }
+    }
+    return readable;
+  }
   async function changes(cursor, { filingIds, includeUnfiled = false, proposalMetadata = false } = {}) {
     checkSession();
     let page;
@@ -2642,6 +2669,7 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
   }
   return {
     read,
+    readProposalBatch,
     changes,
     moveFolder,
     setArchived,

@@ -6,6 +6,7 @@ import { metadataChangeOptions, isLibraryRecord } from "./cloudkit-web-zone.mjs"
 import { isPermanentlyDeletedNote } from "./note-metadata.mjs";
 import { cloudKitAssetURL } from "./cloudkit-share-reader.mjs";
 import { markdownFilingText, richFilingText } from "./filing-text.mjs";
+import { cloudKitRetryDelay } from "./cloudkit-encrypted-web-services.mjs";
 
 const value = (record, name) => (record.fields?.[name] ?? record.fields?.["CD_" + name])?.value;
 const textId = id => typeof id === "string" && id.trim() !== "";
@@ -151,13 +152,16 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
   const logicalNotes = new Set();
   const notes = rows.filter(record => record.recordType === types[1]);
   const richRecord = id => ({ recordName: id, fields: { noteUUID: { value: id.slice(10) } } });
-  async function legacyBody(record, id) {
-    const reply = await database.fetchRecords([id], { zoneID });
-    const full = reply?.records?.[0];
-    requireFact(!reply?.hasErrors && !reply?.errors?.length && reply?.records?.length === 1 && full?.recordName === id &&
+  function verifiedLegacyBody(record, id, full) {
+    requireFact(full?.recordName === id &&
       full.recordType === record.recordType && full.recordChangeTag === record.recordChangeTag &&
       !full.serverErrorCode && (!full.zoneID || ownZone(full.zoneID)) && !shared(full) && !archived(full) && current());
     return readText(full, native, fetchAsset, importIds.has(id));
+  }
+  async function legacyBody(record, id) {
+    const reply = await database.fetchRecords([id], { zoneID });
+    requireFact(!reply?.hasErrors && !reply?.errors?.length && reply?.records?.length === 1);
+    return verifiedLegacyBody(record, id, reply.records[0]);
   }
   if (proposalScan) {
     const identities = new Map(), candidates = [];
@@ -184,42 +188,71 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
       if (location && !folder) continue;
       candidates.push({ id, record, revision: record.recordChangeTag, folderId: folder || "",
         modified: time(value(record, "modifiedAt") ?? value(record, "createdAt")),
-        title: filingTitle(native, value(record, "userTitle"), importIds.has(id)),
-        read: () => legacyBody(record, id) });
+        title: filingTitle(native, value(record, "userTitle"), importIds.has(id)) });
     }
     for (const [id, row] of rich.records) {
       if (row.removed || row.omitted || !textId(row.revision) || identities.get(id.slice(10)) !== 1 || legacy.records.has(id)) continue;
       const folder = byPath.get(row.folder);
       if (row.folder && !folder) continue;
       candidates.push({ id, record: richRecord(id), revision: row.revision, folderId: folder?.id || "",
-        modified: time(row.modified), title: "", async read() {
-          const fresh = await richStore.read(id.slice(10));
-          requireFact(fresh?.revision === row.revision && fresh.folder === row.folder && !fresh.shared && !fresh.archived);
-          const { decodeDocument } = await import("./rich-document/writer.mjs");
-          return richFilingText(decodeDocument(fresh.body));
-        } });
+        modified: time(row.modified), title: "", rich: true, folder: row.folder });
     }
     const selected = includeUnfiled ? [
       ...candidates.filter(note => !note.folderId).sort(newestFirst).slice(0, 150),
       ...candidates.filter(note => note.folderId).sort(newestFirst).slice(0, 250),
     ] : candidates.filter(note => noteIds.has(note.id));
     if (preparePrivate) await preparePrivate(selected.map(note => note.record));
+    if (includeUnfiled) await readProposalBodies(selected);
+    else for (const note of selected) await add(note.record, note.id, note.revision, note.folderId, () => "", note.title);
+  } else await collectFilingEvidence();
+
+  async function readProposalBodies(selected) {
+    const readable = [];
     for (const note of selected) {
-      // The review only uses readable notes. Writes already have the approved
-      // revision and validate that exact note again at the write boundary.
-      let body = "";
-      if (includeUnfiled) {
-        try {
-          if (!await privateNote(note.record)) continue;
-          body = await note.read();
-        } catch {
+      requireFact(current());
+      if (await privateNote(note.record)) readable.push(note);
+    }
+    // A small batch limits bytes in memory while avoiding one request per note.
+    for (const rich of [false, true]) {
+      const notes = readable.filter(note => Boolean(note.rich) === rich);
+      for (let start = 0; start < notes.length; start += 20) {
+        requireFact(current());
+        const batch = notes.slice(start, start + 20);
+        const ids = batch.map(note => rich ? note.id.slice(10) : note.id);
+        const records = rich ? await richStore.readProposalBatch(ids, current) : await legacyBatch(ids);
+        for (const [index, note] of batch.entries()) {
           requireFact(current());
-          continue;
+          const full = records.get(ids[index]);
+          if (cloudKitRetryDelay(full) !== null) throw full;
+          if (!full) continue;
+          let body;
+          try {
+            if (rich) {
+              requireFact(full.revision === note.revision && full.folder === note.folder && !full.shared && !full.archived);
+              const { decodeDocument } = await import("./rich-document/writer.mjs");
+              body = richFilingText(decodeDocument(full.body));
+            } else body = await verifiedLegacyBody(note.record, note.id, full);
+          } catch (error) {
+            requireFact(current());
+            if (cloudKitRetryDelay(error) !== null) throw error;
+            continue;
+          }
+          await add(note.record, note.id, note.revision, note.folderId, () => body, note.title);
         }
       }
-      await add(note.record, note.id, note.revision, note.folderId, () => body, note.title);
     }
-  } else await collectFilingEvidence();
+  }
+
+  async function legacyBatch(ids) {
+    const reply = await database.fetchRecords(ids, { zoneID });
+    const rateLimit = reply?.errors?.find(error => cloudKitRetryDelay(error) !== null);
+    if (rateLimit) throw rateLimit;
+    const expected = new Set(ids), records = new Map();
+    for (const record of reply?.records || []) {
+      if (expected.has(record?.recordName)) records.set(record.recordName, records.has(record.recordName) ? null : record);
+    }
+    return records;
+  }
 
   async function collectFilingEvidence() {
     const visible = notes.filter(record => includeUnfiled || noteIds.has(record.recordName) ||

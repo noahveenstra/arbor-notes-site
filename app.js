@@ -1708,6 +1708,30 @@
   }
 
   const OFFLINE_UNSAVED_MESSAGE = "You are offline. This edit is still on this browser.";
+  const ICLOUD_BUSY_MESSAGE = "iCloud is busy. Try again shortly.";
+  let editorActiveUntil = 0;
+  let orderRetryTimer;
+
+  function cloudRetryDelay(error) {
+    return window.ArborCloudKitWebServices?.cloudKitRetryDelay?.(error) ?? null;
+  }
+
+  function cloudCooldown() {
+    return state.arborCloudKitTransport?.retryDelay?.() ?? 0;
+  }
+
+  function retryOrderRefresh(error) {
+    const delay = cloudRetryDelay(error);
+    if (delay === null) return false;
+    const session = state.accountSession, owner = browserLibraryOwner();
+    clearTimeout(orderRetryTimer);
+    orderRetryTimer = setTimeout(() => {
+      if (!owner || !accountSessionCurrent(session) || browserLibraryOwner() !== owner) return;
+      void refreshManualFolderOrders(true);
+      void refreshManualOrders(true);
+    }, Math.min(2 ** 31 - 1, Math.max(delay, cloudCooldown(), editorActiveUntil - Date.now())));
+    return true;
+  }
 
   function saveProblemMessage(error) {
     const raw = String(error && (error.message || error.reason || error) || "");
@@ -1720,9 +1744,9 @@
     return "Save failed. " + readableError(error);
   }
 
-  function showSaveProblem(message, recordName) {
+  function showSaveProblem(message, recordName, quiet = false) {
     state.saveProblemRecordName = recordName || state.selectedRecordName || "";
-    showToast(message, true, true);
+    if (!quiet) showToast(message, true, true);
     renderEditorSyncStatus();
   }
 
@@ -1755,6 +1779,10 @@
     const toast = $("toast");
     if (!toast) return;
     const next = String(message || "");
+    if (isError && next === ICLOUD_BUSY_MESSAGE) {
+      if (Date.now() < editorActiveUntil) return;
+      isError = false;
+    }
     if (persistent && state.saveProblemMessage === next && toast.textContent === next && toast.classList.contains("is-visible") && toast.classList.contains("is-error")) return;
     if (undoAction) {
       toast.replaceChildren(document.createTextNode(next));
@@ -3077,6 +3105,7 @@
 
   function readableError(error) {
     if (!error) return "Something went wrong while connecting to CloudKit.";
+    if (cloudRetryDelay(error) !== null) return ICLOUD_BUSY_MESSAGE;
     const code = [error.serverErrorCode, error.code, error.errorCode]
       .find(value => typeof value === "string" && /^[A-Z_]+$/.test(value)) || "";
     const text = [error.reason || error.message || error.description || String(error), code].filter(Boolean).join(" ");
@@ -3746,6 +3775,10 @@
     const signature = manualFolderOrderSignature(groups);
     if (!force && signature === manualFolderOrderSyncSignature) return Promise.resolve();
     if (manualFolderOrderRefreshPromise) return manualFolderOrderRefreshPromise;
+    if (cloudCooldown() > 0) {
+      retryOrderRefresh({ code: "THROTTLED", retryAfter: cloudCooldown() / 1000 });
+      return Promise.resolve();
+    }
     manualFolderOrderRefreshPromise = (async () => {
       const context = await filingContext();
       if (!context?.current()) return;
@@ -3772,6 +3805,7 @@
       manualFolderOrderSyncSignature = signature;
       renderFolderTree();
     })().catch(error => {
+      if (retryOrderRefresh(error)) return;
       manualFolderOrderSyncSignature = signature;
       if (!state.demo && browserLibraryOwner()) showToast(readableError(error), true);
     }).finally(() => { manualFolderOrderRefreshPromise = null; });
@@ -4644,6 +4678,10 @@
     const signature = manualOrderSignature(groups);
     if (!force && signature === manualOrderSyncSignature) return Promise.resolve();
     if (manualOrderRefreshPromise) return manualOrderRefreshPromise;
+    if (cloudCooldown() > 0) {
+      retryOrderRefresh({ code: "THROTTLED", retryAfter: cloudCooldown() / 1000 });
+      return Promise.resolve();
+    }
     manualOrderRefreshPromise = (async () => {
       const context = await filingContext();
       if (!context?.current()) return;
@@ -4664,6 +4702,7 @@
       manualOrderSyncSignature = signature;
       renderNotes();
     })().catch(error => {
+      if (retryOrderRefresh(error)) return;
       manualOrderSyncSignature = signature;
       if (!state.demo && browserLibraryOwner()) showToast(readableError(error), true);
     }).finally(() => { manualOrderRefreshPromise = null; });
@@ -14668,6 +14707,7 @@
   }
 
   function scheduleSave(bodyChanged, historyOptions) {
+    editorActiveUntil = Date.now() + 5000;
     pauseProposalScans();
     if (activeRichNote) { persistRichInput(historyOptions); return; }
     if (sharedPage) { sharedNoteDialog?.change(); return; }
@@ -15031,18 +15071,21 @@
   }
 
   function retryableEditFailure(error) {
-    return launchLibrary.isNetworkSaveFailure(error) ||
+    return cloudRetryDelay(error) !== null || launchLibrary.isNetworkSaveFailure(error) ||
       /did not confirm|has not confirmed|SERVICE_UNAVAILABLE|TRY_AGAIN_LATER|THROTTL|timed? ?out/i.test(
         [error?.message, error?.reason, error?.serverErrorCode].filter(Boolean).join(" "));
   }
 
-  function scheduleEditRetry() {
-    if (editRetryTimer !== undefined || browserOffline() || !state.database || !browserLibraryOwner()) return;
+  function scheduleEditRetry(error) {
+    if (browserOffline() || !state.database || !browserLibraryOwner()) return;
+    const cooldown = Math.max(cloudRetryDelay(error) ?? 0, cloudCooldown());
+    if (editRetryTimer !== undefined && !cooldown) return;
+    clearTimeout(editRetryTimer);
     editRetryTimer = window.setTimeout(() => {
       editRetryTimer = undefined;
       flushPendingEdits().catch(() => {});
-    }, editRetryDelay);
-    editRetryDelay = Math.min(editRetryDelay * 2, 30000);
+    }, Math.min(2 ** 31 - 1, Math.max(editRetryDelay, cooldown)));
+    if (!cooldown) editRetryDelay = Math.min(editRetryDelay * 2, 30000);
   }
 
   async function replayRecoveredEdits(session) {
@@ -15069,6 +15112,7 @@
 
   async function flushPendingEdits() {
     if (browserOffline() || !state.database || (!state.demo && !state.nativeZoneExists) || !state.editQueue.length) return;
+    if (cloudCooldown() > 0) { scheduleEditRetry(); return; }
     const session = state.accountSession;
     if (state.pendingEditFlush?.session === session) return state.pendingEditFlush.promise;
     const flight = { session };
@@ -15122,8 +15166,10 @@
       } catch (error) {
         if (!accountSessionCurrent(session)) return;
         if (retryableEditFailure(error) || browserOffline()) {
-          scheduleEditRetry();
-          if (state.selectedRecordName === edit.recordName) showSaveProblem(saveProblemMessage(error), edit.recordName);
+          scheduleEditRetry(error);
+          if (state.selectedRecordName === edit.recordName) {
+            showSaveProblem(saveProblemMessage(error), edit.recordName, cloudRetryDelay(error) !== null);
+          }
           return;
         }
         if (error && error.arborPreservedDraft || isCloudKitRecordConflict(error)) {
@@ -15157,6 +15203,11 @@
       return state.savePromise.catch(function () {});
     }
     if (!state.dirty || !state.selectedRecord || !state.database) return state.savePromise.catch(function () {});
+    if (cloudCooldown() > 0 && persistCurrentDraft()) {
+      scheduleEditRetry();
+      showSaveProblem(ICLOUD_BUSY_MESSAGE, state.selectedRecordName, true);
+      return state.savePromise.catch(function () {});
+    }
     const recordName = state.selectedRecordName;
     const recordSnapshot = state.selectedRecord;
     const queuedEdit = pendingEditFor(recordName);
@@ -15348,9 +15399,10 @@
         if (error?.arborPreservedDraft || isCloudKitRecordConflict(error)) {
           const edit = pendingEditFor(recordName);
           if (edit?.revision) reviewOnlyEditVersions.add(edit.revision);
-        } else if (retryableEditFailure(error)) scheduleEditRetry();
-        showSaveProblem(storedJournalEdit(draftAccountKey(), pendingEditFor(recordName) || {}) || draftFor(recordName)
-          ? saveProblemMessage(error) : LOCAL_EDIT_SAVE_FAILURE, recordName);
+        } else if (retryableEditFailure(error)) scheduleEditRetry(error);
+        const durable = storedJournalEdit(draftAccountKey(), pendingEditFor(recordName) || {}) || draftFor(recordName);
+        showSaveProblem(durable ? saveProblemMessage(error) : LOCAL_EDIT_SAVE_FAILURE,
+          recordName, Boolean(durable) && cloudRetryDelay(error) !== null);
         throw error;
       } finally {
         flights.shift();

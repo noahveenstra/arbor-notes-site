@@ -31,7 +31,8 @@ function rotatedWebAuthToken(response) {
 
 const rateLimitCodes = new Set(["THROTTLED", "REQUEST_RATE_LIMITED", "TRY_AGAIN_LATER", "ZONE_BUSY"]);
 export function cloudKitRetryDelay(error, fallback = 2000) {
-  if (error?.httpStatus !== 429 && !rateLimitCodes.has(error?.code ?? error?.serverErrorCode)) return null;
+  if (![error?.httpStatus, error?.status, error?.statusCode].includes(429) &&
+      ![error?.code, error?.serverErrorCode, error?.errorCode].some(code => rateLimitCodes.has(code))) return null;
   return Number.isFinite(error.retryAfter) && error.retryAfter >= 0 ? Math.max(250, error.retryAfter * 1000) : fallback;
 }
 
@@ -229,6 +230,7 @@ export function createCloudKitAuthTransport({
 
   return Object.freeze({
     authTokenStore,
+    retryDelay: () => Math.max(0, rateLimitedUntil - Date.now()),
     fetch: (input, init) => fetchSerialized(input, init),
     fetchForSession(input, init, isCurrent) {
       if (typeof isCurrent !== "function") throw new TypeError("A current Apple Account session is required.");

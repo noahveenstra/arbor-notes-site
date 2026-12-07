@@ -2,6 +2,7 @@ import { filingSnapshot } from "./filing-snapshot.mjs";
 import {folderProfiles} from "./filing-profiles.mjs";
 import { proposalFingerprint, wasDismissed } from "./folder-proposals.mjs";
 import { prepareProposal, commitProposal, undoProposal } from "./proposal-operations.mjs";
+import { cloudKitRetryDelay } from "./cloudkit-encrypted-web-services.mjs";
 
 function el(tag, text) {
   const node = document.createElement(tag);
@@ -163,7 +164,16 @@ export function proposalReview({ host, contextFor, enabled, owner, viewing, canS
         const proposals = await detect(library,profiles);
         const ignored = dismissals(account);
         if (scanAllowed()) for (const tree of proposals) if (!wasDismissed(tree,ignored)) card(tree,library,c.titleFor);
-      } catch { if (scanAllowed()) { host.append(el("p","Folder suggestions couldn’t be checked."),action("Retry",()=>show(signature,true))); host.hidden = false; } }
+      } catch (error) {
+        if (!scanAllowed()) return;
+        const delay = cloudKitRetryDelay(error);
+        if (delay !== null) {
+          timer = setTimeout(() => { if (scanAllowed()) show(signature,true); }, Math.min(2 ** 31 - 1, delay));
+          return;
+        }
+        host.append(el("p","Folder suggestions couldn’t be checked."),action("Retry",()=>show(signature,true)));
+        host.hidden = false;
+      }
     },350);
   }
   return {show,reset};

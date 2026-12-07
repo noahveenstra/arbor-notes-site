@@ -1,6 +1,11 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.34";
+export const WEB_VERSION = "0.1.35";
 export const releaseNotes = [
+  {
+    version: "0.1.35", date: "2026-12-07",
+    Fixed: ["Background iCloud retries stay quiet while you type."],
+    Improved: ["Folder Suggestions fetches notes in batches to make fewer iCloud requests."],
+  },
   {
     version: "0.1.34", date: "2026-12-07",
     Fixed: ["Rich note edits stay queued and retry automatically when iCloud limits requests during typing."],
@@ -179,6 +184,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.35": { title: "Quieter iCloud retries" },
   "0.1.34": { title: "Steadier iCloud saves while typing" },
   "0.1.33": { title: "Full color for synced titles" },
   "0.1.32": { title: "More reliable folder suggestions" },

@@ -36,7 +36,7 @@
   <link rel="stylesheet" href="./styles.css?v=arb-276-formatting">
   <link rel="stylesheet" href="./ui.css?v=arbor-0.1.33">
   <link rel="stylesheet" href="./arbor-view.css">
-  <link rel="stylesheet" href="./settings.css?v=arb-443-breadcrumb-setting-20261204">
+  <link rel="stylesheet" href="./settings.css?v=account-profile-sync-20261207">
   <link rel="stylesheet" href="./pwa.css?v=reliable-update-banner">
   <link rel="stylesheet" href="./shortcuts.css?v=arb-305-recall-toolbar">
   <script src="./cloudkit-config.js?v=arb-215-popup-20261128-b" data-required-global="ARBOR_CLOUDKIT_CONFIG"></script>
@@ -51,14 +51,14 @@
   <script src="./autocorrect.js?v=arb-275-contractions" defer></script>
   <script src="./proofreading.js?v=arb-275-contractions" defer></script>
   <script src="./note-history.js?v=arb-136-restore-20261123-a" data-required-global="ArborNoteHistory" defer></script>
-  <script src="./display-name.js?v=arb-212-startup-20261126-a" defer></script>
+  <script src="./display-name.js?v=account-profile-sync-20261207" defer></script>
   <script src="./note-revisions.js?v=arb-display-name-20261125-a" defer></script>
   <script src="./cloudkit-fields.js?v=arb-22-logic-1" data-required-global="ArborCloudKitFields" defer></script>
   <script src="./search-logic.js?v=arb-related-margin-20261125-a" data-required-global="ArborSearchLogic" defer></script>
   <script src="./note-sync.js?v=arb-287-newest-edit" data-required-global="ArborNoteSync" defer></script>
   <script src="./launch-library.js?v=arb-14-edit-journal" data-required-global="ArborLaunchLibrary" defer></script>
   <script src="./auto-filing-preference.js" data-required-global="ArborAutoFilingPreference" defer></script>
-  <script src="./app-bootstrap.js?v=arb-441-fixed-length-upload-20261204" defer></script>
+  <script src="./app-bootstrap.js?v=account-profile-sync-20261207" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -1081,7 +1081,17 @@
           <div class="settings-group">
             <h3>Profile</h3>
             <div class="settings-card">
-              <div class="settings-setting-row" data-setting-label="Name" data-setting-search="name profile display name"><div class="settings-setting-copy"><label for="settings-display-name">Name</label><small id="settings-display-name-note">Shown in greetings and on note versions. The name setting stays on this device. The name attached to a version syncs with that version through iCloud. Each word is added to your personal dictionary, which syncs with your Apple Account.</small></div><input id="settings-display-name" type="text" value="Noah" autocomplete="name" maxlength="80" aria-describedby="settings-display-name-note"></div>
+              <form id="settings-profile-name" class="settings-setting-row" data-setting-label="Name" data-setting-search="name profile display name">
+                <div class="settings-setting-copy">
+                  <label for="settings-display-name">Name</label>
+                  <small id="settings-display-name-note">Saved privately in iCloud for greetings and future note versions. When you save a name here, its words are added to your personal dictionary.</small>
+                  <small id="settings-display-name-status" role="status"></small>
+                </div>
+                <div class="settings-actions">
+                  <input id="settings-display-name" type="text" autocomplete="name" aria-describedby="settings-display-name-note">
+                  <button id="settings-display-name-save" type="submit" class="settings-row-action" disabled>Save name</button>
+                </div>
+              </form>
               <div class="settings-setting-row" id="settings-profile-photo" data-setting-label="Profile photo" data-setting-search="profile photo picture avatar upload">
                 <div class="settings-setting-copy">
                   <span>Profile photo</span>

@@ -298,10 +298,11 @@ body.settings-open { overflow: hidden; }
   object-fit: cover;
 }
 
-#settings-profile-photo-status:empty { display: none; }
+#settings-display-name { inline-size: min(100%, 13rem); }
+:is(#settings-display-name-status, #settings-profile-photo-status):empty { display: none; }
 
 @media (max-width: 560px) {
-  #settings-profile-photo { grid-template-columns: minmax(0, 1fr); }
+  :is(#settings-profile-name, #settings-profile-photo) { grid-template-columns: minmax(0, 1fr); }
 }
 
 .settings-segment {

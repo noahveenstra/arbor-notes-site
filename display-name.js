@@ -1,8 +1,6 @@
-// Local display name helpers. The name itself stays in this browser.
-// CloudKit preference records do not have a field for it without a schema
-// change. Each word is still added to the personal dictionary, and that
-// dictionary syncs. Auto-added words are tracked here so a later name change
-// can remove them without deleting a word the person added themselves.
+// Greeting and personal dictionary helpers. A name saved from Web Account
+// settings adds its words to the dictionary. Track auto-added words so a name
+// change can remove them without deleting words the person added themselves.
 (function attachArborDisplayName(root, factory) {
   const dictionary = root.ArborPersonalProofreadingDictionary
     || (typeof require === "function" ? require("./personal-dictionary.js") : null);

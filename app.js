@@ -137,6 +137,9 @@
   let pendingShareNoteId = "";
   let sharingError = "";
   let accountPhotoControls;
+  let accountProfileName;
+  let accountNameJob;
+  let accountNameEdited = false;
 
   const defaultLayout = { sidebarWidth: 195, listWidth: 340, sidebarCollapsed: false };
   const overlayNavigation = window.matchMedia("(max-width: 899px)");
@@ -213,7 +216,6 @@
     browserNavigationHasRestoredSelection: false,
     browserNoteVisits: new Map(),
     noteRevisions: [],
-    nameDictionaryTimer: 0,
     noteHistoryAccountKey: "",
     skipNextListTransition: false,
     editor: null,
@@ -557,7 +559,7 @@
     state.preferences.weekStart = noteSorting.normalizeWeekStart(state.preferences.weekStart);
     state.preferences.noteSortOrder = noteSorting.normalizeOrder(state.preferences.noteSortOrder);
     state.preferences.manualSortFallbackOrder = noteSorting.normalizeFallbackOrder(state.preferences.manualSortFallbackOrder);
-    state.accountSettings.name = String(state.accountSettings.name || "").slice(0, 80);
+    state.accountSettings.name = String(state.accountSettings.name || "");
     if (!state.accountSettings.nameDictionary || typeof state.accountSettings.nameDictionary !== "object" || Array.isArray(state.accountSettings.nameDictionary)) {
       state.accountSettings.nameDictionary = {};
     }
@@ -680,6 +682,7 @@
   function discardInMemoryLibrary() {
     resetSharedNote();
     accountPhotoControls?.clear();
+    clearAccountName();
     sharedOwnerPromise = sharedOwnerSession = null;
     ownerRefreshAt = 0;
     aboutMembership = null;
@@ -1284,11 +1287,6 @@
     return applySilentDictionaryOperations(operations);
   }
 
-  function scheduleNameDictionaryReconcile() {
-    window.clearTimeout(state.nameDictionaryTimer);
-    state.nameDictionaryTimer = window.setTimeout(function () { reconcileDisplayNameDictionary(); }, 400);
-  }
-
   function accountSessionCurrent(session) {
     return session === state.accountSession && Boolean(state.database);
   }
@@ -1840,7 +1838,7 @@
       container: state.container,
       id: state.accountSession,
       accountID: state.connectionUserID,
-      displayName: state.accountSettings.name,
+      displayName: syncedAccountName() ?? state.accountSettings.name,
       transport: state.arborCloudKitTransport,
       apiToken: config.apiToken,
     };
@@ -2266,7 +2264,7 @@
       }
     }
     void refreshOwnedShares();
-    void refreshAccountProfilePhoto(true);
+    refreshAccountProfile(true);
   }
 
   function setWelcomeStatus(text, pending) {
@@ -3216,17 +3214,16 @@
     return Boolean(note && (note.archived || isArchived(note.record)));
   }
 
-  function settingsAccountName() {
-    if (state.accountSettings.name.trim()) return state.accountSettings.name.trim();
-    const given = state.user && state.user.nameComponents && state.user.nameComponents.givenName;
-    return given || "Noah";
+  function accountAppleName() {
+    return String(state.user?.nameComponents?.givenName || "").trim();
+  }
+
+  function syncedAccountName() {
+    return accountProfileName && isCurrentProfileAccount(accountProfileName.account) ? accountProfileName.name : null;
   }
 
   function accountDisplayName() {
-    const saved = String(state.accountSettings.name || "").trim();
-    if (saved) return saved.slice(0, 80);
-    const given = state.user && state.user.nameComponents && String(state.user.nameComponents.givenName || "").trim();
-    return given ? given.slice(0, 80) : "";
+    return syncedAccountName() ?? (state.accountSettings.name.trim() || accountAppleName());
   }
 
   const welcomeQuips = Object.freeze([
@@ -3436,8 +3433,7 @@
   }
 
   function updateArborName() {
-    const accountName = $("settings-display-name");
-    if (accountName && document.activeElement !== accountName) accountName.value = settingsAccountName();
+    syncAccountNameControls();
     renderAccountGreeting();
   }
 
@@ -6026,9 +6022,7 @@
     $("week-start").value = String(state.preferences.weekStart);
     const showBreadcrumbs = $("settings-show-breadcrumbs");
     if (showBreadcrumbs) showBreadcrumbs.checked = state.preferences.showBreadcrumbs;
-    const name = $("settings-display-name");
-    if (name && document.activeElement !== name) name.value = settingsAccountName();
-    renderAccountGreeting();
+    updateArborName();
     const sentenceCapitalization = $("proofreading-sentence-capitalization");
     const grammarSuggestions = $("proofreading-grammar-suggestions");
     if (grammarSuggestions) grammarSuggestions.checked = state.preferences.checkGrammarSuggestions;
@@ -12911,6 +12905,7 @@
             state.shortcutSyncStatus = "Loading shortcut preferences…";
             state.shortcutSyncError = null;
             renderSettingsShortcuts();
+            state.accountSettings = { name: "", nameDictionary: {} };
             discardInMemoryLibrary();
             renderAll();
             await detachUndoHistory();
@@ -17598,10 +17593,7 @@
     return {
       layout: Object.assign({}, state.layout),
       appearance: Object.assign({}, state.appearance),
-      preferences: Object.assign({}, state.preferences),
-      accountSettings: Object.assign({}, state.accountSettings, {
-        nameDictionary: Object.assign({}, state.accountSettings.nameDictionary || {})
-      })
+      preferences: Object.assign({}, state.preferences)
     };
   }
 
@@ -17620,14 +17612,11 @@
     state.layout = Object.assign({}, state.layout, value.layout || {});
     state.appearance = Object.assign({}, state.appearance, value.appearance || {});
     state.preferences = Object.assign({}, state.preferences, value.preferences || {});
-    state.accountSettings = Object.assign({}, state.accountSettings, value.accountSettings || {});
     normalizeSettingsPreferences();
     persistLayout();
     persistAppearance();
     if (!sameSharedAppearance(previousSharedAppearance, sharedAppearanceValues())) queueWebAppearanceSync();
     persistSettingsPreferences();
-    persistAccountSettings();
-    reconcileDisplayNameDictionary();
     reconcileNoteTabPreference();
     applyLayout();
     applyAppearanceWithMotion();
@@ -18457,9 +18446,109 @@
     if (selected) selected.focus();
   }
 
-  function accountPhotoSession() {
+  function isCurrentProfileAccount(account) {
+    return Boolean(account && accountSessionCurrent(account.id) && !state.accountCacheSuspended &&
+      account.accountID === state.connectionUserID && account.transport === state.arborCloudKitTransport && browserLibraryOwner());
+  }
+
+  function accountProfileSession() {
     const account = sharedNoteSession();
-    return account?.transport?.hasToken() ? account : null;
+    return isCurrentProfileAccount(account) && account.transport?.hasToken() ? account : null;
+  }
+
+  function accountProfileClient(account) {
+    const { transport } = account;
+    const current = () => isCurrentProfileAccount(account);
+    return new window.ArborCloudKitWebServices.CloudKitEncryptedWebServices({
+      containerIdentifier: config.containerIdentifier,
+      environment: config.environment,
+      apiToken: account.apiToken,
+      databaseScope: "private",
+      authTokenStore: {
+        getToken: key => current() ? transport.authTokenStore.getToken(key) : null,
+        putToken: (...args) => { if (current()) transport.authTokenStore.putToken(...args); },
+      },
+      fetchImpl: (url, init) => transport.fetchForSession(url, init, current),
+    });
+  }
+
+  function syncAccountNameControls() {
+    const input = $("settings-display-name");
+    const verifiedName = syncedAccountName();
+    if (!accountNameEdited && document.activeElement !== input) {
+      input.value = verifiedName ?? (state.accountSettings.name || (state.demo ? accountAppleName() : ""));
+    }
+    input.placeholder = verifiedName === "" ? "Display name" : (accountAppleName() || "Display name");
+    input.readOnly = Boolean(accountNameJob?.write);
+    $("settings-display-name-save").disabled = input.readOnly || (!state.demo && !accountProfileSession());
+  }
+
+  function clearAccountName() {
+    accountNameJob = accountProfileName = null;
+    accountNameEdited = false;
+    $("settings-display-name").value = "";
+    $("settings-display-name-status").textContent = "";
+    syncAccountNameControls();
+  }
+
+  async function updateAccountName({ oncePerSession = false, write = false } = {}) {
+    const account = accountProfileSession();
+    const sample = state.demo;
+    const status = $("settings-display-name-status");
+    const input = $("settings-display-name");
+    if (!account && !(sample && write)) return;
+    if (oncePerSession && accountProfileName && isCurrentProfileAccount(accountProfileName.account)) return;
+    if (accountNameJob && (!write || accountNameJob.write)) return;
+    const job = { write };
+    const draft = input.value;
+    accountNameJob = job;
+    const current = () => accountNameJob === job && (sample ? state.demo : isCurrentProfileAccount(account));
+    syncAccountNameControls();
+    if (write) status.textContent = sample ? "Saving name…" : "Saving name in iCloud…";
+    try {
+      const { createAccountProfileName, encodeProfileName, decodeProfileName } = await import("./account-profile-name.mjs");
+      if (!current()) return;
+      let name;
+      if (sample) {
+        name = decodeProfileName(encodeProfileName(draft));
+        state.accountSettings.name = name;
+        persistAccountSettings();
+      } else {
+        const store = createAccountProfileName(accountProfileClient(account), current, account.accountID);
+        if (write) {
+          try { encodeProfileName(draft); }
+          catch (error) { status.textContent = error.message; return; }
+          name = await store.save(draft);
+        } else {
+          name = await store.read();
+        }
+        if (!current()) return;
+        accountProfileName = { account, name };
+      }
+      if (write) {
+        accountNameEdited = false;
+        input.value = name;
+        status.textContent = sample ? "Name saved for this preview." : "Name saved in iCloud.";
+      } else if (!accountNameEdited) {
+        input.value = name ?? state.accountSettings.name;
+        status.textContent = "";
+      }
+      updateArborName();
+      if (write) void reconcileDisplayNameDictionary().catch(() => {});
+    } catch (error) {
+      if (current()) status.textContent = sample && error instanceof TypeError ? error.message :
+        write ? "iCloud couldn’t confirm the name. Try again." : "Couldn’t load the name from iCloud. Reopen Account to try again.";
+    } finally {
+      if (accountNameJob === job) {
+        accountNameJob = null;
+        syncAccountNameControls();
+      }
+    }
+  }
+
+  function refreshAccountProfile(oncePerSession = false) {
+    void updateAccountName({ oncePerSession });
+    void refreshAccountProfilePhoto(oncePerSession);
   }
 
   function showSidebarProfilePhoto(url) {
@@ -18471,24 +18560,22 @@
   }
 
   async function refreshAccountProfilePhoto(oncePerSession = false) {
-    if (oncePerSession && !accountPhotoSession()) return;
+    const account = accountProfileSession();
+    if (!account) return;
     try {
       const { bindAccountProfilePhoto, createAccountProfilePhoto } = await import("./account-profile-photo.mjs");
+      if (!isCurrentProfileAccount(account)) return;
       accountPhotoControls ||= bindAccountProfilePhoto(
         $("settings-profile-photo"),
-        accountPhotoSession,
-        (account, current) => createAccountProfilePhoto(new window.ArborCloudKitWebServices.CloudKitEncryptedWebServices({
-          containerIdentifier: config.containerIdentifier,
-          environment: config.environment,
-          apiToken: account.apiToken,
-          authTokenStore: account.transport.authTokenStore,
-          fetchImpl: account.transport.fetch,
-        }), current, account.accountID),
+        accountProfileSession,
+        (session, current) => createAccountProfilePhoto(accountProfileClient(session), current, session.accountID),
         showSidebarProfilePhoto
       );
       void accountPhotoControls.refresh(oncePerSession);
     } catch (_) {
-      $("settings-profile-photo-status").textContent = "Couldn’t open profile photos. Reopen Account to try again.";
+      if (isCurrentProfileAccount(account)) {
+        $("settings-profile-photo-status").textContent = "Couldn’t open profile photos. Reopen Account to try again.";
+      }
     }
   }
 
@@ -18507,7 +18594,7 @@
     document.body.classList.add("settings-open");
     frame.inert = true;
     focusSettingsStart();
-    if (!$("settings-page-account").hidden) void refreshAccountProfilePhoto();
+    if (!$("settings-page-account").hidden) refreshAccountProfile();
   }
 
   function closeSettings(afterClose) {
@@ -20115,7 +20202,7 @@
         return;
       }
       scheduleCalendarRefresh();
-      if (accountPhotoSession()) void refreshAccountProfilePhoto();
+      refreshAccountProfile();
       const searchIsOpen = $("search-dialog").open;
       const query = state.searchQuery;
       if (searchIsOpen && query.trim().length >= 2 && !state.semanticWorkerUnavailable) scheduleSemanticSearch(query);
@@ -20135,8 +20222,12 @@
     });
     $("shared-note-dialog").addEventListener("close", () => { void loadAboutMembership(true); });
     $("settings-avatar-photo").addEventListener("error", () => showSidebarProfilePhoto(""));
-    window.addEventListener("online", () => { if (accountPhotoSession()) void refreshAccountProfilePhoto(); });
-    window.addEventListener("focus", function () { void refreshOwnedShares(); void loadAboutMembership(true); });
+    window.addEventListener("online", () => refreshAccountProfile());
+    window.addEventListener("focus", function () {
+      void refreshOwnedShares();
+      void loadAboutMembership(true);
+      if (!$("settings-modal").hidden && !$("settings-page-account").hidden) refreshAccountProfile();
+    });
     window.addEventListener("hashchange", function () {
       const invite = readSharedInvite();
       if (invite === null) return;
@@ -20340,7 +20431,7 @@
         $("settings-content").scrollTop = 0;
       }
       clearSettingsSearch();
-      if (section === "account") void refreshAccountProfilePhoto();
+      if (section === "account") refreshAccountProfile();
     }
     const settingsTabs = Array.from(document.querySelectorAll("[data-settings-section]"));
     const settingsSectionsNav = document.querySelector(".settings-sections");
@@ -20626,21 +20717,13 @@
         if (body) scheduleProofreading(body, 0);
       });
     }
-    const settingsName = $("settings-display-name");
-    let accountSettingsBefore = null;
-    settingsName.value = settingsAccountName();
-    settingsName.addEventListener("focus", function () { accountSettingsBefore = capturePreferences(); });
-    settingsName.addEventListener("input", function () {
-      state.accountSettings.name = this.value.slice(0, 80);
-      persistAccountSettings();
-      updateArborName();
-      scheduleNameDictionaryReconcile();
+    $("settings-display-name").addEventListener("input", () => {
+      accountNameEdited = true;
+      $("settings-display-name-status").textContent = "";
     });
-    settingsName.addEventListener("change", function () {
-      window.clearTimeout(state.nameDictionaryTimer);
-      reconcileDisplayNameDictionary();
-      recordPreferenceChange(accountSettingsBefore, "Change account display name", "settings-account-name");
-      accountSettingsBefore = null;
+    $("settings-profile-name").addEventListener("submit", event => {
+      event.preventDefault();
+      void updateAccountName({ write: true });
     });
     syncSettingsControls();
     const themeMedia = window.matchMedia("(prefers-color-scheme: dark)");

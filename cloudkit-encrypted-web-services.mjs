@@ -346,10 +346,34 @@ function safeErrorCode(payload) {
   return /^[A-Z_]+$/.test(code) ? code : "REQUEST_FAILED";
 }
 
+// CloudKit's reason names the rejected field or record type. Keep it short and
+// drop anything that could carry a URL, token, or file body.
+function cloudKitReason(value) {
+  if (typeof value !== "string") return "";
+  const reason = value.replace(/[\u0000-\u001f\u007f]+/gu, " ").replace(/\s+/gu, " ").trim();
+  if (!reason || reason.length > 180 || /ckAPIToken|ckWebAuthToken|https?:\/|Bearer\s/i.test(reason)) return "";
+  return reason;
+}
+
+function cloudKitFailure(payload) {
+  const nested = [].concat(payload?.records || [], payload?.zones || [])
+    .find(item => item && typeof item === "object" && (item.serverErrorCode || item.reason));
+  const topCode = safeErrorCode(payload);
+  const nestedCode = nested ? safeErrorCode(nested) : "";
+  const code = topCode === "REQUEST_FAILED" || topCode === "ATOMIC_ERROR"
+    ? (nestedCode && nestedCode !== "REQUEST_FAILED" ? nestedCode : topCode)
+    : topCode;
+  const topReason = cloudKitReason(payload?.reason);
+  const nestedReason = cloudKitReason(nested?.reason);
+  const reason = !topReason || topReason === "Atomic failure" ? (nestedReason || topReason) : topReason;
+  return { code, reason };
+}
+
 function cloudKitError(message, payload, { operation = null, httpStatus = null } = {}) {
-  const code = safeErrorCode(payload);
-  const error = new Error(`${message} (${code}).`);
-  error.code = code;
+  const failure = cloudKitFailure(payload);
+  const error = new Error(`${message} (${failure.code}).`);
+  error.code = failure.code;
+  if (failure.reason) error.reason = failure.reason;
   if (Number.isFinite(payload?.retryAfter) && payload.retryAfter >= 0) error.retryAfter = payload.retryAfter;
   if (typeof operation === "string" && /^[a-z]+(?:\/[a-z]+)+$/.test(operation)) error.operation = operation;
   if (Number.isInteger(httpStatus) && httpStatus >= 0) error.httpStatus = httpStatus;

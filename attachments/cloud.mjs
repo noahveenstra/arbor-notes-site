@@ -57,8 +57,13 @@ export function privateOriginals(client, account, note, current, fetchOriginal =
     let failure;
     try {
       const saved = await client.modifyRecords([{ operationType: "create", record }], attachmentZone, true);
-      const rejected = saved.records?.[0]?.serverErrorCode;
-      if (rejected) throw Object.assign(new Error("iCloud could not create the attachment."), { code: rejected });
+      const rejected = saved.records?.[0];
+      if (rejected?.serverErrorCode) {
+        const error = new Error("iCloud could not create the attachment.");
+        error.code = rejected.serverErrorCode;
+        if (typeof rejected.reason === "string") error.reason = rejected.reason;
+        throw error;
+      }
     } catch (error) { failure = error; }
     check();
     // A lost receipt may already have committed. Never overwrite an original.

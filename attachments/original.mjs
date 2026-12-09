@@ -43,16 +43,28 @@ export function family(mime) {
   return /^(image|audio|video)\//u.exec(mime)?.[1] || "file";
 }
 
+function cloudKitReason(error) {
+  if (typeof error?.reason !== "string") return "";
+  const reason = error.reason.replace(/[\u0000-\u001f\u007f]+/gu, " ").replace(/\s+/gu, " ").trim();
+  if (!reason || reason.length > 180 || /ckAPIToken|ckWebAuthToken|https?:\/|Bearer\s/i.test(reason)) return "";
+  return reason;
+}
+
+function withCloudKitReason(sentence, error) {
+  const reason = cloudKitReason(error);
+  return reason ? sentence.replace(/\.$/u, ": " + reason + ".") : sentence;
+}
+
 export function transferProblem(error) {
   const code = /^[A-Z][A-Z_]{1,48}$/u.test(error?.code) ? error.code : "";
-  if (code === "QUOTA_EXCEEDED") return "Saved in this browser. iCloud storage is full.";
-  if (code === "AUTHENTICATION_REQUIRED" || code === "NOT_AUTHENTICATED") return "Saved in this browser. Sign in to iCloud to upload.";
-  if (code === "PERMISSION_DENIED" || code === "ACCESS_DENIED") return "Saved in this browser. iCloud denied write access.";
+  if (code === "QUOTA_EXCEEDED") return withCloudKitReason("Saved in this browser. iCloud storage is full.", error);
+  if (code === "AUTHENTICATION_REQUIRED" || code === "NOT_AUTHENTICATED") return withCloudKitReason("Saved in this browser. Sign in to iCloud to upload.", error);
+  if (code === "PERMISSION_DENIED" || code === "ACCESS_DENIED") return withCloudKitReason("Saved in this browser. iCloud denied write access.", error);
   if (["BAD_REQUEST", "INVALID_ARGUMENTS", "UNKNOWN_FIELD", "UNKNOWN_RECORD_TYPE"].includes(code)) {
-    return "Saved in this browser. iCloud rejected the attachment request (" + code + ").";
+    return withCloudKitReason("Saved in this browser. iCloud rejected the attachment request (" + code + ").", error);
   }
-  if (!navigator.onLine || code === "NETWORK_ERROR") return "Saved in this browser. Couldn’t reach iCloud.";
-  return "Saved in this browser. iCloud upload unconfirmed" + (code ? " (" + code + ")." : ".");
+  if (!navigator.onLine || code === "NETWORK_ERROR") return withCloudKitReason("Saved in this browser. Couldn’t reach iCloud.", error);
+  return withCloudKitReason("Saved in this browser. iCloud upload unconfirmed" + (code ? " (" + code + ")." : "."), error);
 }
 
 export function retryDelay(error, attempt) {

@@ -1,6 +1,10 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.39";
+export const WEB_VERSION = "0.1.40";
 export const releaseNotes = [
+  {
+    version: "0.1.40", date: "2026-12-09",
+    Fixed: ["When iCloud rejects an attachment, the row shows iCloud’s error code and the reason iCloud sent."],
+  },
   {
     version: "0.1.39", date: "2026-12-09",
     Fixed: ["Saving an attachment sends iCloud the file receipt it documents, and leaves out any other receipt fields."],
@@ -204,6 +208,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.40": { title: "iCloud’s attachment error" },
   "0.1.39": { title: "Documented attachment receipts" },
   "0.1.38": { title: "Synced folder removals" },
   "0.1.37": { title: "Resume iCloud note sync" },

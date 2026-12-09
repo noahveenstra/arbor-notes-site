@@ -85,6 +85,7 @@ export function filingControls({ contextFor, enabled, verifyEnabled, active, coo
     const queued = () => pending.get(handle.id) === job;
     const current = () => queued() && Date.now() < expires;
     let retryDelay = null;
+    let stage = "preference", reason = "preference-unverified";
     function deferReadiness(delay = job.readinessDelay) {
       retryDelay = delay;
       job.readinessDelay = Math.min(job.readinessDelay * 2, maxReadinessDelayMs);
@@ -93,14 +94,18 @@ export function filingControls({ contextFor, enabled, verifyEnabled, active, coo
     try {
       if (!current()) return;
       const delay = cooldown();
-      if (delay > 0) { retryDelay = delay; return; }
+      if (delay > 0) { reason = "cloudkit-backoff"; retryDelay = delay; return; }
       if (!await verifyEnabled()) { deferReadiness(); return; }
       if (!current()) return;
+      stage = "library";
+      reason = "account-context-unavailable";
       const context = await contextFor();
       if (!current()) return;
       if (!context) { deferReadiness(); return; }
       // Save/reopen through the note's own lease. A closing handle no longer
       // has a readable receipt, and a reused record must never create one.
+      stage = "save";
+      reason = "new-note-receipt-unavailable";
       const receipt = await context.richLibrary.withFilingHandle(handle.id, async currentHandle => {
         if (!current()) return null;
         await currentHandle.sync();
@@ -108,11 +113,16 @@ export function filingControls({ contextFor, enabled, verifyEnabled, active, coo
       });
       if (!current()) return;
       if (!receipt) { deferReadiness(); return; }
-      const [plan] = await proposeFilings(context, [receipt]);
+      stage = "classification";
+      reason = "folder-evidence-unavailable";
+      const [plan] = await proposeFilings(context, [receipt], result => { reason = result; });
       if (!plan || !current()) return;
+      stage = "placement";
+      reason = "placement-unacknowledged";
       const move = await applyFiling(plan, () => current() && enabled(), verifyEnabled, job.moveId);
       if (!move && current() && cooldown() > 0) deferReadiness();
       if (move && context.current()) {
+        reason = "placement-acknowledged";
         finished.add(handle);
         if (active() === handle) showMove(editor, move, true);
         else onBackgroundMove(move);
@@ -121,12 +131,20 @@ export function filingControls({ contextFor, enabled, verifyEnabled, active, coo
       // A throttled read leaves an acknowledged note safe to retry. A stale
       // receipt or incomplete library never authorizes a metadata write.
       const cloudDelay = cloudKitRetryDelay(error, job.readinessDelay);
-      if (cloudDelay !== null) deferReadiness(cloudDelay);
-      else if (["FILING_SNAPSHOT_CHANGED", "FILING_SNAPSHOT_NOT_READY"].includes(error?.code)) deferReadiness();
+      if (cloudDelay !== null) {
+        reason = "cloudkit-backoff";
+        deferReadiness(cloudDelay);
+      } else if (["FILING_SNAPSHOT_CHANGED", "FILING_SNAPSHOT_NOT_READY"].includes(error?.code)) {
+        reason = error.code;
+        deferReadiness();
+      }
     } finally {
       if (queued()) {
         const now = Date.now();
-        if (retryDelay === null || now >= expires) pending.delete(handle.id);
+        const deferred = retryDelay !== null && now < expires;
+        // Report only fixed stage and reason codes. Never log note text or IDs.
+        console.debug("Arbor auto-filing", stage, reason, deferred ? "deferred" : "finished");
+        if (!deferred) pending.delete(handle.id);
         else job.due = Math.min(expires, now + Math.max(retryDelay, cooldown()));
       }
       running = false;

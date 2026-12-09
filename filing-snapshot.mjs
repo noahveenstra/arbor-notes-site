@@ -216,7 +216,7 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
         title: filingTitle(native, value(record, "userTitle"), importIds.has(id)) });
     }
     for (const [id, row] of rich.records) {
-      if (row.removed || row.omitted || localMode && (row.shared || !row.filingEligible) ||
+      if (row.removed || row.omitted || row.archived || localMode && (row.shared || !row.filingEligible) ||
           !textId(row.revision) || !uniqueRich(id)) continue;
       const folder = byPath.get(row.folder);
       if (row.folder && !folder) continue;
@@ -314,7 +314,11 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
   async function collectFilingEvidence() {
     const visible = notes.filter(record => uniqueLegacy(record) && (includeUnfiled || noteIds.has(record.recordName) ||
       (native ? value(record, "folderID") : directory(value(record, "relativePath") || ""))));
-    const richVisible = [...rich.records.values()].filter(row => uniqueRich(row.id) && !row.omitted && !row.removed &&
+    // Archived notes can retain paths to folders that no longer exist. They
+    // and known shared notes are outside the filing evidence set, so their
+    // paths must not affect whether the active library can be verified.
+    const richVisible = [...rich.records.values()].filter(row => uniqueRich(row.id) && !row.omitted &&
+      !row.removed && !row.archived && (!localMode || (!row.shared && row.filingEligible)) &&
       (row.folder || includeUnfiled || noteIds.has(row.id)));
     requireFact(visible.length + richVisible.length <= 400 + noteIds.size && folders.length <= 200);
     if (!localMode && preparePrivate) await preparePrivate([...visible, ...richVisible.map(row => richRecord(row.id))]);
@@ -350,7 +354,7 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
     for (const row of richVisible) {
       requireFact(current() && textId(row.revision) && (!row.folder || byPath.has(row.folder)));
       const record = richRecord(row.id);
-      if ((localMode ? row.filingEligible && row.shared !== true : await privateNote(record))) authorized.push({ row, record });
+      if (localMode || await privateNote(record)) authorized.push({ row, record });
     }
     if (localMode) {
       for (const { row, record } of authorized) {

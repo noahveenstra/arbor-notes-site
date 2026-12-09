@@ -103,11 +103,11 @@ function coldStartMatch(library, note, profiles, ordinary) {
   if (owners.size !== 1) return abstain("cold-start-ambiguous-folder-label");
   const folder = [...owners.values()][0];
 
-  // Only an empty confirmed profile may use this route. Unconfirmed placements
-  // remain non-evidence; a confirmed example keeps the ordinary threshold.
+  // An empty folder or one with a single confirmed example is still sparse.
+  // Two confirmed examples use the ordinary evidence threshold.
   const profile = profiles?.folders?.get(folder.id);
   if (!profile || !Array.isArray(profile.members)) return abstain("cold-start-profile-unavailable");
-  if (profile.members.length || (profiles.evidence || []).some(entry => entry.folderId === folder.id)) return ordinary;
+  if (profile.members.length > 1 || (profiles.evidence || []).filter(entry => entry.folderId === folder.id).length > 1) return ordinary;
 
   const selectedLabels = leading.filter(label => label.folder.id === folder.id && label.words.length === longest);
   const bodyWords = authoredWords(body);

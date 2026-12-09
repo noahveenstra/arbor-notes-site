@@ -67,7 +67,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
   const notes = new Map();
   const handles = new Map();
   const replays = new Map();
-  let remote = new Map(), generatedTitles = new Map(), cursor, discovery;
+  let remote = new Map(), generatedTitles = new Map(), cursor, discovery, pendingDiscovery;
   let discoveryReady = false;
   // Cached drafts can be edited before Apple restores the account session.
   let store;
@@ -229,22 +229,27 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
   async function refresh(canContinue) {
     await indexCacheReady;
     check();
-    let token = cursor;
-    const updates = new Map();
-    const titleUpdates = new Map();
-    const seen = new Set();
-    let restarted = false;
-    // Keep rows created or changed locally while the initial scan was in flight.
-    const atStart = new Map(notes);
-    const remoteAtStart = new Map(remote);
+    if (canContinue && !canContinue()) return false;
+    // A page can succeed before the scheduler yields to typing or CloudKit asks
+    // the next page to back off. Keep the pages and their cursor together until
+    // the full snapshot is ready. They cannot authorize filing on their own.
+    const scan = pendingDiscovery ??= {
+      token: cursor, updates: new Map(), titleUpdates: new Map(), seen: new Set(),
+      restarted: false, atStart: new Map(notes), remoteAtStart: new Map(remote)
+    };
+    const { updates, titleUpdates, seen, atStart, remoteAtStart } = scan;
     for (;;) {
       if (canContinue && !canContinue()) return false;
       let page;
-      try { page = await store.changes(token); }
+      try { page = await store.changes(scan.token); }
       catch (error) {
-        if (token && !restarted && ["CHANGE_TOKEN_EXPIRED", "SYNC_TOKEN_EXPIRED"].includes(error.code)) {
-          restarted = true;
-          token = undefined;
+        if (scan.token && ["CHANGE_TOKEN_EXPIRED", "SYNC_TOKEN_EXPIRED"].includes(error.code)) {
+          if (scan.restarted) {
+            pendingDiscovery = undefined;
+            throw error;
+          }
+          scan.restarted = true;
+          scan.token = undefined;
           seen.clear();
           updates.clear();
           titleUpdates.clear();
@@ -253,8 +258,12 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
         throw error;
       }
       check();
+      if (page.more && (!page.cursor || page.cursor === scan.token || seen.has(page.cursor))) {
+        throw new Error("iCloud repeated a rich-note change page.");
+      }
       if (page.missing) {
-        token = undefined;
+        scan.restarted = true;
+        scan.token = undefined;
         updates.clear();
         titleUpdates.clear();
       }
@@ -269,43 +278,49 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
         const incoming = [...updates].some(([name, entry]) => entry === null ? Boolean(remote.get(name)) :
           remote.get(name)?.revision !== entry.revision) ||
           [...titleUpdates].some(([name, entry]) => JSON.stringify(generatedTitles.get(name)) !== JSON.stringify(entry));
+        const merged = new Map(updates);
+        const overlayAcknowledgedChanges = () => {
+          for (const [name, entry] of remote) {
+            if (remoteAtStart.get(name) !== entry) merged.set(name, entry);
+          }
+        };
+        overlayAcknowledgedChanges();
+        const sharedEntries = [...merged].filter(([, entry]) => entry?.shared === true);
+        const placements = sharedEntries.length
+          ? await readSharedPlacements?.(sharedEntries.map(([name]) => name)) || new Map()
+          : new Map();
+        check();
         // An acknowledgement may have arrived after this cloud request began.
         // Keep it when the page still describes the older revision.
-        for (const [name, entry] of remote) {
-          if (remoteAtStart.get(name) !== entry) updates.set(name, entry);
-        }
-        if (!cursor || restarted || page.missing) {
+        overlayAcknowledgedChanges();
+        if (!cursor || scan.restarted) {
           for (const [name, note] of atStart) {
-            if (!updates.has(name) && notes.get(name) === note) updates.set(name, null);
+            if (!merged.has(name) && notes.get(name) === note) merged.set(name, null);
           }
-          remote = updates;
+          remote = merged;
           generatedTitles = new Map();
         } else {
-          for (const [name, entry] of updates) remote.set(name, entry);
+          for (const [name, entry] of merged) remote.set(name, entry);
         }
         for (const [name, value] of titleUpdates) {
           if (value) generatedTitles.set(name, value);
           else generatedTitles.delete(name);
         }
-        for (const [name, entry] of updates) {
+        for (const [name, entry] of merged) {
           if (entry === null) generatedTitles.delete(name);
         }
-        const changedNames = new Set(updates.keys());
-        const sharedEntries = [...remote].filter(([name, entry]) => changedNames.has(name) && entry?.shared === true);
-        if (sharedEntries.length) {
-          const placements = await readSharedPlacements?.(sharedEntries.map(([name]) => name)) || new Map();
-          check();
-          for (const [name, entry] of sharedEntries) {
-            const placement = placements.get(name);
-            const updated = { ...entry, folderPath: placement?.folderPath || "", filingFolderId: placement?.folderId || "",
-              filingPlacementRevision: placement?.recordChangeTag || null,
-              filingMove: placement?.sourceRevision === entry.revision ? placement.moveId : null };
-            remote.set(name, updated);
-            handles.get(name.slice("rich-note-".length))?.applySharedPlacement?.(updated);
-          }
+        for (const [name, entry] of sharedEntries) {
+          if (remote.get(name) !== entry) continue;
+          const placement = placements.get(name);
+          const updated = { ...entry, folderPath: placement?.folderPath || "", filingFolderId: placement?.folderId || "",
+            filingPlacementRevision: placement?.recordChangeTag || null,
+            filingMove: placement?.sourceRevision === entry.revision ? placement.moveId : null };
+          remote.set(name, updated);
+          handles.get(name.slice("rich-note-".length))?.applySharedPlacement?.(updated);
         }
         cursor = page.cursor;
-        await rememberRemovals(updates);
+        pendingDiscovery = undefined;
+        await rememberRemovals(merged);
         check();
         loadIndex();
         discoveryReady = true;
@@ -313,9 +328,8 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
         await persistIndexSnapshot();
         return incoming;
       }
-      if (page.cursor === token || seen.has(page.cursor)) throw new Error("iCloud repeated a rich-note change page.");
       seen.add(page.cursor);
-      token = page.cursor;
+      scan.token = page.cursor;
     }
   }
 
@@ -778,7 +792,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
     },
     connect(authenticatedStore) { check(); store = authenticatedStore; },
     notes, current, prefix, loadIndex, discover, editableDocument, remapTextSelection,
-    get discoveryReady() { return discoveryReady && !discovery; },
+    get discoveryReady() { return discoveryReady && !discovery && !pendingDiscovery; },
     get saving() { return [...handles.values()].some(handle => handle.saving()); },
     retry: retryPending
   };

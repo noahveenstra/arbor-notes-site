@@ -1,6 +1,14 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.36";
+export const WEB_VERSION = "0.1.37";
 export const releaseNotes = [
+  {
+    version: "0.1.37", date: "2026-12-08",
+    Fixed: [
+      "When iCloud asks Arbor to wait, syncing notes resumes from the last page it received.",
+      "Auto-filing works when archived notes still refer to removed folders and retries if the library changes before a move is saved.",
+      "A clearly matching new note can file into a folder with one confirmed example.",
+    ],
+  },
   {
     version: "0.1.36", date: "2026-12-08",
     Fixed: ["Arbor checks iCloud less often while the Web app is idle and pauses background checks in hidden tabs. Checks pick up when you return or after your edits save."],
@@ -188,6 +196,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.37": { title: "Resume iCloud note sync" },
   "0.1.36": { title: "Fewer background iCloud checks" },
   "0.1.35": { title: "Quieter iCloud retries" },
   "0.1.34": { title: "Steadier iCloud saves while typing" },

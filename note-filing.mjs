@@ -33,7 +33,7 @@ export function localFilingReceipts(storage, accountId, journalPrefix) {
   return receipts;
 }
 
-export async function proposeFilings(context, receipts) {
+export async function proposeFilings(context, receipts, reportDecision) {
   if (!receipts.length || !context.current()) return [];
   async function snapshotFor(options) {
     let localSnapshot;
@@ -93,12 +93,14 @@ export async function proposeFilings(context, receipts) {
   }
   let profiles;
   if (context.adaptiveEnabled) {
+    reportDecision?.("placement-provenance-unavailable");
     const approvals = await context.markers.read(library.evidence);
     const localCorrections = corrections.filter(signal => library.sources.has(signal.noteId) &&
       library.folders.some(folder=>folder.id === signal.folderId));
     profiles = folderProfiles(library,[...localCorrections,...approvals],context.profileCache);
   }
   const moves = [];
+  reportDecision?.("source-ineligible");
   for (const receipt of receipts) {
     const source = library.sources.get(receipt.noteId);
     if (!source || !filingReceiptCurrent(receipt, { accountId: context.accountId, noteId: source.projection.id,
@@ -107,6 +109,7 @@ export async function proposeFilings(context, receipts) {
     const coldStartEligible = receipt.origin === "capture" || receipt.origin === "authored";
     const match = profiles ? adaptiveMatch(library, source.projection, profiles, { coldStartEligible }) :
       matchExistingFolder({...library, note:source.projection});
+    reportDecision?.(match.reason);
     const folder = library.folders.find(folder => folder.id === match.folderId);
     if (match.status === "matched" && folder) moves.push({ receipt, folder, source, library, context,
       title: context.titleFor?.(receipt.noteId) || source.projection.title || source.projection.body.split("\n")[0].slice(0, 120) });
@@ -147,10 +150,20 @@ export async function applyFiling(plan, allowed, verifyAllowed = () => true, mov
   const { context, library, receipt, source, folder } = plan;
   const current = () => context.current() && allowed() && context.receiptCurrent(receipt);
   let folderValidated = false;
-  const validate = async () => current() && await context.privateNote(source.record, true) &&
-    await library.unchanged() &&
-    (!context.validateFilingFolder || folderValidated || (folderValidated = await context.validateFilingFolder(folder))) &&
-    await verifyAllowed() && current();
+  const validate = async () => {
+    if (!current() || !await context.privateNote(source.record, true)) return false;
+    if (!await library.unchanged()) {
+      // Normal account sync can advance the local snapshot while this note and
+      // its destination are being verified. Only a fresh plan can authorize
+      // the move. Keep the current receipt pending in the meantime.
+      if (context.localFilingSnapshot && current()) {
+        throw Object.assign(new Error("Folder evidence changed before the move."), { code: "FILING_SNAPSHOT_CHANGED" });
+      }
+      return false;
+    }
+    return (!context.validateFilingFolder || folderValidated || (folderValidated = await context.validateFilingFolder(folder))) &&
+      await verifyAllowed() && current();
+  };
   if (!current()) return null;
   const id = receipt.noteId;
   const title = plan.title;

@@ -220,7 +220,7 @@
     skipNextListTransition: false,
     editor: null,
     saveTimer: undefined,
-    realtimeSyncTimer: null,
+    notePoller: null,
     realtimeSyncPromise: null,
     realtimeNotificationListenerAdded: false,
     savePromise: Promise.resolve(),
@@ -257,7 +257,6 @@
     shortcutStorageKey: "",
     shortcutBindings: [],
     shortcutSyncPromise: null,
-    shortcutSyncTimer: 0,
     shortcutSyncStatus: "Sign in to sync shortcuts with your Apple Account.",
     shortcutSyncError: null,
     shortcutRecordingId: "",
@@ -390,7 +389,6 @@
   const TEXT_SIZE_OPTIONS = { xsmall: 14, small: 18, medium: 20, large: 22, xlarge: 24 };
   const OPEN_NOTE_TABS_KEY = "arbor.web.open-tabs.v1";
   const SHORTCUT_PREFERENCE_PREFIX = (keyboardShortcutPreferences ? keyboardShortcutPreferences.contract.storageKey : "arbor.web.shortcut-preferences.v1") + ".";
-  const SHORTCUT_SYNC_INTERVAL_MS = 30000;
   state.openNoteTabs = Array.from(new Set(state.openNoteTabs)).slice(-100);
   if (!state.openNoteTabs.includes(state.activeNoteTabName)) state.activeNoteTabName = state.openNoteTabs[state.openNoteTabs.length - 1] || "";
   normalizeSettingsPreferences();
@@ -720,8 +718,8 @@
     arborsBeta?.reset();
     stopSavedArborSync();
     clearCapture();
-    window.clearInterval(state.realtimeSyncTimer);
-    state.realtimeSyncTimer = null;
+    state.notePoller?.stop();
+    state.notePoller = null;
     state.realtimeSyncPromise = null;
     window.clearTimeout(state.saveTimer);
     state.saveTimer = undefined;
@@ -2976,7 +2974,6 @@
   function stopWritingPreferenceSync() {
     if (!writingPreferenceSync) return;
     clearTimeout(writingPreferenceSync.timer);
-    clearInterval(writingPreferenceSync.interval);
     writingPreferenceSync = null;
     applyWritingValues(browserWritingStarter);
     window.ArborMarkdownTyping?.bindAccount(null, null);
@@ -3047,9 +3044,6 @@
         });
         run.manager.publish();
         if (Object.keys(run.pending).length) queueWritingPreferences(run.pending);
-        run.interval = setInterval(() => {
-          if (document.visibilityState === "visible") refreshWritingPreferences();
-        }, 60000);
         refreshWritingPreferences();
       }).catch(() => { if (current()) writingPreferenceStatus("unavailable"); });
   }
@@ -7706,6 +7700,8 @@
     const ready = import("./rich-document/composition.mjs").then(adapter => {
       if (!current()) return;
       richLibrary = adapter.compositionLibrary({ owner, current,
+        acknowledgedSave: () => confirmedNoteWrite(cacheSession),
+        requestDiscovery: () => requestNotePoll("notification", cacheSession),
         readIndexSnapshot: () => readRichIndexSnapshot(cacheKey, cacheSession),
         writeIndexSnapshot: snapshot => writeRichIndexSnapshot(cacheKey, cacheSession, snapshot),
         async readSharedPlacements(noteIds) {
@@ -12516,8 +12512,8 @@
     return true;
   }
 
-  async function refreshZoneRecords(session) {
-    if (!accountSessionCurrent(session) || state.prepareInitialNotes || !state.nativeZoneID || document.visibilityState === "hidden") return;
+  async function refreshZoneRecords(session, canContinue) {
+    if (!accountSessionCurrent(session) || state.loadingRecords || state.prepareInitialNotes || !state.nativeZoneID || !canContinue()) return;
     if (state.realtimeSyncPromise) return state.realtimeSyncPromise;
     if (noteSelectionOperation?.optimisticArchive) return;
     const database = state.database;
@@ -12526,19 +12522,28 @@
     state.realtimeSyncPromise = (async function () {
       let token = state.syncToken;
       let more = true;
-      let safety = 0;
+      let safety = 0, restarted = false;
+      const seen = new Set();
       const changedNames = new Set();
       const cachedMetadataChanges = new Set();
       const deletedNames = new Set();
       while (more && safety < 1000) {
         if (!accountSessionCurrent(session) || database !== state.database || zoneID !== state.nativeZoneID) return;
+        if (!canContinue()) break;
         const options = cloudKitWebZone.metadataChangeOptions(nativeSchema, zoneID);
         if (token) options.syncToken = token;
-        let response;
-        try { response = assertResponse(await database.fetchRecordZoneChanges(options)); }
+        let changes;
+        try {
+          const response = assertResponse(await database.fetchRecordZoneChanges(options));
+          const zones = response.zones || [];
+          changes = zones.find(zone => zone.zoneID?.zoneName === zoneID.zoneName) || zones[0];
+          if (changes?.serverErrorCode) throw changes;
+        }
         catch (error) {
           const message = cloudKitErrorText(error);
-          if (token && /CHANGE.?TOKEN|SYNC.?TOKEN|TOKEN.*EXPIRED|EXPIRED.*TOKEN/i.test(message)) {
+          if (token && !restarted && /CHANGE.?TOKEN|SYNC.?TOKEN|TOKEN.*EXPIRED|EXPIRED.*TOKEN/i.test(message)) {
+            restarted = true;
+            seen.clear();
             token = null;
             state.syncToken = null;
             more = true;
@@ -12547,11 +12552,6 @@
           throw error;
         }
         if (!accountSessionCurrent(session)) return;
-        const zones = response.zones || [];
-        const changes = zones.find(function (zone) {
-          const id = zone.zoneID || {};
-          return id.zoneName === zoneID.zoneName;
-        }) || zones[0];
         if (!changes) break;
         (changes.records || []).forEach(function (record) {
           if (!cloudKitWebZone.isLibraryRecord(record, nativeSchema)) return;
@@ -12579,7 +12579,8 @@
         });
         (changes.deletedRecords || []).forEach(function (record) {
           const recordName = record.recordName;
-          if (noteMetadata.isPermanentlyDeletedNote(state.records.get(recordName))) return;
+          const previous = state.records.get(recordName);
+          if (!previous || noteMetadata.isPermanentlyDeletedNote(previous) || state.pendingRemoteRecords.get(recordName) === null) return;
           changedNames.delete(recordName);
           cachedMetadataChanges.delete(recordName);
           deletedNames.add(recordName);
@@ -12596,9 +12597,13 @@
           state.previewStaleNames.delete(recordName);
           state.previewRetryBlocks.delete(recordName);
         });
+        more = Boolean(changes.moreComing);
+        if (more && (!changes.syncToken || changes.syncToken === token || seen.has(changes.syncToken))) {
+          throw new Error("iCloud repeated a note change page.");
+        }
         token = changes.syncToken || token;
         state.syncToken = token;
-        more = Boolean(changes.moreComing);
+        seen.add(token);
         safety += 1;
       }
       if (!accountSessionCurrent(session)) return;
@@ -12611,7 +12616,7 @@
       let selectedRecord = null;
       if (selectedChanged && cachedMetadataChanges.has(selectedName) && !state.pendingRemoteRecords.has(selectedName)) {
         state.selectedRecord = state.records.get(selectedName);
-      } else if (selectedChanged) {
+      } else if (selectedChanged && canContinue()) {
         const fullResponse = assertResponse(await database.fetchRecords([selectedName], { zoneID: zoneID }));
         selectedRecord = (fullResponse.records || []).find(function (record) { return record.recordName === selectedName; });
         if (selectedRecord) {
@@ -12628,6 +12633,8 @@
             state.pendingRemoteRecords.delete(selectedName);
           }
         }
+      } else if (selectedChanged && changedNames.has(selectedName) && !state.pendingRemoteRecords.has(selectedName)) {
+        state.pendingRemoteRecords.set(selectedName, state.records.get(selectedName));
       }
       if (changedNames.size || deletedNames.size || selectedRecord) {
         syncDerivedCollections();
@@ -12656,36 +12663,58 @@
         scheduleLibraryCacheWrite();
       }
       if (accountSessionCurrent(session)) setConnection("Using your Apple Account.", true);
+      return Boolean(changedNames.size || deletedNames.size);
     })().catch(function (error) {
       if (accountSessionCurrent(session)) {
         const message = readableError(error);
         setConnection("Connected · waiting to sync", false);
         console.warn("Arbor could not refresh notes from iCloud.", message);
       }
-    }).finally(function () { state.realtimeSyncPromise = null; });
+      throw error;
+    }).finally(function () { if (accountSessionCurrent(session)) state.realtimeSyncPromise = null; });
     return state.realtimeSyncPromise;
   }
 
-  function startRealtimeSync(session) {
-    window.clearInterval(state.realtimeSyncTimer);
-    state.realtimeSyncTimer = null;
+  function requestNotePoll(reason, session = state.accountSession) {
+    if (accountSessionCurrent(session)) state.notePoller?.request(reason);
+  }
+
+  function confirmedNoteWrite(session) {
+    requestNotePoll("saved", session);
+    if (accountSessionCurrent(session)) window.dispatchEvent(new Event("arbor-storage-changed"));
+  }
+
+  function notePollBusy() {
+    return Date.now() < editorActiveUntil || state.saveFlightCount > 0 || richLibrary?.saving ||
+      Boolean(noteSelectionOperation || pendingRichOpens.size);
+  }
+
+  async function startRealtimeSync(session) {
+    const { notePolling } = await import("./note-polling.mjs");
     if (!accountSessionCurrent(session) || (!state.nativeZoneID && !richReady)) return;
-    const refresh = function () {
-      void refreshZoneRecords(session);
-      const handle = activeRichNote;
-      const editor = state.editor;
-      const canPaint = () => accountSessionCurrent(session) && richLibrary?.current() &&
-        handle === activeRichNote && editor === state.editor && document.visibilityState === "visible" && editor?.canPaintRich?.();
-      if (handle && canPaint()) {
-        // Background reads are retried by the next foreground tick. The local
-        // journal and editor stay untouched when an account or revision changes.
-        handle.refresh(canPaint, editor.replaceRichDocument)?.catch(() => {});
+    state.notePoller?.stop();
+    state.notePoller = notePolling({
+      available: () => accountSessionCurrent(session) && !state.prepareInitialNotes &&
+        !state.loadingRecords && document.visibilityState === "visible" && !browserOffline(),
+      busy: notePollBusy,
+      cooldown: cloudCooldown,
+      retryDelay: (error, fallback) => window.ArborCloudKitWebServices?.cloudKitRetryDelay(error, fallback),
+      withLock: work => navigator.locks ? navigator.locks.request(
+        "arbor.web.note-poll." + state.connectionUserID, { ifAvailable: true }, lock => lock && work()) : work(),
+      async poll(canContinue) {
+        const metadataChanged = await refreshZoneRecords(session, canContinue);
+        if (!canContinue()) return metadataChanged;
+        const library = richLibrary;
+        const richChanged = library?.current() && await library.discover(true, canContinue);
+        const handle = activeRichNote, editor = state.editor;
+        const canPaint = () => canContinue() && library === richLibrary && library?.current() &&
+          handle === activeRichNote && editor === state.editor && editor?.canPaintRich?.();
+        if (handle && canPaint()) await handle.refresh(canPaint, editor.replaceRichDocument, true);
+        if (metadataChanged || richChanged) window.dispatchEvent(new Event("arbor-storage-changed"));
+        return metadataChanged || richChanged;
       }
-    };
-    refresh();
-    // Leave room for autosave acknowledgement and a paint within the two-second
-    // foreground sync target. Hidden tabs skip the CloudKit request.
-    state.realtimeSyncTimer = window.setInterval(refresh, 1200);
+    });
+    requestNotePoll("start", session);
   }
 
   async function configureRealtimeNotifications(session) {
@@ -12696,7 +12725,7 @@
     try {
       if (!state.realtimeNotificationListenerAdded) {
         container.addNotificationListener(function () {
-          if (state.database && !state.accountCacheSuspended) refreshZoneRecords(state.accountSession);
+          if (state.database && !state.accountCacheSuspended) requestNotePoll("notification");
         });
         state.realtimeNotificationListenerAdded = true;
       }
@@ -13224,27 +13253,35 @@
           },
           fetchImpl: (url, init) => transport.fetchForSession(url, init, isCurrent)
         });
-        const read = accountStorage(client("private"), client("shared"), userID, isCurrent);
+        const read = accountStorage(client("private"), client("shared"), userID,
+          () => isCurrent() && !document.hidden && !browserOffline() && !notePollBusy() && cloudCooldown() === 0);
         const meter = $("storage-meter");
         // All current Web accounts use the Free plan.
         const plan = "Free";
-        let busy = false, timer;
+        let busy = false, timer, nextRead = 0;
         const events = new AbortController();
         async function refresh() {
           if (!isCurrent() || events.signal.aborted) return;
-          if (!busy && !document.hidden) {
+          if (!busy && !document.hidden && !browserOffline()) {
+            if (notePollBusy() || cloudCooldown() > 0) {
+              timer = setTimeout(refresh, Math.max(1000, cloudCooldown()));
+              return;
+            }
             busy = true;
+            nextRead = Date.now() + 60_000;
             try { const usage = await read(); if (isCurrent() && !events.signal.aborted) renderStorage(meter, usage, plan); }
             catch { if (isCurrent()) renderStorage(meter, null, plan); }
             finally { busy = false; }
           }
         }
-        function schedule() { clearTimeout(timer); timer = setTimeout(refresh, 700); }
+        function schedule() {
+          clearTimeout(timer);
+          if (!document.hidden) timer = setTimeout(refresh, Math.max(700, nextRead - Date.now()));
+        }
         for (const event of ["focus", "online", "arbor-storage-changed"]) window.addEventListener(event, schedule, {signal: events.signal});
         document.addEventListener("visibilitychange", schedule, {signal: events.signal});
-        const interval = setInterval(refresh, 60000);
         stopStorageMeter = () => {
-          events.abort(); clearInterval(interval); clearTimeout(timer); renderStorage(meter, null, plan);
+          events.abort(); clearTimeout(timer); renderStorage(meter, null, plan);
           stopStorageMeter = null;
         };
         schedule();
@@ -13349,7 +13386,7 @@
       if (!accountSessionCurrent(session)) return;
       if (state.prepareInitialNotes) {
         retryPreparation(state.loadRecordsErrorMessage || "Arbor couldn’t load your notes from iCloud.");
-      } else showApp();
+      } else { showApp(); await startRealtimeSync(session); }
       return;
     }
     if (!accountSessionCurrent(session)) return;
@@ -13387,7 +13424,7 @@
     queueLibraryTextFill(session);
     queueNativePreview();
     flushPendingEdits().then(() => queueNoteVersionSync(0)).catch(() => {});
-    startRealtimeSync(session);
+    await startRealtimeSync(session);
     configureRealtimeNotifications(session);
     const progress = firstRunProgress(userID);
     if (progress === "import" || progress === "personalize") {
@@ -13675,9 +13712,7 @@
           window.clearTimeout(state.libraryTextRetryTimer);
           state.libraryTextRetryTimer = null;
           queueLibraryTextFill(state.accountSession);
-          refreshZoneRecords(state.accountSession);
           syncPersonalDictionary(state.accountSession);
-          syncKeyboardShortcutPreferences(state.accountSession);
           state.previewLoadErrors.clear();
           state.previewRetryBlocks.clear();
           state.previewVisibleNames.forEach(updatePreviewRow);
@@ -13693,15 +13728,7 @@
       document.addEventListener("visibilitychange", function () {
         if (document.visibilityState === "visible" && state.database && !state.accountCacheSuspended && !state.prepareInitialNotes) {
           queueLibraryTextFill(state.accountSession);
-          refreshZoneRecords(state.accountSession);
           syncPersonalDictionary(state.accountSession);
-          syncKeyboardShortcutPreferences(state.accountSession);
-        }
-      });
-      window.addEventListener("focus", function () {
-        if (state.database && !state.accountCacheSuspended) {
-          refreshZoneRecords(state.accountSession);
-          syncKeyboardShortcutPreferences(state.accountSession);
         }
       });
       window.addEventListener("storage", function (event) {
@@ -13710,13 +13737,6 @@
         applyShortcutOperations(keyboardShortcutPreferences.mergeOperations(state.shortcutOperations, operations));
         syncKeyboardShortcutPreferences(state.accountSession);
       });
-      if (!state.shortcutSyncTimer) {
-        state.shortcutSyncTimer = window.setInterval(function () {
-          if (document.visibilityState === "visible" && state.database && !state.accountCacheSuspended) {
-            syncKeyboardShortcutPreferences(state.accountSession);
-          }
-        }, SHORTCUT_SYNC_INTERVAL_MS);
-      }
     } catch (error) {
       showSetup("CloudKit could not be configured: " + readableError(error));
     }
@@ -15543,7 +15563,10 @@
           editedAt: editedAtToSave, editRevision: parts.edit?.revision
         }, null, undefined, operationContext);
         if (superseded()) return;
-        if (!committedWinner) await keepAcknowledgedNoteVersion(recordName, parts.edit?.revision);
+        if (!committedWinner) {
+          confirmedNoteWrite(session);
+          await keepAcknowledgedNoteVersion(recordName, parts.edit?.revision);
+        }
         if (superseded()) return;
         const savedDocument = state.syncBaselines.get(recordName) || submittedDocument;
         parts.savedRecord = saved;
@@ -15665,7 +15688,7 @@
         state.saveFlightCount = Math.max(0, state.saveFlightCount - 1);
         if (noteVersionContext?.deferred.has(recordName)) queueNoteVersionSync(0);
         if (state.saveFlightCount === 0 && state.pendingRemoteRecords.has(recordName) && accountSessionCurrent(session)) {
-          window.setTimeout(function () { refreshZoneRecords(session); }, 0);
+          requestNotePoll("notification", session);
         }
       }
     });
@@ -17608,7 +17631,7 @@
       if (restoreArchiveRows) {
         state.skipNextListTransition = true;
         renderAll();
-        refreshZoneRecords(batch.session);
+        requestNotePoll("notification", batch.session);
       }
     }
     if (operationStillCurrent && summary) undoAction
@@ -20706,6 +20729,7 @@
       clearSettingsSearch();
       if (section === "account") refreshAccountProfile();
       if (section === "writing") refreshWritingPreferences();
+      if (section === "keyboard") void syncKeyboardShortcutPreferences(state.accountSession);
     }
     const settingsTabs = Array.from(document.querySelectorAll("[data-settings-section]"));
     const settingsSectionsNav = document.querySelector(".settings-sections");
@@ -21089,24 +21113,24 @@
     if (captureDraft?.owner && (event.key === null || event.key === "arbor.web.account-id") &&
         (!event.newValue || event.newValue !== state.connectionUserID)) clearCapture();
   });
-  window.addEventListener("focus", function () {
-    refreshAutoFilingPreference();
-    refreshWritingPreferences();
-    void discoverPrivateRichNotes();
-    void refreshNotePins(true);
-    void refreshManualOrders(true);
-    void refreshManualFolderOrders(true);
-  });
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") {
+  let lastSettingsRefresh = -Infinity;
+  function returnToWebNotes() {
+    state.notePoller?.wake();
+    if (document.visibilityState === "visible" && !browserOffline()) {
+      requestNotePoll("return");
+      if (Date.now() - lastSettingsRefresh < 1000) return;
+      lastSettingsRefresh = Date.now();
       refreshAutoFilingPreference();
       refreshWritingPreferences();
-      void discoverPrivateRichNotes();
       void refreshNotePins(true);
       void refreshManualOrders(true);
       void refreshManualFolderOrders(true);
+      void syncKeyboardShortcutPreferences(state.accountSession);
     }
-  });
+  }
+  window.addEventListener("focus", returnToWebNotes);
+  window.addEventListener("pageshow", event => { if (event.persisted) returnToWebNotes(); });
+  document.addEventListener("visibilitychange", returnToWebNotes);
   window.addEventListener("storage", event => {
     if (event.storageArea !== localStorage) return;
     const run = writingPreferenceSync;
@@ -21114,17 +21138,13 @@
     if (!run.current()) { stopWritingPreferenceSync(); return; }
     run.manager?.storageKeyChanged(event.key);
   });
-  window.addEventListener("offline", refreshAutoFilingPreference);
-  window.addEventListener("online", function () {
+  window.addEventListener("offline", function () {
+    state.notePoller?.wake();
     refreshAutoFilingPreference();
-    refreshWritingPreferences();
-    void refreshNotePins(true);
-    void refreshManualOrders(true);
-    void refreshManualFolderOrders(true);
-    if (richLibrary?.current()) {
-      void discoverPrivateRichNotes();
-      void richLibrary.retry();
-    }
+  });
+  window.addEventListener("online", function () {
+    if (richLibrary?.current()) void richLibrary.retry();
+    returnToWebNotes();
   });
   window.addEventListener("online", retryVisibleCapture);
   function retryVisibleCapture() {

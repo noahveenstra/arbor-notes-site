@@ -62,7 +62,7 @@ function renameDocumentTitle(document, title) {
 
 // Discovery keeps the searchable text projection in memory. Opened bodies and unsent edits
 // use the account-scoped journal with the existing sign-out purge prefix.
-export function compositionLibrary({ owner, current, notice, changed, mergeText, preferLocalEdit, canReconcile, paintReconciled, historyAuthor, writeHistory, historyError, filingRevision, readSharedPlacements, moveSharedPlacement, readIndexSnapshot, writeIndexSnapshot }) {
+export function compositionLibrary({ owner, current, notice, changed, mergeText, preferLocalEdit, canReconcile, paintReconciled, historyAuthor, writeHistory, historyError, filingRevision, readSharedPlacements, moveSharedPlacement, readIndexSnapshot, writeIndexSnapshot, acknowledgedSave, requestDiscovery }) {
   const prefix = "arbor.web.draft.rich-v1." + encodeURIComponent(owner) + ".";
   const notes = new Map();
   const handles = new Map();
@@ -90,7 +90,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
       rateLimitTimer = setTimeout(resumeSync, Math.min(2 ** 31 - 1, remaining));
       return;
     }
-    void retryPending().then(() => discover(true)).catch(error => {
+    void retryPending().then(() => requestDiscovery ? requestDiscovery() : discover(true)).catch(error => {
       if (!scheduleRateLimitRetry(error) && current()) notice(error.message);
     });
   }
@@ -226,7 +226,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
     }
   }
 
-  async function refresh() {
+  async function refresh(canContinue) {
     await indexCacheReady;
     check();
     let token = cursor;
@@ -238,6 +238,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
     const atStart = new Map(notes);
     const remoteAtStart = new Map(remote);
     for (;;) {
+      if (canContinue && !canContinue()) return false;
       let page;
       try { page = await store.changes(token); }
       catch (error) {
@@ -265,6 +266,9 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
         updates.set(name, entry.removed ? null : summary(entry, decodeDocument(entry.body)));
       }
       if (!page.more) {
+        const incoming = [...updates].some(([name, entry]) => entry === null ? Boolean(remote.get(name)) :
+          remote.get(name)?.revision !== entry.revision) ||
+          [...titleUpdates].some(([name, entry]) => JSON.stringify(generatedTitles.get(name)) !== JSON.stringify(entry));
         // An acknowledgement may have arrived after this cloud request began.
         // Keep it when the page still describes the older revision.
         for (const [name, entry] of remote) {
@@ -307,7 +311,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
         discoveryReady = true;
         changed();
         await persistIndexSnapshot();
-        return;
+        return incoming;
       }
       if (page.cursor === token || seen.has(page.cursor)) throw new Error("iCloud repeated a rich-note change page.");
       seen.add(page.cursor);
@@ -315,11 +319,12 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
     }
   }
 
-  function discover(quiet = false) {
+  function discover(quiet = false, canContinue) {
     if (!current() || !connected() || Date.now() < retryAt) return;
-    discovery ??= refresh().catch(error => { if (!scheduleRateLimitRetry(error) && current() && !quiet) notice(error.message); })
+    discovery ??= refresh(canContinue)
       .finally(() => { discovery = undefined; });
-    return discovery;
+    if (canContinue) return discovery;
+    return discovery.catch(error => { if (!scheduleRateLimitRetry(error) && current() && !quiet) notice(error.message); });
   }
 
   // Hold one origin-wide writer lease through read, edit and acknowledged save.
@@ -526,6 +531,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
             if (indexEntry) notes.set(indexEntry.recordName, { ...indexEntry, revision: row.revision });
             void deliverHistory();
             remote.set("rich-note-" + id, summary({ ...row, bodyFingerprint: confirmed.bodyFingerprint, modified: confirmed.modified ?? row.modified }, decodeDocument(confirmed.body)));
+            if (confirmed.writtenHere) acknowledgedSave?.();
           }
         }
         function sync() {
@@ -541,12 +547,12 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
         let pulling;
         const clean = () => current() && !closing && connected() && !row.sending &&
           Boolean(row.revision) && row.draft === row.base;
-        async function pull(canPaint, paint) {
+        async function pull(canPaint, paint, alreadyDiscovered) {
           const opened = row;
           const base = row.revision;
           const eligible = () => clean() && row === opened && row.revision === base && canPaint();
           if (!eligible() || locationFlight) return;
-          await discover(true);
+          if (!alreadyDiscovered) await discover(true);
           if (!eligible() || locationFlight) return;
           const name = "rich-note-" + id;
           const hint = remote.get(name);
@@ -615,6 +621,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
               remote.set(name, summary(row, document));
               remember(row, document);
               changed(name);
+              acknowledgedSave?.();
               return true;
             })();
             try { return await locationFlight; }
@@ -690,12 +697,13 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
             handle.edit(document, kind);
             return document;
           },
-          refresh(canPaint, paint) {
+          refresh(canPaint, paint, alreadyDiscovered = false) {
             if (deferredMerge && canPaint()) return sync();
             if (!clean()) return;
-            pulling ??= pull(canPaint, paint).finally(() => { pulling = undefined; });
+            pulling ??= pull(canPaint, paint, alreadyDiscovered).finally(() => { pulling = undefined; });
             return pulling;
           },
+          saving: () => Boolean(flight || locationFlight),
           markdown() { return portableMarkdown(encoder.encode(row.draft)); },
           sync,
           isClosing: () => closing,
@@ -771,6 +779,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
     connect(authenticatedStore) { check(); store = authenticatedStore; },
     notes, current, prefix, loadIndex, discover, editableDocument, remapTextSelection,
     get discoveryReady() { return discoveryReady && !discovery; },
+    get saving() { return [...handles.values()].some(handle => handle.saving()); },
     retry: retryPending
   };
 }

@@ -1,6 +1,10 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.35";
+export const WEB_VERSION = "0.1.36";
 export const releaseNotes = [
+  {
+    version: "0.1.36", date: "2026-12-08",
+    Fixed: ["Arbor checks iCloud less often while the Web app is idle and pauses background checks in hidden tabs. Checks pick up when you return or after your edits save."],
+  },
   {
     version: "0.1.35", date: "2026-12-07",
     Fixed: ["Background iCloud retries stay quiet while you type."],
@@ -184,6 +188,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.36": { title: "Fewer background iCloud checks" },
   "0.1.35": { title: "Quieter iCloud retries" },
   "0.1.34": { title: "Steadier iCloud saves while typing" },
   "0.1.33": { title: "Full color for synced titles" },

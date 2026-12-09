@@ -31,7 +31,8 @@ function rotatedWebAuthToken(response) {
 
 const rateLimitCodes = new Set(["THROTTLED", "REQUEST_RATE_LIMITED", "TRY_AGAIN_LATER", "ZONE_BUSY"]);
 export function cloudKitRetryDelay(error, fallback = 2000) {
-  if (![error?.httpStatus, error?.status, error?.statusCode].includes(429) &&
+  const statuses = [error?.httpStatus, error?.status, error?.statusCode];
+  if (!statuses.includes(429) && !(statuses.includes(503) && Number.isFinite(error?.retryAfter)) &&
       ![error?.code, error?.serverErrorCode, error?.errorCode].some(code => rateLimitCodes.has(code))) return null;
   return Number.isFinite(error.retryAfter) && error.retryAfter >= 0 ? Math.max(250, error.retryAfter * 1000) : fallback;
 }

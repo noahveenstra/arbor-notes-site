@@ -4,6 +4,8 @@ import { cloudKitRetryDelay } from "./cloudkit-encrypted-web-services.mjs";
 // CloudKit can ask for a five-minute backoff. Keep the exact new-note
 // receipt eligible long enough to honor it without reopening old notes.
 const filingLifetimeMs = 10 * 60 * 1000;
+const initialReadinessDelayMs = 2000;
+const maxReadinessDelayMs = 30_000;
 const element = id => document.getElementById(id);
 const button = (label, action) => {
   const button = document.createElement("button");
@@ -62,7 +64,10 @@ export function filingControls({ contextFor, enabled, verifyEnabled, active, coo
     // Never scan the library for old receipts to resume automatically.
     if (pending.size >= 12 && !pending.has(handle.id)) return;
     const now = Date.now();
-    pending.set(handle.id, { handle, moveId: crypto.randomUUID(), due: now + 2500, expires: now + filingLifetimeMs, attempts: 0 });
+    pending.set(handle.id, {
+      handle, moveId: crypto.randomUUID(), due: now + 2500, expires: now + filingLifetimeMs,
+      readinessDelay: initialReadinessDelayMs
+    });
     schedule();
   }
 
@@ -79,17 +84,21 @@ export function filingControls({ contextFor, enabled, verifyEnabled, active, coo
     const { handle, expires } = job;
     const queued = () => pending.get(handle.id) === job;
     const current = () => queued() && Date.now() < expires;
-    let retryDelay = null, attempted = false;
+    let retryDelay = null;
+    function deferReadiness(delay = job.readinessDelay) {
+      retryDelay = delay;
+      job.readinessDelay = Math.min(job.readinessDelay * 2, maxReadinessDelayMs);
+    }
     running = true;
     try {
       if (!current()) return;
       const delay = cooldown();
       if (delay > 0) { retryDelay = delay; return; }
-      attempted = true;
-      if (!await verifyEnabled()) { retryDelay = 2000; return; }
+      if (!await verifyEnabled()) { deferReadiness(); return; }
       if (!current()) return;
       const context = await contextFor();
-      if (!context || !current()) { retryDelay = 2000; return; }
+      if (!current()) return;
+      if (!context) { deferReadiness(); return; }
       // Save/reopen through the note's own lease. A closing handle no longer
       // has a readable receipt, and a reused record must never create one.
       const receipt = await context.richLibrary.withFilingHandle(handle.id, async currentHandle => {
@@ -97,12 +106,12 @@ export function filingControls({ contextFor, enabled, verifyEnabled, active, coo
         await currentHandle.sync();
         return currentHandle.filingReceipt();
       });
-      if (!receipt) { retryDelay = 2000; return; }
       if (!current()) return;
+      if (!receipt) { deferReadiness(); return; }
       const [plan] = await proposeFilings(context, [receipt]);
       if (!plan || !current()) return;
       const move = await applyFiling(plan, () => current() && enabled(), verifyEnabled, job.moveId);
-      if (!move && current() && cooldown() > 0) retryDelay = 2000;
+      if (!move && current() && cooldown() > 0) deferReadiness();
       if (move && context.current()) {
         finished.add(handle);
         if (active() === handle) showMove(editor, move, true);
@@ -111,13 +120,14 @@ export function filingControls({ contextFor, enabled, verifyEnabled, active, coo
     } catch (error) {
       // A throttled read leaves an acknowledged note safe to retry. A stale
       // receipt or incomplete library never authorizes a metadata write.
-      retryDelay = cloudKitRetryDelay(error) ?? (error?.code === "FILING_SNAPSHOT_CHANGED" ? 2000 : null);
+      const cloudDelay = cloudKitRetryDelay(error, job.readinessDelay);
+      if (cloudDelay !== null) deferReadiness(cloudDelay);
+      else if (["FILING_SNAPSHOT_CHANGED", "FILING_SNAPSHOT_NOT_READY"].includes(error?.code)) deferReadiness();
     } finally {
       if (queued()) {
-        const next = retryDelay === null ? expires : Date.now() + Math.max(retryDelay, cooldown());
-        if (attempted) job.attempts++;
-        if (next < expires && job.attempts < 4) job.due = next;
-        else pending.delete(handle.id);
+        const now = Date.now();
+        if (retryDelay === null || now >= expires) pending.delete(handle.id);
+        else job.due = Math.min(expires, now + Math.max(retryDelay, cooldown()));
       }
       running = false;
       schedule();

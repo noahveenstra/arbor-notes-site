@@ -10,6 +10,10 @@ import { verifiedOrganization } from "./organization-features.mjs";
 // snapshot changes; do not replay both CloudKit zones for each new note.
 const localSnapshots = new WeakMap();
 
+function snapshotNotReady() {
+  return Object.assign(new Error("The synced note snapshot is not ready yet."), { code: "FILING_SNAPSHOT_NOT_READY" });
+}
+
 export function localFilingReceipts(storage, accountId, journalPrefix) {
   const receipts = [];
   for (let i = 0; i < storage.length; i++) {
@@ -37,7 +41,8 @@ export async function proposeFilings(context, receipts) {
       localSnapshot = await context.localFilingSnapshot();
       // If the app has not finished its normal sync yet, defer filing. Do not
       // start a second full-library CloudKit scan to compensate for that.
-      if (!localSnapshot || !context.current()) return null;
+      if (!context.current()) return null;
+      if (!localSnapshot) throw snapshotNotReady();
     }
     return filingSnapshot({ ...context, ...options, localSnapshot });
   }
@@ -48,7 +53,10 @@ export async function proposeFilings(context, receipts) {
   if (!cached || cached.version !== version || imports.length) {
     const library = await snapshotFor({ noteIds: new Set(imports.map(r=>r.noteId)),
       importIds: new Set(imports.map(receipt => receipt.noteId)) });
-    if (!library) return [];
+    if (!library) {
+      if (!context.current()) return [];
+      throw snapshotNotReady();
+    }
     cached = { version, library };
     if (version && !imports.length) localSnapshots.set(context, cached);
   }
@@ -95,7 +103,10 @@ export async function proposeFilings(context, receipts) {
     const source = library.sources.get(receipt.noteId);
     if (!source || !filingReceiptCurrent(receipt, { accountId: context.accountId, noteId: source.projection.id,
         revision: source.projection.revision, folder: source.folderId, archived: false, writable: true })) continue;
-    const match = profiles ? adaptiveMatch(library, source.projection, profiles) : matchExistingFolder({...library, note:source.projection});
+    if (!context.current() || !context.receiptCurrent(receipt)) continue;
+    const coldStartEligible = receipt.origin === "capture" || receipt.origin === "authored";
+    const match = profiles ? adaptiveMatch(library, source.projection, profiles, { coldStartEligible }) :
+      matchExistingFolder({...library, note:source.projection});
     const folder = library.folders.find(folder => folder.id === match.folderId);
     if (match.status === "matched" && folder) moves.push({ receipt, folder, source, library, context,
       title: context.titleFor?.(receipt.noteId) || source.projection.title || source.projection.body.split("\n")[0].slice(0, 120) });

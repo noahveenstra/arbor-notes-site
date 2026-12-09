@@ -1,4 +1,130 @@
 import { matchExistingFolder, subjectTerms } from "./folder-matcher.mjs";
+import { topical } from "./organization-features.mjs";
+
+const genericFolderWords = new Set(["admin", "archive", "archives", "document", "documents", "file", "files", "folder", "general", "home", "idea", "ideas", "important", "inbox", "life", "misc", "miscellaneous", "note", "notes", "other", "personal", "project", "projects", "task", "tasks", "todo", "unfiled", "work"]);
+const genericDocumentStructureTerms = new Set(["appendix", "chapter", "content", "contents", "document", "draft", "heading", "introduction", "outline", "overview", "page", "paragraph", "part", "preface", "section", "summary", "table", "text", "title"]);
+const neutralIntroductionTerms = new Set(["brief", "quick", "remind", "reminder", "short"]);
+const uncertainColdStart = /\b(?:maybe|perhaps|possibly|unsure|uncertain|uncertainty|undecided|not sure|not certain|either|versus|vs\.?|could be|might be|may be|instead|rather than|unrelated|not about|not for|torn between|whether)\b/iu;
+
+function labelWords(value) {
+  return typeof value === "string" ? value.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) || [] : [];
+}
+
+function hasDistinctiveLabel(words) {
+  return subjectTerms(words.join(" ")).some(term => topical(term) && !genericFolderWords.has(term));
+}
+
+function hasWordSequence(words, sequence, start = 0) {
+  return sequence.length > 0 && sequence.every((word, index) => words[start + index] === word);
+}
+
+function startsAuthoredSentence(text, index) {
+  const prefix = text.slice(0, index);
+  return /(?:^|\n)[\t ]*(?:(?:[-*+]\s+)|(?:#{1,6}\s+)|(?:>\s*))?$/u.test(prefix) ||
+    /[.!?]["'”’)}\]]*\s+["'“‘(\[]*$/u.test(prefix);
+}
+
+function authoredWords(text) {
+  const words = [...text.matchAll(/[\p{L}\p{N}]+/gu)];
+  return { words, normalized: words.map(word => word[0].normalize("NFKC").toLowerCase()) };
+}
+
+function labelOccurrences(text, { words, normalized }, sequence, leadingOnly = false) {
+  const matches = [];
+  for (let start = 0; start <= words.length - sequence.length; start++) {
+    if (!hasWordSequence(normalized, sequence, start) ||
+        (leadingOnly && !startsAuthoredSentence(text, words[start].index))) continue;
+    const last = words[start + sequence.length - 1];
+    const sameCue = words.slice(start + 1, start + sequence.length).every((word, offset) => {
+      const before = words[start + offset];
+      return /^[\t /\\>–—-]*$/u.test(text.slice(before.index + before[0].length, word.index));
+    });
+    if (!sameCue) continue;
+    matches.push({ start: words[start].index, end: last.index + last[0].length });
+  }
+  return matches;
+}
+
+function sentenceEnd(text, start) {
+  const rest = text.slice(start);
+  const boundary = /[.!?](?:["'”’)}\]]*)(?=\s|$)|\r?\n/u.exec(rest);
+  return boundary ? start + boundary.index : text.length;
+}
+
+function termsAfterLabel(opening, label) {
+  const { end } = label.occurrence;
+  // An entire heading can be the label. The first sentence directly below
+  // it describes that heading. A weak inline cue still ends at its sentence.
+  const headingBreak = /^[\t ]*[:.—–-]?[\t ]*\r?\n[\t ]*/u.exec(opening.slice(end));
+  const start = headingBreak ? end + headingBreak[0].length : end;
+  const labelSubjects = new Set(subjectTerms(label.words.join(" ")));
+  return subjectTerms(opening.slice(start, sentenceEnd(opening, start)))
+    .filter(term => !genericDocumentStructureTerms.has(term) && !labelSubjects.has(term));
+}
+
+function coldStartMatch(library, note, profiles, ordinary) {
+  const { rankedCandidates } = ordinary;
+  const abstain = reason => ({ status: "abstain", folderId: null, reason, rankedCandidates });
+  // A caller may carry an old creation receipt alongside a newer projection.
+  // Explicit placement or access metadata can only veto cold start.
+  if (note.shared === true || note.archived === true || note.private === false || note.writable === false ||
+      note.folderId || note.folderID || (typeof note.folderPath === "string" && note.folderPath.trim())) {
+    return abstain("cold-start-ineligible-note");
+  }
+  const body = note.body;
+  if (typeof body !== "string" || uncertainColdStart.test(body)) return abstain("cold-start-uncertain-context");
+  if (!Array.isArray(library.folders)) return abstain("cold-start-no-unique-folder-label");
+
+  const names = new Map(), paths = new Map();
+  const folderLabels = library.folders.map(folder => {
+    const name = labelWords(folder.name || folder.path?.split("/").pop());
+    const path = labelWords(folder.path);
+    if (name.length) names.set(name.join(" "), (names.get(name.join(" ")) || 0) + 1);
+    if (path.length) paths.set(path.join(" "), (paths.get(path.join(" ")) || 0) + 1);
+    return { folder, name, path };
+  });
+
+  const labels = folderLabels.flatMap(({ folder, name, path }) => [
+    { folder, words: name, unique: names.get(name.join(" ")) === 1 },
+    { folder, words: path, unique: paths.get(path.join(" ")) === 1 },
+  ].filter(label => hasDistinctiveLabel(label.words)));
+
+  // The label can lead a later sentence in the opening paragraph, but it must
+  // introduce its sentence so unrelated earlier prose cannot supply context.
+  const opening = body.split(/\r?\n[\t ]*\r?\n/u, 1)[0];
+  const openingWords = authoredWords(opening);
+  const leading = labels.filter(label => label.unique).flatMap(label => labelOccurrences(opening, openingWords, label.words, true)
+    .filter(occurrence => subjectTerms(opening.slice(0, occurrence.start))
+      .every(term => neutralIntroductionTerms.has(term)))
+    .map(occurrence => ({ ...label, occurrence })));
+  if (!leading.length) return abstain("cold-start-no-unique-folder-label");
+  const longest = Math.max(...leading.map(label => label.words.length));
+  const owners = new Map(leading.filter(label => label.words.length === longest).map(label => [label.folder.id, label.folder]));
+  if (owners.size !== 1) return abstain("cold-start-ambiguous-folder-label");
+  const folder = [...owners.values()][0];
+
+  // Only an empty confirmed profile may use this route. Unconfirmed placements
+  // remain non-evidence; a confirmed example keeps the ordinary threshold.
+  const profile = profiles?.folders?.get(folder.id);
+  if (!profile || !Array.isArray(profile.members)) return abstain("cold-start-profile-unavailable");
+  if (profile.members.length || (profiles.evidence || []).some(entry => entry.folderId === folder.id)) return ordinary;
+
+  const selectedLabels = leading.filter(label => label.folder.id === folder.id && label.words.length === longest);
+  const bodyWords = authoredWords(body);
+  // A parent or duplicate leaf inside the selected full path isn't another
+  // mention. The same name appearing separately is evidence of ambiguity.
+  if (labels.some(label => label.folder.id !== folder.id &&
+      labelOccurrences(body, bodyWords, label.words).some(mention => !selectedLabels.some(({ occurrence }) =>
+        mention.start >= occurrence.start && mention.end <= occurrence.end)))) {
+    return abstain("cold-start-competing-folders");
+  }
+
+  // Count distinct topical terms only in the cue's own sentence. Structural
+  // document words and vocabulary from adjacent sentences are not evidence.
+  if (!selectedLabels.some(label => termsAfterLabel(opening, label).length >= 2)) return abstain("cold-start-insufficient-context");
+
+  return { status: "matched", folderId: folder.id, reason: "cold-start-unique-folder-label", rankedCandidates };
+}
 
 export function filingFeedback(storage, accountId) {
   const prefix = "arbor.web.filing-feedback.v1." + encodeURIComponent(accountId) + ".";
@@ -57,12 +183,18 @@ export function folderProfiles(library, feedback, cache = new Map()) {
   return { folders, evidence:entries, feedback:feedback.filter(f=>f.accountId === account) };
 }
 
-export function adaptiveMatch(library, note, profiles) {
+// coldStartEligible is a caller assertion backed by a current, acknowledged
+// new-private-note receipt. Existing and imported notes must leave it unset.
+export function adaptiveMatch(library, note, profiles, options = {}) {
   const input = { ...library, evidence:profiles.evidence, note };
-  const result = matchExistingFolder(input);
-  if (result.status !== "matched") return result;
+  let result = matchExistingFolder(input);
+  if (result.status !== "matched") {
+    if (options?.coldStartEligible !== true || result.reason !== "weak-local-evidence") return result;
+    result = coldStartMatch(library, note, profiles, result);
+    if (result.status !== "matched") return result;
+  }
   const terms = new Set(note.organization?.subjects || subjectTerms(note.title + " " + note.body));
-  const veto = profiles.feedback.some(f => f.folderId === result.folderId && f.disposition === "undo" &&
+  const veto = (profiles.feedback || []).some(f => f.folderId === result.folderId && f.disposition === "undo" &&
     f.terms.filter(t => terms.has(t)).length >= 2);
   return veto ? {status:"abstain",folderId:null,reason:"previously-corrected",rankedCandidates:result.rankedCandidates} : result;
 }

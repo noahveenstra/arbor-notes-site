@@ -35,3 +35,19 @@ export function isLibraryRecord(record, nativeSchema) {
 export function isNoteOrFolderRecord(record) {
   return isLibraryRecord(record, null);
 }
+
+export function splitRecordZoneChanges(page) {
+  const entries = new Map();
+  for (const record of page.records || []) {
+    if (record?.recordName) entries.set(record.recordName, record);
+  }
+  for (const record of page.deletedRecords || []) {
+    if (record?.recordName) entries.set(record.recordName, { deleted: true });
+  }
+  const records = [], deletedNames = [];
+  for (const [name, record] of entries) {
+    if (record.deleted === true) deletedNames.push(name);
+    else records.push(record);
+  }
+  return { records, deletedNames };
+}

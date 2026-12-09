@@ -1,6 +1,10 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.37";
+export const WEB_VERSION = "0.1.38";
 export const releaseNotes = [
+  {
+    version: "0.1.38", date: "2026-12-08",
+    Fixed: ["Folders deleted on another device disappear from the Web sidebar, including folders left behind in a browser’s saved library."],
+  },
   {
     version: "0.1.37", date: "2026-12-08",
     Fixed: [
@@ -196,6 +200,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.38": { title: "Synced folder removals" },
   "0.1.37": { title: "Resume iCloud note sync" },
   "0.1.36": { title: "Fewer background iCloud checks" },
   "0.1.35": { title: "Quieter iCloud retries" },

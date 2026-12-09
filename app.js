@@ -261,6 +261,7 @@
     shortcutSyncError: null,
     shortcutRecordingId: "",
     syncToken: null,
+    folderCacheVerified: true,
     syncBaselines: new Map(),
     pendingRemoteRecords: new Map(),
     cacheDBPromise: null,
@@ -786,6 +787,7 @@
     state.folders = [];
     refreshLexicalIndex();
     state.syncToken = null;
+    state.folderCacheVerified = true;
     state.editQueue = [];
     state.editsStartedHere.clear();
     state.recoveredEditNames.clear();
@@ -966,6 +968,8 @@
             state.dictionaryPending = Array.isArray(cached.dictionaryPending) ? cached.dictionaryPending : [];
           }
           state.nativeSchema = config.schemaMode === "web" ? false : cached.nativeSchema !== false;
+          state.folderCacheVerified = state.nativeSchema || cached.folderCacheVerified === true ||
+            !cached.records.some(record => record.recordType === "ArborFolder");
           if (config.schemaMode === "web" && cached.nativeSchema !== false) {
             state.nativeZoneID = null;
             state.nativeZoneExists = false;
@@ -1034,6 +1038,7 @@
         }
         tx.objectStore("libraries").put({
           key: key, nativeZoneID: state.nativeZoneID, nativeSchema: state.nativeSchema, syncToken: state.syncToken,
+          folderCacheVerified: state.folderCacheVerified,
           records: records, previews: previews, dictionaryEntries: state.dictionaryEntries,
           prepareInitialNotes: state.prepareInitialNotes,
           dictionaryPending: state.dictionaryPending, updatedAt: Date.now()
@@ -3823,6 +3828,7 @@
       if (path) byPath.set(path, { record: record, path: path, uuid: fieldValue(record, "folderUUID") || "" });
     });
     state.notes.forEach(function (note) {
+      if (noteIsArchived(note)) return;
       const directory = relativeFolder(note.path);
       if (!directory) return;
       const parts = directory.split("/");
@@ -12370,6 +12376,60 @@
     }
   }
 
+  function removeLibraryRecord(name) {
+    state.records.delete(name);
+    state.bodyCache.delete(name);
+    state.previewCache.delete(name);
+    state.warmPreviewBodies.delete(name);
+    state.previewLoadErrors.delete(name);
+    state.previewCacheRevision.delete(name);
+    state.previewStaleNames.delete(name);
+    state.previewRetryBlocks.delete(name);
+  }
+
+  // Previous builds could advance the normal cursor without applying a folder
+  // deletion. Check only the folder roster once for each older library cache.
+  async function reconcileCachedFolders(session, canContinue) {
+    if (state.folderCacheVerified || !state.nativeZoneExists || !canContinue()) return;
+    const database = state.database, zoneID = state.nativeZoneID;
+    const current = () => accountSessionCurrent(session) && database === state.database &&
+      zoneID === state.nativeZoneID && canContinue();
+    const cached = [...state.records.values()].filter(record => record.recordType === "ArborFolder");
+    if (cached.length) {
+      const present = new Set(), seen = new Set();
+      let cursor;
+      for (;;) {
+        if (!current()) return;
+        const response = assertResponse(await database.fetchRecordZoneChanges({ zoneID, desiredRecordTypes: ["ArborFolder"],
+          desiredKeys: ["folderUUID", "relativePath"], ...(cursor ? { syncToken: cursor } : {}) }));
+        if (!current()) return;
+        const page = response.zones?.find(entry => entry.zoneID?.zoneName === zoneID.zoneName);
+        if (page?.serverErrorCode) throw page;
+        if (!Array.isArray(page?.records) || !page.syncToken || (page.moreComing && seen.has(page.syncToken)) ||
+            page.records.some(record => !record?.recordName || (!record.deleted && !record.recordType && !record.serverErrorCode))) {
+          throw new Error("iCloud did not return a complete folder list.");
+        }
+        const changes = cloudKitWebZone.splitRecordZoneChanges(page);
+        for (const record of changes.records) {
+          if (record.serverErrorCode) throw record;
+          if (record.recordType === "ArborFolder") present.add(record.recordName);
+        }
+        for (const name of changes.deletedNames) present.delete(name);
+        if (!page.moreComing) break;
+        cursor = page.syncToken;
+        seen.add(cursor);
+      }
+      const missing = cached.filter(record => !present.has(record.recordName) && state.records.get(record.recordName) === record);
+      for (const record of missing) removeLibraryRecord(record.recordName);
+      if (missing.length) {
+        syncDerivedCollections();
+        renderAll();
+      }
+    }
+    state.folderCacheVerified = true;
+    scheduleLibraryCacheWrite();
+  }
+
   async function loadZoneRecords(session) {
     if (!accountSessionCurrent(session)) return;
     state.loadingRecords = true; state.libraryLoadSlow = false; state.libraryLoadSlowMessage = ""; state.loadRecordsErrorMessage = ""; state.libraryLoadOperation = ""; renderNotes();
@@ -12416,16 +12476,12 @@
           return id.zoneName === state.nativeZoneID.zoneName;
         }) || zones[0];
         if (!changes) break;
-        (changes.records || []).forEach(function (record) {
+        const { records, deletedNames } = cloudKitWebZone.splitRecordZoneChanges(changes);
+        records.forEach(function (record) {
           applyLibraryRecord(record);
         });
-        (changes.deletedRecords || []).forEach(function (record) {
-          if (noteMetadata.isPermanentlyDeletedNote(state.records.get(record.recordName))) return;
-          state.records.delete(record.recordName); state.bodyCache.delete(record.recordName);
-          state.previewCache.delete(record.recordName); state.previewLoadErrors.delete(record.recordName);
-          state.warmPreviewBodies.delete(record.recordName);
-          state.previewCacheRevision.delete(record.recordName); state.previewStaleNames.delete(record.recordName);
-          state.previewRetryBlocks.delete(record.recordName);
+        deletedNames.forEach(function (name) {
+          if (!noteMetadata.isPermanentlyDeletedNote(state.records.get(name))) removeLibraryRecord(name);
         });
         token = changes.syncToken || token; state.syncToken = token;
         syncDerivedCollections();
@@ -12553,7 +12609,8 @@
         }
         if (!accountSessionCurrent(session)) return;
         if (!changes) break;
-        (changes.records || []).forEach(function (record) {
+        const page = cloudKitWebZone.splitRecordZoneChanges(changes);
+        page.records.forEach(function (record) {
           if (!cloudKitWebZone.isLibraryRecord(record, nativeSchema)) return;
           deletedNames.delete(record.recordName);
           const previous = state.records.get(record.recordName);
@@ -12577,8 +12634,7 @@
           } else cachedMetadataChanges.delete(record.recordName);
           applyLibraryRecord(record);
         });
-        (changes.deletedRecords || []).forEach(function (record) {
-          const recordName = record.recordName;
+        page.deletedNames.forEach(function (recordName) {
           const previous = state.records.get(recordName);
           if (!previous || noteMetadata.isPermanentlyDeletedNote(previous) || state.pendingRemoteRecords.get(recordName) === null) return;
           changedNames.delete(recordName);
@@ -12588,14 +12644,7 @@
             state.pendingRemoteRecords.set(recordName, null);
             return;
           }
-          state.records.delete(recordName);
-          state.bodyCache.delete(recordName);
-          state.previewCache.delete(recordName);
-          state.warmPreviewBodies.delete(recordName);
-          state.previewLoadErrors.delete(recordName);
-          state.previewCacheRevision.delete(recordName);
-          state.previewStaleNames.delete(recordName);
-          state.previewRetryBlocks.delete(recordName);
+          removeLibraryRecord(recordName);
         });
         more = Boolean(changes.moreComing);
         if (more && (!changes.syncToken || changes.syncToken === token || seen.has(changes.syncToken))) {
@@ -12703,6 +12752,7 @@
         "arbor.web.note-poll." + state.connectionUserID, { ifAvailable: true }, lock => lock && work()) : work(),
       async poll(canContinue) {
         const metadataChanged = await refreshZoneRecords(session, canContinue);
+        await reconcileCachedFolders(session, canContinue);
         if (!canContinue()) return metadataChanged;
         const library = richLibrary;
         const richChanged = library?.current() && await library.discover(true, canContinue);

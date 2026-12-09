@@ -88,6 +88,27 @@ export async function readVerifiedOriginal({ data, asset }, signal, check, fetch
   return new File([blob], data.name, { type: data.type });
 }
 
+// CloudKit Web Services records/modify accepts only this asset dictionary.
+// downloadURL is returned when a record is fetched and is rejected on write.
+// The private and shared databases also require the wrapping key and its checksum.
+// Sending any other key, or omitting a required one, is a BAD_REQUEST.
+const writableAssetKeys = ["wrappingKey", "fileChecksum", "receipt", "referenceChecksum"];
+
+export function attachmentAssetValue(upload, byteCount) {
+  if (!upload || typeof upload !== "object" || Array.isArray(upload) ||
+      !Number.isSafeInteger(byteCount) || byteCount < 0 || upload.size !== byteCount) {
+    throw new Error("The attachment upload is incomplete.");
+  }
+  const value = {};
+  for (const key of writableAssetKeys) {
+    const part = upload[key];
+    if (typeof part !== "string" || !part) throw new Error("The attachment upload is incomplete.");
+    value[key] = part;
+  }
+  value.size = byteCount;
+  return value;
+}
+
 export async function uploadOriginal(client, zoneID, name, file, check) {
   const response = await client.requestAssetUploads([{ recordName: name, recordType, fieldName: "asset" }], zoneID);
   const token = response.tokens?.[0];
@@ -97,8 +118,7 @@ export async function uploadOriginal(client, zoneID, name, file, check) {
       (token.recordName != null && token.recordName !== name) ||
       (token.fieldName != null && token.fieldName !== "asset")) throw new Error("Unexpected attachment upload token.");
   check();
-  const asset = await client.uploadAssetData(cloudKitAssetURL(token.url).href, file);
-  if (!asset.receipt || asset.size !== file.size) throw new Error("The attachment upload is incomplete.");
+  const asset = attachmentAssetValue(await client.uploadAssetData(cloudKitAssetURL(token.url).href, file), file.size);
   check();
   return asset;
 }

@@ -1,5 +1,5 @@
 import { viewingZoneName } from "../cloudkit-share-reader.mjs";
-import { readVerifiedOriginal, recordType, uploadOriginal, uuid } from "./cloud.mjs";
+import { attachmentAssetField, readVerifiedOriginal, recordType, uploadOriginal, uuid } from "./cloud.mjs";
 
 function copyName(snapshot, id) {
   if (!uuid.test(id)) throw new Error("Invalid published file identity.");
@@ -16,7 +16,7 @@ export async function copyPublishedFiles({ client, zoneID, snapshot, publication
     check();
     const asset = await uploadOriginal(client, zoneID, name, file, check);
     const record = { recordType, recordName: name, parent: { recordName: snapshot },
-      fields: { asset: { type: "ASSET", value: asset } } };
+      fields: { asset: attachmentAssetField(asset) } };
     const result = await client.modifyRecords([{ operationType: "create", record }], zoneID, true);
     check();
     if (result.records?.[0]?.recordName !== name || result.records[0].serverErrorCode) throw new Error("Couldn’t prepare a published file.");

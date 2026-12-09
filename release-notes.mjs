@@ -1,6 +1,10 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.40";
+export const WEB_VERSION = "0.1.41";
 export const releaseNotes = [
+  {
+    version: "0.1.41", date: "2026-12-09",
+    Fixed: ["Saving an attachment sends iCloud the asset identifier it expects, and keeps the file description in an encrypted field."],
+  },
   {
     version: "0.1.40", date: "2026-12-09",
     Fixed: ["When iCloud rejects an attachment, the row shows iCloud’s error code and the reason iCloud sent."],
@@ -208,6 +212,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.41": { title: "Attachment record fields" },
   "0.1.40": { title: "iCloud’s attachment error" },
   "0.1.39": { title: "Documented attachment receipts" },
   "0.1.38": { title: "Synced folder removals" },

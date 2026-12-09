@@ -1,7 +1,5 @@
 import { displayName, originalDigest } from "./original.mjs";
-import { uploadOriginal, recordType, uuid } from "./cloud.mjs";
-
-const metadata = value => ({ type: "STRING", isEncrypted: true, value: JSON.stringify(value) });
+import { attachmentAssetField, attachmentMetadataField, metadataField, uploadOriginal, recordType, uuid } from "./cloud.mjs";
 
 // Build shared attachment records before the root/checkpoint transaction. Their
 // asset uploads are invisible until the atomic parent records are committed.
@@ -33,7 +31,7 @@ export async function stageSharedAttachmentRecords({ client, zoneID, noteID, att
     const data = { version: 1, id: item.id, note: noteID, name: fileName, type,
       size: item.file.size, digest, anchor, removed: false };
     records.push({ recordType, recordName: name, parent: { recordName: noteID },
-      fields: { metadata: metadata(data), asset: { type: "ASSET", value: asset } } });
+      fields: { [metadataField]: attachmentMetadataField(data), asset: attachmentAssetField(asset) } });
   }
   return records;
 }

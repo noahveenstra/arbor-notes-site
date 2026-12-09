@@ -1,3 +1,4 @@
+import { metadataField } from "./attachments/cloud.mjs";
 import {
   cloudKitAssetURL, collaborationZoneName, containerIdentifier, privateShareMembers, readCollaborationCheckpoint, viewingZoneName,
 } from "./cloudkit-share-reader.mjs";
@@ -212,7 +213,7 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
       return !saved || saved.serverErrorCode;
     });
     if (failedFile) {
-      const name = JSON.parse(failedFile.fields.metadata.value).name;
+      const name = JSON.parse(failedFile.fields[metadataField].value).name;
       throw new Error("iCloud couldn’t add “" + name + "” to the shared note. No shared note was created.");
     }
     if (response.records?.length !== (previous ? 3 : 2) + sharedAttachmentRecords.length || !root || root.serverErrorCode || !child || child.serverErrorCode) {

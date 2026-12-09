@@ -1,6 +1,6 @@
 import { ArborShareAccessError, collaborationZoneName, containerIdentifier } from "../cloudkit-share-reader.mjs";
 import { displayName, originalDigest } from "./original.mjs";
-import { readVerifiedOriginal, uploadOriginal, recordType, uuid } from "./cloud.mjs";
+import { attachmentAssetField, attachmentMetadataField, metadataField, readVerifiedOriginal, uploadOriginal, recordType, uuid } from "./cloud.mjs";
 
 // Each file is a direct child of its invitation's root. The original and its
 // encrypted presentation metadata travel together, independently of text edits.
@@ -33,16 +33,15 @@ export function sharedAttachments({ client, share, account, current, verifyAcces
         (record.zoneID.zoneName !== zoneID.zoneName || (record.zoneID.ownerRecordName && record.zoneID.ownerRecordName !== zoneID.ownerRecordName)))) {
       throw new Error("Unexpected shared attachment.");
     }
-    const data = JSON.parse(record.fields?.metadata?.value || "null");
+    const data = JSON.parse(record.fields?.[metadataField]?.value || "null");
     if (data?.version !== 1 || data.note !== noteID || data.id !== id || typeof data.name !== "string" ||
         typeof data.type !== "string" || !Number.isSafeInteger(data.size) || data.size < 0 ||
         !/^[a-f0-9]{64}$/u.test(data.digest) || typeof data.removed !== "boolean") throw new Error("Incomplete shared attachment.");
     return { id, data, asset: record.fields?.asset?.value, tag: record.recordChangeTag,
       uploader: record.created?.userRecordName, modifiedBy: record.modified?.userRecordName };
   }
-  const metadata = data => ({ type: "STRING", isEncrypted: true, value: JSON.stringify(data) });
   async function lookup(id, withAsset = false) {
-    const record = await client.lookupRecord(nameFor(id), withAsset ? ["metadata", "asset"] : ["metadata"], zoneID);
+    const record = await client.lookupRecord(nameFor(id), withAsset ? [metadataField, "asset"] : [metadataField], zoneID);
     check();
     return unpack(record, id);
   }
@@ -74,7 +73,7 @@ export function sharedAttachments({ client, share, account, current, verifyAcces
         const asset = await uploadOriginal(client, zoneID, name, file, check);
         await authorize(true);
         const record = { recordType, recordName: name, parent: { recordName: noteID },
-          fields: { metadata: metadata(data), asset: { type: "ASSET", value: asset } } };
+          fields: { [metadataField]: attachmentMetadataField(data), asset: attachmentAssetField(asset) } };
         // If the response is lost, Retry uses the same ID and verifies the committed record.
         const result = await client.modifyRecords([{ operationType: "create", record }], zoneID, true);
         check();
@@ -94,7 +93,7 @@ export function sharedAttachments({ client, share, account, current, verifyAcces
       await authorize(true);
       const data = { ...row.data, removed };
       await client.updateMetadataRecord({ operationType: "update", record: { recordName: nameFor(id), recordType,
-        recordChangeTag: tag, fields: { metadata: metadata(data) } } }, zoneID);
+        recordChangeTag: tag, fields: { [metadataField]: attachmentMetadataField(data) } } }, zoneID);
       check();
       return lookup(id);
     },
@@ -117,7 +116,7 @@ export function sharedAttachments({ client, share, account, current, verifyAcces
         else if (record.recordType === recordType && (!record.parent || record.parent.recordName === noteID)) names.add(record.recordName);
       }
       if (names.size) {
-        const response = await client.lookupRecords([...names], zoneID, ["metadata"]);
+        const response = await client.lookupRecords([...names], zoneID, [metadataField]);
         check();
         const records = new Map((response.records || []).map(record => [record.recordName, record]));
         for (const name of names) {

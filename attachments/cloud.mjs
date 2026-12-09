@@ -5,7 +5,22 @@ import { originalDigest } from "./original.mjs";
 // check. Shared notes must establish their own participant-authorized transport.
 export const attachmentZone = Object.freeze({ zoneName: "ArborAttachmentOriginals-v1" });
 export const recordType = "ArborAttachmentAssetV1";
+// Production already has a plain String named metadata. That type cannot be
+// changed to an encrypted string, so the description lives in a new field.
+export const metadataField = "metadataJSON";
 export const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
+
+// Same shape as payloadJSON and the other encrypted strings that already sync.
+export function attachmentMetadataField(data) {
+  return { type: "STRING", isEncrypted: true, value: JSON.stringify(data) };
+}
+
+// CloudKit's records/modify type token for an asset dictionary is ASSETID.
+// ASSET is the schema field type. Sending it is rejected as unexpected input.
+// The value keeps every key Apple's private-database asset dictionary requires.
+export function attachmentAssetField(value) {
+  return { type: "ASSETID", value };
+}
 
 export function privateOriginals(client, account, note, current, fetchOriginal = fetch) {
   if (!account || !uuid.test(note)) throw new Error("Invalid private attachment scope.");
@@ -25,7 +40,7 @@ export function privateOriginals(client, account, note, current, fetchOriginal =
         (zone && zone.zoneName !== attachmentZone.zoneName) || (owner && owner !== account && owner !== "_defaultOwner")) {
       throw new Error("The attachment belongs to a different note or account.");
     }
-    const data = JSON.parse(record.fields?.metadata?.value || "null");
+    const data = JSON.parse(record.fields?.[metadataField]?.value || "null");
     const asset = record.fields?.asset?.value;
     if (data?.version !== 1 || data.note !== note || data.id !== id || typeof data.name !== "string" ||
         !Number.isSafeInteger(data.size) || data.size < 0 || !/^[a-f0-9]{64}$/u.test(data.digest) || asset?.size !== data.size) {
@@ -53,7 +68,7 @@ export function privateOriginals(client, account, note, current, fetchOriginal =
     }
     check();
     const asset = await uploadOriginal(client, attachmentZone, name, file, check);
-    const record = { recordName: name, recordType, fields: { metadata: { type: "STRING", isEncrypted: true, value: JSON.stringify(data) }, asset: { type: "ASSET", value: asset } } };
+    const record = { recordName: name, recordType, fields: { [metadataField]: attachmentMetadataField(data), asset: attachmentAssetField(asset) } };
     let failure;
     try {
       const saved = await client.modifyRecords([{ operationType: "create", record }], attachmentZone, true);

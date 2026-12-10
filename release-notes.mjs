@@ -1,6 +1,11 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.51";
+export const WEB_VERSION = "0.1.52";
 export const releaseNotes = [
+  {
+    version: "0.1.52", date: "2026-12-10",
+    Fixed: ["Legacy-note migration now stays visible in Settings. If the signed-in account or iCloud setup does not meet the conversion checks, Arbor explains what is blocking it and shows the account-ID copy control."],
+    action: "flagship-migration",
+  },
   {
     version: "0.1.51", date: "2026-12-10",
     Improved: ["Settings → Library now lets the verified owner convert all eligible private legacy notes to Flagship after a read-only scan. Confirmed conversions keep verified originals recoverable in Archive. Notes with conflicts, unsupported content, or unverified attachments stay untouched. iPhone compatibility has not been independently verified; check a converted note on iPhone before continuing with a batch."],
@@ -259,6 +264,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.52": { title: "Show legacy migration setup" },
   "0.1.51": { title: "Convert eligible legacy notes" },
   "0.1.50": { title: "Read-only legacy migration scan" },
   "0.1.49": { title: "Quieter iCloud checks" },

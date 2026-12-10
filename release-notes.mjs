@@ -1,6 +1,10 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.44";
+export const WEB_VERSION = "0.1.45";
 export const releaseNotes = [
+  {
+    version: "0.1.45", date: "2026-12-10",
+    Improved: ["Prepared guarded legacy-note migration support. Production access remains disabled pending owner verification and iPhone compatibility checks."],
+  },
   {
     version: "0.1.44", date: "2026-12-10",
     Fixed: ["A view-only link can be copied from the share dialog, and iCloud sharing errors include the reason iCloud sent."],

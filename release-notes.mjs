@@ -1,6 +1,15 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.53";
+export const WEB_VERSION = "0.1.54";
 export const releaseNotes = [
+  {
+    version: "0.1.54", date: "2026-12-10",
+    Improved: [
+      "The desktop workspace keeps navigation on the page background, with the note list and editor together on one rounded surface.",
+      "Quick capture opens as a writing panel. You can choose a folder before creating the note.",
+      "Opening a note, menus, and buttons move briefly and stay still when Reduce Motion is on.",
+    ],
+    action: "flagship-migration",
+  },
   {
     version: "0.1.53", date: "2026-12-10",
     Improved: ["Convert all legacy notes to Flagship with one button press. Arbor checks the private library and converts notes it can verify in the same run; conflicts, unsupported content, and unverified attachment bytes stay unchanged."],
@@ -269,6 +278,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.54": { title: "Desktop workspace" },
   "0.1.53": { title: "Convert legacy notes in one step" },
   "0.1.52": { title: "Show legacy migration setup" },
   "0.1.51": { title: "Convert eligible legacy notes" },

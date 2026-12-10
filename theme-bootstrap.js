@@ -23,7 +23,7 @@
   if (theme === "system") return;
 
   var dark = theme === "dark" || window.matchMedia("(prefers-color-scheme: dark)").matches;
-  var color = dark ? "#141414" : "#ececec";
+  var color = dark ? "#141414" : "#f4f4f4";
   ["theme-color-light", "theme-color-dark"].forEach(function (id) {
     var meta = document.getElementById(id);
     if (!meta) return;

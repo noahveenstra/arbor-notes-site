@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.apple-cloudkit.com 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://*.icloud-content.com https://api.apple-cloudkit.com https://arbor-icloud-asset-relay.noahveenstra.workers.dev https://feedbackws.apple-cloudkit.com https://feedbackws.icloud.com https://feedbackws.icloud.com.cn; frame-src https://cdn.apple-cloudkit.com/applications/ck-share-ui/current/; worker-src 'self' blob:; media-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
-  <meta id="theme-color-light" name="theme-color" content="#ececec" media="(prefers-color-scheme: light)">
+  <meta id="theme-color-light" name="theme-color" content="#f4f4f4" media="(prefers-color-scheme: light)">
   <meta id="theme-color-dark" name="theme-color" content="#141414" media="(prefers-color-scheme: dark)">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
@@ -19,17 +19,16 @@
   <script src="./theme-bootstrap.js?v=arb-446-scale-baseline-20261204"></script>
   <script src="./rust-search.js?v=arb-125-integrity-20261126-a" defer></script>
   <style>
-    /* First paint matches the notes mockup: canvas #141414, editor card #1c1c1c.
-       Light is the same canvas role, so a light setting does not flash dark. */
+    /* First paint matches the desktop canvas: #141414 dark, #f4f4f4 light. */
     html { color-scheme: light dark; background: #141414; }
     @media (prefers-color-scheme: light) {
-      html:not([data-theme="dark"]) { color-scheme: light; background: #ececec; }
+      html:not([data-theme="dark"]) { color-scheme: light; background: #f4f4f4; }
     }
     @media (prefers-color-scheme: dark) {
       html:not([data-theme="light"]) { color-scheme: dark; background: #141414; }
     }
     html[data-theme="dark"] { color-scheme: dark; background: #141414; }
-    html[data-theme="light"] { color-scheme: light; background: #ececec; }
+    html[data-theme="light"] { color-scheme: light; background: #f4f4f4; }
   </style>
   <link rel="preload" href="./vendor/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./fonts.css?v=arb-271-averia">
@@ -39,6 +38,7 @@
   <link rel="stylesheet" href="./settings.css?v=account-profile-sync-20261207">
   <link rel="stylesheet" href="./pwa.css?v=reliable-update-banner">
   <link rel="stylesheet" href="./shortcuts.css?v=arb-305-recall-toolbar">
+  <link rel="stylesheet" href="./desktop-workspace.css?v=desktop-shell-0.1.54">
   <script src="./cloudkit-config.js?v=arb-215-popup-20261128-b" data-required-global="ARBOR_CLOUDKIT_CONFIG"></script>
   <script type="module" src="./shortcuts.js?v=arb-445-recall-20261204" data-required-global="ArborShortcuts"></script>
   <script src="./markdown.js?v=arb-264-list-spacing" data-required-global="ArborMarkdown" defer></script>
@@ -270,6 +270,7 @@
             <circle class="storage-progress" cx="20" cy="20" r="17" pathLength="100" />
           </svg><span>–</span>
         </div>
+        <img class="sidebar-arbor-mark" src="./icons/canopy-mark.png" alt="" width="35" height="35">
         <button class="settings-link" id="settings-open" type="button" aria-label="Settings" data-shortcut-tooltip data-tooltip-label="Settings" data-tooltip-shortcut-id="settings">
           <span class="settings-avatar" aria-hidden="true">
             <svg id="settings-avatar-fallback" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>
@@ -278,8 +279,9 @@
         </button>
       </div>
     </aside>
-    <div class="pane-resizer sidebar-resizer" id="sidebar-resizer" role="separator" aria-controls="sidebar" aria-description="Use the arrow keys to resize. Double-click or press Enter to reset." aria-orientation="vertical" aria-label="Resize folders sidebar" aria-valuemin="150" aria-valuemax="360" aria-valuenow="195" tabindex="0"></div>
+    <div class="pane-resizer sidebar-resizer" id="sidebar-resizer" role="separator" aria-controls="sidebar" aria-description="Use the arrow keys to resize. Double-click or press Enter to reset." aria-orientation="vertical" aria-label="Resize folders sidebar" aria-valuemin="150" aria-valuemax="360" aria-valuenow="267" tabindex="0"></div>
 
+    <div class="workspace-surface" id="workspace-surface">
     <section class="list-panel" id="list-panel" aria-labelledby="list-heading">
       <header class="list-header">
         <div class="mobile-header">
@@ -335,7 +337,7 @@
       </div>
       <div class="list-message list-empty" id="list-message" role="status" aria-live="polite" hidden><span id="list-message-text"></span><button class="list-message-retry" id="list-message-retry" type="button" hidden>Try again</button></div>
     </section>
-    <div class="pane-resizer list-resizer" id="list-resizer" role="separator" aria-controls="list-panel" aria-description="Use the arrow keys to resize. Double-click or press Enter to reset." aria-orientation="vertical" aria-label="Resize note list" aria-valuemin="240" aria-valuemax="620" aria-valuenow="340" tabindex="0"></div>
+    <div class="pane-resizer list-resizer" id="list-resizer" role="separator" aria-controls="list-panel" aria-description="Use the arrow keys to resize. Double-click or press Enter to reset." aria-orientation="vertical" aria-label="Resize note list" aria-valuemin="240" aria-valuemax="620" aria-valuenow="274" tabindex="0"></div>
 
     <section class="arbors-beta" id="arbors-workspace" aria-label="Arbors workspace" hidden>
       <header class="arbors-beta-header">
@@ -369,7 +371,7 @@
         <div class="editor-empty-stack">
           <h1 class="editor-greeting" id="editor-greeting" hidden></h1>
           <p class="editor-empty-prompt" id="empty-state-copy">What’s on your mind today?</p>
-          <button id="empty-new-note-button" type="button" aria-label="New note" hidden>New Note <span aria-hidden="true">+</span></button>
+          <button id="empty-new-note-button" type="button" aria-label="New note" hidden><span class="empty-new-note-plus" aria-hidden="true"></span>New Note</button>
         </div>
       </div>
 
@@ -506,6 +508,7 @@
         </div>
       </aside>
     </main>
+    </div>
     <div class="note-action-menu" id="note-action-menu" role="dialog" aria-label="Note actions" aria-modal="false" hidden>
       <button id="note-open-button" type="button">Open note</button>
       <label id="folder-action">Move to folder<select id="folder-select" aria-label="Move note to folder"></select></label>
@@ -683,7 +686,27 @@
   </dialog>
 
   <dialog class="quick-dialog capture-dialog" id="capture-dialog" aria-label="Capture a thought">
-    <form class="quick-dialog-bar" id="capture-form"><label class="sr-only" for="capture-input">Capture a thought</label><textarea id="capture-input" rows="1" placeholder="Capture a thought…" autocomplete="off" maxlength="2000" aria-describedby="capture-status"></textarea></form>
+    <form class="quick-dialog-bar" id="capture-form">
+      <div class="capture-kind">
+        <svg class="capture-kind-icon" viewBox="0 0 23 24" aria-hidden="true"><rect x="3.2" y="3.2" width="16.6" height="16.6" rx="3.2"></rect><path d="M7.2 12.2 10.2 15.1 16.4 8.4"></path></svg>
+        <span>Note</span>
+      </div>
+      <div class="capture-field">
+        <label class="sr-only" for="capture-input">Capture a thought</label>
+        <textarea id="capture-input" rows="1" placeholder="Start writing…" autocomplete="off" maxlength="2000" aria-describedby="capture-status"></textarea>
+        <div class="capture-field-bar">
+          <button class="capture-folder-trigger" id="capture-folder-trigger" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="capture-folder-menu">
+            <span class="folder-glyph" aria-hidden="true"></span>
+            <span id="capture-folder-label">All Notes</span>
+          </button>
+          <button class="capture-submit" id="capture-submit" type="submit">
+            <span>Create Note</span>
+            <kbd id="capture-shortcut"></kbd>
+          </button>
+        </div>
+      </div>
+      <div class="capture-folder-menu" id="capture-folder-menu" role="menu" aria-label="Choose a folder" hidden></div>
+    </form>
     <p id="capture-status" role="status"></p>
   </dialog>
   <dialog class="recall-results" id="search-dialog" aria-labelledby="search-results-title">

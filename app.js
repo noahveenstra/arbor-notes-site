@@ -163,7 +163,7 @@
   let accountNameJob;
   let accountNameEdited = false;
 
-  const defaultLayout = { sidebarWidth: 195, listWidth: 340, sidebarCollapsed: false };
+  const defaultLayout = { sidebarWidth: 267, listWidth: 274, sidebarCollapsed: false };
   const overlayNavigation = window.matchMedia("(max-width: 899px)");
   const ARBORS_BETA_PREFIX = "arbor.web.arbors-beta.v1.";
   let arborsBeta;
@@ -304,6 +304,7 @@
     previewQueuedNames: new Set(),
     previewVisibleNames: new Set(),
     previewActiveCount: 0,
+    foregroundBodyFetches: 0,
     previewHydrationReady: false,
     cacheWriteTimer: null,
     editQueue: [],
@@ -1563,7 +1564,7 @@
   }
 
   function drainPreviewQueue() {
-    while (state.previewActiveCount < 2 && state.previewQueue.length) {
+    while (state.previewActiveCount + state.foregroundBodyFetches < 2 && state.previewQueue.length) {
       const job = state.previewQueue.shift();
       if (!accountSessionCurrent(job.session) || (typeof navigator !== "undefined" && navigator.onLine === false)) {
         state.previewQueuedNames.delete(job.key);
@@ -3569,14 +3570,7 @@
     "Start anywhere. A thought can find its shape here."
   ]);
   const welcomeStopWords = new Set(("about after again against all also and any are around back because been before being between both but can could day did do does doing down each few for from further get got had has have having here how into its just keep like long made make many may more most much must near need never not now off once only other our out over own same say see she should since some such than that the their them then there these they thing things this those through time too under until use very was way we were what when where which while who why will with would you your note notes idea ideas think thinking today yesterday tomorrow arbor meeting created modified" ).split(/\s+/));
-  const welcomeGreetingStyles = Object.freeze([
-    { morning: "Morning", afternoon: "Afternoon", night: "Evening" },
-    { morning: "Good morning", afternoon: "Good afternoon", night: "Good evening" },
-    { morning: "A fresh morning", afternoon: "A fresh afternoon", night: "A quieter evening" },
-    { morning: "Ready for a thought", afternoon: "Ready for a thought", night: "Ready for a thought" },
-    { morning: "A little space to think", afternoon: "A little space to think", night: "A little space to think" }
-  ]);
-  const welcomeTimeEmoji = Object.freeze({ morning: "☕", afternoon: "☀️", night: "🌙" });
+  const welcomeTimeEmoji = Object.freeze({ morning: "☕", afternoon: "⛅️", night: "🌙" });
   let welcomeRefreshTimer = 0;
   let lastWelcomeSignature = "";
   let lastWelcomeIndex = -1;
@@ -3681,21 +3675,10 @@
     }
     lastWelcomeSignature = context.signature;
     lastWelcomeIndex = index;
-    const style = welcomeGreetingStyles[index % welcomeGreetingStyles.length];
-    const name = accountDisplayName();
-    const prefix = style[context.daypart];
-    let greeting;
-    if (index % welcomeGreetingStyles.length === 0) greeting = prefix + (name ? ", " + name : "") + "! " + welcomeTimeEmoji[context.daypart];
-    else if (index % welcomeGreetingStyles.length === 1) greeting = prefix + (name ? ", " + name : "") + "! " + welcomeTimeEmoji[context.daypart];
-    else if (index % welcomeGreetingStyles.length === 2) greeting = prefix + (name ? ", " + name : "") + ". " + welcomeTimeEmoji[context.daypart];
-    else if (index % welcomeGreetingStyles.length === 3) greeting = (name ? "Hey " + name + ", ready for a thought?" : "Ready for a thought?") + " " + welcomeTimeEmoji[context.daypart];
-    else greeting = prefix + (name ? ", " + name : "") + ". " + welcomeTimeEmoji[context.daypart];
-    const prompt = welcomeQuips[index]
-      .replace(/\{topic\}/g, context.topic || "idea")
-      .replace(/\{writingPeriod\}/g, context.writingPeriod)
-      .replace(/\{folder\}/g, context.folder || "your notes")
-      .replace(/\{folderPeriod\}/g, context.folderPeriod);
-    return { greeting: greeting, prompt: prompt };
+    const name = accountDisplayName().trim();
+    const firstName = name.split(/\s+/)[0] || "";
+    const greeting = (firstName ? "Hey, " + firstName + "." : "Hey.") + " ⛅️";
+    return { greeting: greeting, prompt: "What’s taking up space in your head?" };
   }
 
   function scheduleWelcomeQuipRefresh(now) {
@@ -4233,6 +4216,24 @@
     if (next.some((id, index) => id !== order[index])) void persistManualFolderOrder(parentId, next, movingId);
   }
 
+  const collapsedFolderPaths = new Set();
+
+  function folderBranchCollapsed(path) {
+    const parts = String(path || "").split("/");
+    for (let index = 1; index < parts.length; index += 1) {
+      if (collapsedFolderPaths.has(parts.slice(0, index).join("/"))) return true;
+    }
+    return false;
+  }
+
+  function toggleFolderBranch(path) {
+    if (collapsedFolderPaths.has(path)) collapsedFolderPaths.delete(path);
+    else collapsedFolderPaths.add(path);
+    renderFolderTree();
+    const next = folderRowAt(path);
+    if (next) next.focus({ preventScroll: true });
+  }
+
   function renderFolderTree() {
     const nav = $("folder-tree");
     nav.replaceChildren();
@@ -4241,13 +4242,26 @@
     if (!selectedExists) state.selectedFolder = "";
 
     orderedFoldersForTree().forEach(function (folder) {
+      if (folderBranchCollapsed(folder.path)) return;
       const depth = folder.path.split("/").length - 1;
       const label = folder.path.split("/").pop();
+      const notesHere = allLibraryNotes().filter(function (note) {
+        return !noteIsArchived(note) && note.folderPath === folder.path;
+      });
+      const hasChildren = notesHere.length > 0 || state.folders.some(function (item) { return item.path.startsWith(folder.path + "/"); });
       const row = document.createElement("button");
       row.type = "button";
       row.className = "folder-row" + (state.selectedFolder === folder.path ? " is-selected is-active" : "");
-      row.style.paddingLeft = String(9 + depth * 15) + "px";
+      row.style.setProperty("--folder-depth", String(depth));
       row.dataset.folderPath = folder.path;
+      if (hasChildren) {
+        row.dataset.folderBranch = "true";
+        row.classList.toggle("is-branch-collapsed", collapsedFolderPaths.has(folder.path));
+        const disclosure = document.createElement("span");
+        disclosure.className = "folder-disclosure" + (collapsedFolderPaths.has(folder.path) ? " is-collapsed" : "");
+        disclosure.setAttribute("aria-hidden", "true");
+        row.appendChild(disclosure);
+      }
       row.setAttribute("aria-label", "Open folder " + folder.path);
       row.title = label + " · Double-click to rename";
       row.setAttribute("aria-haspopup", "menu");
@@ -4332,6 +4346,12 @@
         event.stopImmediatePropagation();
       }, true);
       row.addEventListener("click", function (event) {
+        if (event.target.closest(".folder-disclosure")) {
+          event.preventDefault();
+          event.stopPropagation();
+          toggleFolderBranch(folder.path);
+          return;
+        }
         window.clearTimeout(folderLabelClickTimer);
         if (!event.target.closest(".folder-row-label") || event.detail === 0 || lastPointerType === "touch") { openFolderRow(); return; }
         if (event.detail > 1) return;
@@ -4360,6 +4380,14 @@
       row.addEventListener("blur", function () { row.classList.remove("is-pointer-focus"); });
       row.addEventListener("keydown", function (event) {
         row.classList.remove("is-pointer-focus");
+        if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && row.dataset.folderBranch === "true") {
+          const collapsed = collapsedFolderPaths.has(folder.path);
+          if ((event.key === "ArrowLeft" && !collapsed) || (event.key === "ArrowRight" && collapsed)) {
+            event.preventDefault();
+            toggleFolderBranch(folder.path);
+          }
+          return;
+        }
         if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
         event.preventDefault();
         const rect = row.getBoundingClientRect();
@@ -4402,6 +4430,21 @@
       container.dataset.folderPath = folder.path;
       container.append(row, more);
       nav.appendChild(container);
+      if (collapsedFolderPaths.has(folder.path)) return;
+      notesHere.forEach(function (note) {
+        const noteRow = document.createElement("button");
+        noteRow.type = "button";
+        noteRow.className = "folder-note-row" + (state.selectedRecordName === note.recordName ? " is-selected" : "");
+        noteRow.style.setProperty("--folder-depth", String(depth + 1));
+        noteRow.dataset.recordName = note.recordName;
+        noteRow.textContent = note.title || "Untitled";
+        noteRow.addEventListener("click", function () {
+          state.showingArchive = false;
+          state.selectedFolder = folder.path;
+          selectNote(note);
+        });
+        nav.appendChild(noteRow);
+      });
     });
   }
 
@@ -4652,7 +4695,7 @@
       if (note.folderPath) {
         const folder = document.createElement("span");
         folder.className = "note-card-folder note-row-folder";
-        folder.innerHTML = '<svg viewBox="0 0 14 11" aria-hidden="true"><path d="M2 10h10a1 1 0 0 0 1-1V3.7a1 1 0 0 0-1-1H8L6.4 1.2a1 1 0 0 0-.7-.2H2a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1Z"/></svg>';
+        folder.innerHTML = '<svg viewBox="0 0 13 10" aria-hidden="true"><path d="M1.5 9.5h10a1 1 0 0 0 1-1V3.1a1 1 0 0 0-1-1H7.5L6.7 1.2A1 1 0 0 0 5.9.8H1.5a1 1 0 0 0-1 1v6.7a1 1 0 0 0 1 1Z" fill="none" stroke="currentColor" stroke-width="1.25"></path></svg>';
         const label = document.createElement("span");
         label.className = "note-row-folder-name";
         label.textContent = note.folderPath.split("/").pop();
@@ -5105,6 +5148,23 @@
     active.scrollIntoView({ block: "nearest" });
   }
 
+  function paintNoteGroupHeading(heading, label, count) {
+    if (!heading) return;
+    let name = heading.querySelector(".note-group-label");
+    let total = heading.querySelector(".note-group-count");
+    if (!name || !total) {
+      heading.replaceChildren();
+      name = document.createElement("span");
+      name.className = "note-group-label";
+      total = document.createElement("span");
+      total.className = "note-group-count";
+      heading.append(name, total);
+    }
+    if (name.textContent !== label) name.textContent = label;
+    const text = String(count);
+    if (total.textContent !== text) total.textContent = text;
+  }
+
   function renderNotes() {
     if (state.preferences.noteSortOrder === "manual") void refreshManualOrders();
     refreshProposals();
@@ -5232,11 +5292,11 @@
           const heading = document.createElement("h2");
           heading.className = "date-group-title note-group-title";
           heading.id = "note-group-" + label.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-          heading.textContent = label;
           heading.setAttribute("aria-hidden", "true");
           section.setAttribute("aria-labelledby", heading.id);
           section.appendChild(heading);
         }
+        paintNoteGroupHeading(section.querySelector(".note-group-title"), label, cards.length);
         reconcileNoteChildren(section, [section.firstElementChild, ...cards]);
         sections.push(section);
       }
@@ -5675,13 +5735,13 @@
     const darkMeta = document.getElementById("theme-color-dark");
     if (!lightMeta || !darkMeta) return;
     if (theme === "system") {
-      lightMeta.setAttribute("content", "#ececec");
+      lightMeta.setAttribute("content", "#f4f4f4");
       lightMeta.setAttribute("media", "(prefers-color-scheme: light)");
       darkMeta.setAttribute("content", "#141414");
       darkMeta.setAttribute("media", "(prefers-color-scheme: dark)");
       return;
     }
-    const color = appearanceIsDark(theme) ? "#141414" : "#ececec";
+    const color = appearanceIsDark(theme) ? "#141414" : "#f4f4f4";
     lightMeta.setAttribute("content", color);
     darkMeta.setAttribute("content", color);
     lightMeta.removeAttribute("media");
@@ -7999,8 +8059,105 @@
       draft.opening = false;
     }
     resizeCaptureInput();
+    syncCaptureComposer();
     if (!$("capture-dialog").open) $("capture-dialog").showModal();
     window.requestAnimationFrame(function () { $("capture-input").focus(); });
+  }
+
+  function captureFolderLabel(path) {
+    return path ? path.split("/").pop() : "All Notes";
+  }
+
+  function syncCaptureShortcut() {
+    const slot = $("capture-shortcut");
+    if (!slot) return;
+    const api = window.ArborShortcuts;
+    const binding = (state.shortcutBindings || []).find(function (item) { return item.id === "new-note"; });
+    slot.textContent = binding && api ? api.formatShortcut(binding, shortcutPlatformIsApple()) : "";
+  }
+
+  function syncCaptureComposer() {
+    const label = $("capture-folder-label");
+    if (label) label.textContent = captureFolderLabel(captureDraft?.folder || "");
+    syncCaptureShortcut();
+    if ($("capture-folder-menu") && !$("capture-folder-menu").hidden) renderCaptureFolderMenu();
+  }
+
+  function closeCaptureFolderMenu() {
+    const menu = $("capture-folder-menu");
+    const trigger = $("capture-folder-trigger");
+    if (!menu || menu.hidden) return;
+    menu.hidden = true;
+    if (trigger) trigger.setAttribute("aria-expanded", "false");
+  }
+
+  function positionCaptureFolderMenu() {
+    const menu = $("capture-folder-menu");
+    const trigger = $("capture-folder-trigger");
+    const form = $("capture-form");
+    if (!menu || !trigger || !form) return;
+    const triggerRect = trigger.getBoundingClientRect();
+    const formRect = form.getBoundingClientRect();
+    const zoom = Number.parseFloat(getComputedStyle(document.body).zoom) || 1;
+    menu.style.left = ((triggerRect.left - formRect.left) / zoom) + "px";
+    menu.style.top = ((triggerRect.top - formRect.top) / zoom) + "px";
+    const room = window.innerHeight - triggerRect.top - 12;
+    menu.style.maxHeight = Math.max(120, Math.min(320, room / zoom)) + "px";
+  }
+
+  function renderCaptureFolderMenu() {
+    const menu = $("capture-folder-menu");
+    if (!menu) return;
+    const current = captureDraft?.folder || "";
+    menu.replaceChildren();
+    function addRow(path, depth) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "capture-folder-option" + (path === current ? " is-selected" : "");
+      button.setAttribute("role", "menuitemradio");
+      button.setAttribute("aria-checked", path === current ? "true" : "false");
+      button.style.paddingLeft = (10 + depth * 10) + "px";
+      button.appendChild(folderIcon());
+      const name = document.createElement("span");
+      name.textContent = captureFolderLabel(path);
+      button.appendChild(name);
+      button.addEventListener("click", function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (captureDraft) {
+          captureDraft.folder = path;
+          persistCapture(captureDraft);
+        }
+        syncCaptureComposer();
+        closeCaptureFolderMenu();
+        $("capture-input").focus();
+      });
+      menu.appendChild(button);
+      return button;
+    }
+    if (current) {
+      addRow(current, 0);
+      const divider = document.createElement("div");
+      divider.className = "capture-folder-divider";
+      divider.setAttribute("role", "separator");
+      menu.appendChild(divider);
+    }
+    addRow("", 0);
+    orderedFoldersForTree().forEach(function (folder) {
+      addRow(folder.path, folder.path.split("/").length - 1);
+    });
+  }
+
+  function openCaptureFolderMenu() {
+    const menu = $("capture-folder-menu");
+    const trigger = $("capture-folder-trigger");
+    if (!menu || !trigger) return;
+    renderCaptureFolderMenu();
+    menu.hidden = false;
+    trigger.setAttribute("aria-expanded", "true");
+    positionCaptureFolderMenu();
+    const selected = menu.querySelector('[aria-checked="true"]') || menu.querySelector("button");
+    if (selected) selected.focus();
   }
 
   function persistCapture(draft) {
@@ -8028,7 +8185,8 @@
     const height = Math.min(input.scrollHeight, parseFloat(getComputedStyle(input).maxHeight) || input.scrollHeight);
     input.style.height = height + "px";
     const bar = dialog.querySelector(".quick-dialog-bar");
-    const nextHeight = Math.max(parseFloat(getComputedStyle(bar).minHeight) || 0, height + 30);
+    bar.style.height = "auto";
+    const nextHeight = Math.max(parseFloat(getComputedStyle(bar).minHeight) || 0, bar.scrollHeight);
     bar.style.height = nextHeight + "px";
     if (!dialog.open || previousHeight <= 0 || Math.abs(nextHeight - previousHeight) < 1 ||
         typeof dialog.animate !== "function" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -12166,8 +12324,8 @@
     pinAction.textContent = isPinned ? "Unpin note" : "Pin note";
     pinAction.setAttribute("aria-pressed", String(isPinned));
     empty.hidden = true; workspace.hidden = false;
-    workspace.classList.remove("note-entering");
-    void workspace.offsetWidth;
+    // Keep the class change free of a layout read. Forcing reflow here flushes
+    // editor input and can save a list marker without its trailing space.
     workspace.classList.add("note-entering");
     if (state.editor) { state.editor.destroy(); state.editor = null; }
     $("rich-editor").replaceChildren();
@@ -13073,6 +13231,7 @@
     }
     const session = state.accountSession;
     if (!state.database) return Promise.reject(new Error("This note is not connected to iCloud."));
+    state.foregroundBodyFetches += 1;
     note.bodyPromise = loadNativeTextAsset(note, session).then(function (body) {
       if (!accountSessionCurrent(session) || !noteIsStillLoaded(note.recordName)) return "";
       const currentRecord = state.records.get(note.recordName);
@@ -13084,7 +13243,11 @@
       rememberRecordBody(note.recordName, body, session);
       if (state.selectedRecordName === note.recordName) state.selectedRecord = note.record;
       return body;
-    }).finally(function () { note.bodyPromise = null; });
+    }).finally(function () {
+      note.bodyPromise = null;
+      state.foregroundBodyFetches = Math.max(0, state.foregroundBodyFetches - 1);
+      drainPreviewQueue();
+    });
     return note.bodyPromise;
   }
 
@@ -13119,6 +13282,7 @@
     const session = state.accountSession;
     const zoneID = state.nativeZoneID || cloudKitWebZone.ARBOR_WEB_ZONE_ID;
     const requestRevision = previewRecordRevision(state.records.get(note.recordName) || note.record);
+    state.foregroundBodyFetches += 1;
     note.bodyPromise = state.database.fetchRecords([note.recordName], { zoneID: zoneID }).then(async function (response) {
       assertResponse(response);
       const fetched = (response.records || []).find(function (record) { return record.recordName === note.recordName; });
@@ -13139,7 +13303,11 @@
       }
       rememberRecordBody(note.recordName, body, session);
       return body;
-    }).finally(function () { note.bodyPromise = null; });
+    }).finally(function () {
+      note.bodyPromise = null;
+      state.foregroundBodyFetches = Math.max(0, state.foregroundBodyFetches - 1);
+      drainPreviewQueue();
+    });
     return note.bodyPromise;
   }
 
@@ -15209,7 +15377,7 @@
     state.dirty = true;
     if (bodyChanged !== false) state.bodyDirty = true;
     const note = state.notes.find(function (item) { return item.recordName === state.selectedRecordName; });
-    if (note && state.editor) {
+    if (note && state.editor && !state.replayingHistory) {
       note.title = normalizedTitle($("note-title").value);
       note.body = currentEditorBodyMarkdown();
       note.editorBody = note.body;
@@ -18279,9 +18447,12 @@
       note.body = desiredContent.body;
       note.editorBody = desiredContent.body;
       note.preview = previewText(desiredContent.body);
-      state.bodyCache.set(note.recordName, state.nativeSchema
+      const storedBody = state.nativeSchema
         ? String(desiredContent.body || "")
-        : normalizedTitle(desiredContent.title) + "\n\n" + String(desiredContent.body || ""));
+        : normalizedTitle(desiredContent.title) + "\n\n" + String(desiredContent.body || "");
+      state.bodyCache.set(note.recordName, storedBody);
+      const storedRecord = state.records.get(note.recordName);
+      if (storedRecord) setField(storedRecord, state.nativeSchema ? "text" : "body", storedBody);
       advanceSemanticRevision(note);
       writeDraft(note.recordName, { title: desiredContent.title, body: desiredContent.body });
 
@@ -20939,6 +21110,30 @@
       rerenderActiveSearch();
     });
     $("capture-form").addEventListener("submit", function (event) { event.preventDefault(); commitCapture(); });
+    $("capture-folder-trigger").addEventListener("click", function () {
+      if ($("capture-folder-menu").hidden) openCaptureFolderMenu();
+      else closeCaptureFolderMenu();
+    });
+    $("capture-folder-trigger").addEventListener("keydown", function (event) {
+      if (event.key !== "ArrowDown" && event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      openCaptureFolderMenu();
+    });
+    $("capture-folder-menu").addEventListener("keydown", function (event) {
+      const items = Array.from($("capture-folder-menu").querySelectorAll("button"));
+      const index = items.indexOf(document.activeElement);
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closeCaptureFolderMenu();
+        $("capture-folder-trigger").focus();
+        return;
+      }
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      event.preventDefault();
+      const next = items[(index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length];
+      if (next) next.focus();
+    });
     $("capture-input").addEventListener("input", function () {
       resizeCaptureInput();
       if (!captureDraft) return;
@@ -20949,10 +21144,14 @@
     });
     $("capture-input").addEventListener("keydown", function (event) {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); commitCapture(); }
-      if (event.key === "Escape") $("capture-dialog").close();
+      if (event.key === "Escape") {
+        if (!$("capture-folder-menu").hidden) { closeCaptureFolderMenu(); return; }
+        $("capture-dialog").close();
+      }
     });
     $("capture-dialog").addEventListener("click", function (event) { if (event.target === $("capture-dialog")) $("capture-dialog").close(); });
     $("capture-dialog").addEventListener("close", function () {
+      closeCaptureFolderMenu();
       if (!$("capture-dialog").open && (!captureDraft?.attempted || !$("capture-input").value.trim())) clearCapture();
       if (captureResizeAnimation) {
         captureResizeAnimation.cancel();

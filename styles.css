@@ -1,6 +1,6 @@
-/* Workspace colors follow the 18 Nov 2026 notes mockup.
-   Dark canvas #141414, list #171717, editor card #1c1c1c, accent #00c0e8.
-   Token roles and the light counterpart: docs/web-design-system.md.
+/* Desktop workspace roles follow the December 2026 handoff.
+   Dark canvas #141414, workspace #171717, editor inset #1c1c1c.
+   Light counterparts and motion: docs/web-design-system.md.
    The typeface is self-hosted Geist. Faces load from fonts.css. */
 :root {
   color-scheme: light dark;
@@ -70,18 +70,19 @@
   --text-caption2-emphasized-weight: 600;
   --text-body-leading-ratio: calc(22 / 17);
 
-  --label: #1a1a1a;
-  --label: light-dark(#1a1a1a, #ffffff);
-  --secondary-label: #67676c;
-  --secondary-label: light-dark(#67676c, #8e8e93);
-  --tertiary-label: #8e8e93;
-  --tertiary-label: light-dark(#8e8e93, #6e6e73);
-  --quaternary-label: #aeaeb2;
-  --quaternary-label: light-dark(#aeaeb2, #636366);
-  --placeholder-text: #8e8e93;
-  --placeholder-text: light-dark(#8e8e93, #6e6e73);
-  --separator: #d2d2d4;
-  --separator: light-dark(#d2d2d4, #242424);
+  --label: #171717;
+  --label: light-dark(#171717, #ffffff);
+  --secondary-label: #555555;
+  --secondary-label: light-dark(#555555, #999999);
+  --tertiary-label: #6f6f6f;
+  --tertiary-label: light-dark(#6f6f6f, #868686);
+  --quaternary-label: #6f6f6f;
+  --quaternary-label: light-dark(#6f6f6f, #868686);
+  --placeholder-text: #6f6f6f;
+  --placeholder-text: light-dark(#6f6f6f, #868686);
+  /* Control outlines meet 3:1 on the inset and field surfaces. */
+  --separator: #8c8c8c;
+  --separator: light-dark(#8c8c8c, #696969);
   --opaque-separator: #c6c6c8;
   --opaque-separator: light-dark(#c6c6c8, #38383a);
   --system-fill: #78788033;
@@ -115,18 +116,20 @@
   --system-green: #34c759;
   --system-green: light-dark(#34c759, #30d158);
 
-  --surface-canvas: #ececec;
-  --surface-canvas: light-dark(#ececec, #141414);
-  --surface-sidebar-solid: #ececec;
-  --surface-sidebar-solid: light-dark(#ececec, #141414);
-  --surface-list: #f3f3f4;
-  --surface-list: light-dark(#f3f3f4, #171717);
-  --surface-editor: #ffffff;
-  --surface-editor: light-dark(#ffffff, #1c1c1c);
-  --surface-elevated: #ffffff;
-  --surface-elevated: light-dark(#ffffff, #222222);
-  --surface-control: #e4e4e6;
-  --surface-control: light-dark(#e4e4e6, #202020);
+  --surface-canvas: #f4f4f4;
+  --surface-canvas: light-dark(#f4f4f4, #141414);
+  --surface-sidebar-solid: #f4f4f4;
+  --surface-sidebar-solid: light-dark(#f4f4f4, #141414);
+  --surface-workspace: #ffffff;
+  --surface-workspace: light-dark(#ffffff, #171717);
+  --surface-list: var(--surface-workspace);
+  --surface-editor: #f7f7f7;
+  --surface-editor: light-dark(#f7f7f7, #1c1c1c);
+  --surface-field: #ffffff;
+  --surface-field: light-dark(#ffffff, #1e1e1e);
+  --surface-elevated: var(--surface-field);
+  --surface-control: #e8e8e8;
+  --surface-control: light-dark(#e8e8e8, #323232);
   --fill-selection: rgba(7, 139, 165, 0.16);
   --fill-selection: light-dark(rgba(7, 139, 165, 0.16), rgba(0, 192, 232, 0.18));
   --highlight: #fff3b0;
@@ -137,8 +140,9 @@
   --scrim: light-dark(rgba(0, 0, 0, 0.4), rgba(0, 0, 0, 0.55));
   --scrim-shortcuts: rgb(0 0 0 / 62%);
   --scrim-sidebar: rgb(0 0 0 / 48%);
-  --focus-ring: var(--cyan);
-  --focus-ring-halo: rgba(0, 192, 232, 0.2);
+  --focus-ring: #171717;
+  --focus-ring: light-dark(#171717, #ffffff);
+  --focus-ring-halo: rgba(23, 23, 23, 0.16);
   --focus-ring-halo: color-mix(in srgb, var(--focus-ring) 24%, transparent);
 
   --action-archive: var(--system-purple);
@@ -146,8 +150,8 @@
   --action-pin: var(--system-orange);
 
   --material-filter: blur(20px) saturate(180%);
-  --material-sidebar: #ececec;
-  --material-sidebar: light-dark(#ececec, #141414);
+  --material-sidebar: #f4f4f4;
+  --material-sidebar: light-dark(#f4f4f4, #141414);
   --material-toolbar: transparent;
   --material-chrome: rgba(255, 255, 255, 0.94);
   --material-chrome: light-dark(rgba(255, 255, 255, 0.94), rgba(28, 28, 28, 0.94));
@@ -179,11 +183,11 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
 
-  --motion-duration-short: 0.35s;
-  --motion-duration: 0.45s;
-  --motion-duration-long: 0.5s;
-  --motion-fade-duration: 0.2s;
-  --ease-standard: cubic-bezier(.2, .8, .2, 1);
+  --motion-duration-short: 0.16s;
+  --motion-duration: 0.2s;
+  --motion-duration-long: 0.22s;
+  --motion-fade-duration: 0.14s;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
 
   --canvas: var(--surface-canvas);
   --sidebar: var(--material-sidebar);
@@ -296,18 +300,19 @@
   --system-red: light-dark(#d70015, #ff6961);
   --system-green: #248a3d;
   --system-green: light-dark(#248a3d, #30db5b);
-    --surface-canvas: #e4e4e6;
-    --surface-canvas: light-dark(#e4e4e6, #141414);
-    --surface-sidebar-solid: #e4e4e6;
-    --surface-sidebar-solid: light-dark(#e4e4e6, #141414);
-    --surface-list: #efeff0;
-    --surface-list: light-dark(#efeff0, #171717);
+    --surface-canvas: #e8e8e8;
+    --surface-canvas: light-dark(#e8e8e8, #141414);
+    --surface-sidebar-solid: #e8e8e8;
+    --surface-sidebar-solid: light-dark(#e8e8e8, #141414);
+    --surface-workspace: #ffffff;
+    --surface-workspace: light-dark(#ffffff, #171717);
+    --surface-list: var(--surface-workspace);
     --surface-editor: #ffffff;
     --surface-editor: light-dark(#ffffff, #1c1c1c);
     --surface-control: #d8d8dc;
-    --surface-control: light-dark(#d8d8dc, #2a2a2c);
-    --separator: #8e8e93;
-    --separator: light-dark(#8e8e93, #636366);
+    --surface-control: light-dark(#d8d8dc, #3a3a3a);
+    --separator: #6e6e6e;
+    --separator: light-dark(#6e6e6e, #8a8a8a);
   }
 }
 

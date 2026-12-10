@@ -21,7 +21,7 @@ button { color: inherit; }
 .app-shell {
   position: relative;
   display: grid;
-  grid-template-columns: min(var(--sidebar-width, 195px), 28%) 4px min(var(--list-width, 340px), 42%) 4px minmax(0, 1fr);
+  grid-template-columns: min(var(--sidebar-width, 267px), 28%) 4px min(var(--list-width, 274px), 42%) 4px minmax(0, 1fr);
   /* The root in pwa.css handles safe areas. This margin is the design inset. */
   width: calc(100% - 37.333px);
   height: calc(100% - 37.333px);
@@ -32,7 +32,7 @@ button { color: inherit; }
   border-radius: 18px;
   background: var(--list);
 }
-.app-shell.is-sidebar-collapsed { grid-template-columns: 56px 0 min(var(--list-width, 340px), 42%) 4px minmax(0,1fr); }
+.app-shell.is-sidebar-collapsed { grid-template-columns: 56px 0 min(var(--list-width, 274px), 42%) 4px minmax(0,1fr); }
 .app-shell.is-sidebar-collapsed .sidebar-resizer { width: 0; min-width: 0; pointer-events: none; }
 .pane-resizer { position: relative; z-index: 2; width: 4px; min-width: 4px; cursor: col-resize; touch-action: none; outline: 0; }
 .pane-resizer::after { position: absolute; top: 0; bottom: 0; left: 1px; width: 2px; content: ""; background: transparent; transition: background var(--motion-fade-duration) ease; }
@@ -820,7 +820,7 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 }
 
 /* Keep the CloudKit client on the same workspace layout as the local preview. */
-#demo-badge, #folder-tree .folder-row-count { display: none !important; }
+#demo-badge { display: none !important; }
 #note-pane { padding: 0; overflow: hidden; background: var(--paper); }
 #note-workspace.note-workspace { border: 0; border-radius: 0; background: transparent; }
 #note-workspace .editor-header { min-height: 72px; flex: 0 0 72px; justify-content: center; padding: 0 30px; }
@@ -999,8 +999,8 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; } }
 
 /* CloudKit client markup aliases for the shared web workspace layout. */
-.app-frame { grid-template-columns: min(var(--sidebar-width, 195px), 28%) 4px min(var(--list-width, 340px), 42%) 4px minmax(0,1fr); }
-.app-frame.is-sidebar-collapsed { grid-template-columns: 56px 0 min(var(--list-width, 340px), 42%) 4px minmax(0,1fr); }
+.app-frame { grid-template-columns: min(var(--sidebar-width, 267px), 28%) 4px min(var(--list-width, 274px), 42%) 4px minmax(0,1fr); }
+.app-frame.is-sidebar-collapsed { grid-template-columns: 56px 0 min(var(--list-width, 274px), 42%) 4px minmax(0,1fr); }
 .app-frame.is-sidebar-collapsed .sidebar-resizer { width: 0; min-width: 0; pointer-events: none; }
 .section-label-row { display: flex; align-items: center; justify-content: space-between; height: 33px; margin: 3px 9px 0 12px; color: var(--secondary-label); font: 600 15px/1.2 var(--font-sans); }
 .all-notes { display: flex; align-items: center; gap: 11px; height: 39px; padding-left: 12px; color: var(--label); font-size: 16px; }
@@ -1241,7 +1241,7 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
   transition-timing-function: var(--ease-standard);
 }
 @keyframes arbor-fade { from { opacity: 0; } to { opacity: 1; } }
-@keyframes arbor-note-enter { from { opacity: 0; } to { opacity: 1; } }
+@keyframes arbor-note-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
 .all-notes:hover, .all-notes-link:hover, .folder-row:hover, .settings-link:hover {
   background: var(--surface-control);
@@ -1802,9 +1802,9 @@ html[data-theme="light"] .sidebar-brand img { filter: none; }
   font: 550 12px/1.3 var(--font-sans);
 }
 #arbors-beta-launch .arbors-beta-label { margin-inline-start: 4px; }
-.app-frame.is-arbors-open { grid-template-columns: var(--sidebar-width, 195px) 4px minmax(0, 1fr); }
+.app-frame.is-arbors-open { grid-template-columns: var(--sidebar-width, 267px) 4px minmax(0, 1fr); }
 .app-frame.is-arbors-open.is-sidebar-collapsed { grid-template-columns: 56px 0 minmax(0, 1fr); }
-.app-frame.is-arbors-open > :is(.list-panel, .list-resizer, .editor-panel) { display: none; }
+.app-frame.is-arbors-open .workspace-surface > :is(.list-panel, .list-resizer, .editor-panel) { display: none; }
 .arbors-beta {
   grid-column: 3;
   grid-row: 1;

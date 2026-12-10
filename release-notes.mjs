@@ -1,6 +1,10 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.43";
+export const WEB_VERSION = "0.1.44";
 export const releaseNotes = [
+  {
+    version: "0.1.44", date: "2026-12-10",
+    Fixed: ["A view-only link can be copied from the share dialog, and iCloud sharing errors include the reason iCloud sent."],
+  },
   {
     version: "0.1.43", date: "2026-12-10",
     Fixed: ["Large rich notes and published snapshots use the asset identifier iCloud accepts, and restoring a note clears its archive time."],
@@ -220,6 +224,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.44": { title: "View-only share link" },
   "0.1.43": { title: "Rich note and published assets" },
   "0.1.42": { title: "Sharing record fields" },
   "0.1.41": { title: "Attachment record fields" },

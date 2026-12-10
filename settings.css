@@ -201,6 +201,21 @@ body.settings-open { overflow: hidden; }
 
 .settings-group + .settings-group { margin-block-start: var(--space-6); }
 
+.flagship-migration-card { display: grid; gap: var(--space-3); }
+.flagship-migration-card > .settings-description { max-inline-size: 62ch; }
+.flagship-migration-picker-row { padding-block: var(--space-2); }
+.flagship-migration-picker-row select { max-inline-size: min(24rem, 58%); }
+.flagship-migration-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.flagship-migration-results { display: grid; gap: var(--space-2); }
+.flagship-migration-category { padding-block-start: var(--space-2); border-block-start: 1px solid var(--separator); }
+.flagship-migration-category h4 { margin: 0 0 var(--space-2); color: var(--secondary-label); font: 600 var(--text-footnote-size)/1.4 var(--font-sans); }
+.flagship-migration-category ul { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+.flagship-migration-category li { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); min-inline-size: 0; }
+.flagship-migration-category li > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flagship-migration-confirm .shortcut-sheet-card { display: grid; gap: var(--space-3); }
+.flagship-migration-confirm .shortcut-sheet-header { border: 0; padding: 0; }
+.flagship-migration-confirm .settings-actions { justify-content: flex-end; }
+
 .settings-group > h3 {
   margin: 0 0 var(--space-2);
   color: var(--secondary-label);

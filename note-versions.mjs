@@ -113,6 +113,26 @@ export function createNoteVersionStore({ scope, isCurrent, indexedDB, memoryOnly
 
   return {
     read: noteId => note(noteId),
+    readMany: noteIds => {
+      const ids = [...new Set(noteIds)];
+      if (ids.some(id => typeof id !== "string" || !id)) return Promise.reject(new TypeError("Note identities are required."));
+      if (memoryOnly) return Promise.resolve(new Map(ids.map(id => [id, memory.get(id) || { scope, noteId: id, rows: [] }])));
+      return transact(false, (store, result, abort) => {
+        const entries = new Map();
+        let remaining = ids.length;
+        if (!remaining) { result(entries); return; }
+        for (const id of ids) {
+          const request = store.get([scope, id]);
+          request.onsuccess = () => {
+            if (!isCurrent()) { abort(); return; }
+            entries.set(id, request.result || { scope, noteId: id, rows: [] });
+            remaining -= 1;
+            if (!remaining) result(entries);
+          };
+          request.onerror = abort;
+        }
+      });
+    },
     forgetDeleted: noteId => note(noteId, () => ({ scope, noteId, rows: [], deleted: true })),
     acknowledged: entry => acknowledgedRows(entry.rows, entry.draftRevisions),
     stageOriginal: (noteId, original) => note(noteId, entry => entry.rows.length || entry.baseline ? entry :
@@ -282,7 +302,7 @@ export function createNoteVersionSync(client, isCurrent, retainOriginals) {
     return { manifest, parts, rows, retainedOriginals: payload.retainedOriginals };
   }
 
-  return async function sync(scopeId, noteId, rows) {
+  const sync = async function sync(scopeId, noteId, rows) {
     requireCurrent();
     ready ||= client.ensureRecordZone(ZONE).catch(error => { ready = null; throw error; });
     await ready;
@@ -337,4 +357,40 @@ export function createNoteVersionSync(client, isCurrent, retainOriginals) {
       }
     }
   };
+  // A Settings preflight can identify notes with existing history using only
+  // manifest lookups. It never creates the history zone or changes a record.
+  sync.readExistingMany = async function readExistingMany(scopeId, noteIds) {
+    requireCurrent();
+    const ids = [...new Set(noteIds)];
+    if (ids.some(id => typeof id !== "string" || !id)) throw new TypeError("Note identities are required.");
+    const names = await Promise.all(ids.map(async noteId => ["History-" + await digest(JSON.stringify([scopeId, noteId])), noteId]));
+    const found = new Set();
+    for (let offset = 0; offset < names.length; offset += 200) {
+      requireCurrent();
+      let response;
+      try { response = await client.lookupRecords(names.slice(offset, offset + 200).map(([name]) => name), ZONE, [FIELD]); }
+      catch (error) {
+        requireCurrent();
+        if (error?.code === "ZONE_NOT_FOUND") return found;
+        throw error;
+      }
+      requireCurrent();
+      const wanted = new Map(names.slice(offset, offset + 200));
+      for (const row of response.records || []) {
+        if (!row || row.deleted || row.serverErrorCode && ["UNKNOWN_ITEM", "NOT_FOUND", "RECORD_NOT_FOUND"].includes(row.serverErrorCode)) continue;
+        const noteId = wanted.get(row.recordName);
+        if (!noteId) continue;
+        const payload = JSON.parse(recordValue(row, row.recordName));
+        if (payload?.format === "arbor-note-versions-deleted" && payload.version === 1 && Object.keys(payload).length === 2) continue;
+        if (payload?.format !== "arbor-note-versions" || payload.version !== 1 ||
+            !Number.isInteger(payload.count) || payload.count < 1 || payload.count > MAX_PARTS ||
+            typeof payload.digest !== "string" || !/^[a-f0-9]{64}$/iu.test(payload.digest)) {
+          throw new Error("iCloud has an unsupported note version format.");
+        }
+        found.add(noteId);
+      }
+    }
+    return found;
+  };
+  return sync;
 }

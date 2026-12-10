@@ -18,6 +18,29 @@ export async function openPrivateRichNotes() {
   return cloudKitDocuments(current);
 }
 
+export async function openPrivateFlagshipMigrationReceipts() {
+  const current = session;
+  if (!current?.isCurrent()) throw new Error("Sign in to Arbor to read private migration progress.");
+  const [{ CloudKitEncryptedWebServices }, { flagshipMigrationReceipts }] = await Promise.all([
+    import("./cloudkit-encrypted-web-services.mjs?v=arb-441-fixed-length-upload-20261204"),
+    import("./flagship-migration-receipts.mjs")
+  ]);
+  const { config, transport, accountID } = current;
+  if (!current.isCurrent() || config.environment !== "production" || !accountID ||
+      typeof transport?.fetchForSession !== "function" || !transport.authTokenStore) {
+    throw new Error("A private Arbor production account is required.");
+  }
+  const client = new CloudKitEncryptedWebServices({
+    containerIdentifier: config.containerIdentifier, environment: "production", apiToken: config.apiToken, databaseScope: "private",
+    authTokenStore: {
+      getToken(container) { if (current.isCurrent()) return transport.authTokenStore.getToken(container); },
+      putToken(...args) { if (current.isCurrent()) transport.authTokenStore.putToken(...args); }
+    },
+    fetchImpl: (input, init) => transport.fetchForSession(input, init, current.isCurrent)
+  });
+  return flagshipMigrationReceipts(client, accountID, current.isCurrent);
+}
+
 export async function openPrivateAttachmentOriginals(note, noteCurrent) {
   const bound = session;
   const current = () => bound === session && bound?.isCurrent() && noteCurrent();

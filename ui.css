@@ -546,6 +546,8 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 .shared-note-photo input[type="file"] { height: auto; max-width: 100%; font: inherit; }
 .shared-note-view-actions { margin-top: 20px; padding-top: 8px; border-top: 1px solid var(--separator); }
 .shared-note-view-actions .folder-create-actions { justify-content: flex-start; margin-top: 10px; }
+#shared-note-view-link { margin-top: 12px; }
+#shared-note-view-link label { display: block; margin-bottom: 6px; }
 .shared-note-dialog h3 { margin: 20px 0 12px; font-size: 20px; overflow-wrap: anywhere; }
 .shared-note-cursors { position: absolute; inset: 0; pointer-events: none; overflow: clip; }
 .shared-note-cursor {

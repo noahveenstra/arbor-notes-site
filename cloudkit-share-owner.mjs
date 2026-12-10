@@ -1,5 +1,5 @@
 import { attachmentAssetField, attachmentAssetValue, metadataField } from "./attachments/cloud.mjs";
-import { withCloudKitReason } from "./cloudkit-encrypted-web-services.mjs";
+import { cloudKitReason, withCloudKitReason } from "./cloudkit-encrypted-web-services.mjs";
 import {
   cloudKitAssetURL, collaborationZoneName, containerIdentifier, privateShareMembers, readCollaborationCheckpoint, viewingZoneName,
 } from "./cloudkit-share-reader.mjs";
@@ -30,9 +30,67 @@ export function collaborativeCheckpointFields({ asset, byteCount, stateVector, c
 // First share of a private note, including the attachment children ARB-344
 // copies into the same zone. Parent is the share parent and carries only
 // recordName; CloudKit rejects action and zoneID on that key.
+const shareType = "cloudkit.share";
+const shareGUIDPattern = /^[A-Za-z0-9_-]{8,128}$/u;
+
+function shareGUID(record) {
+  const guid = record?.shortGUID;
+  if (typeof guid === "string") return guid;
+  if (typeof guid?.value === "string") return guid.value;
+  return "";
+}
+
+// iCloud share links use the short GUID on a cloudkit.share record.
+export function viewOnlyShareURL(record) {
+  const guid = shareGUID(record);
+  if (!shareGUIDPattern.test(guid)) {
+    const error = new Error("iCloud did not return a view-only link.");
+    error.code = "INVALID_RESPONSE";
+    error.serverErrorCode = "INVALID_RESPONSE";
+    throw error;
+  }
+  return "https://www.icloud.com/share/" + guid;
+}
+
+// A new share points at the root. An existing share only changes its public permission.
+export function shareRecordOperation({ root, publicPermission, existing }) {
+  if (existing) {
+    return { operationType: "update", record: {
+      recordType: shareType, recordName: existing.recordName, recordChangeTag: existing.recordChangeTag, publicPermission,
+    } };
+  }
+  return { operationType: "create", record: {
+    recordType: shareType, fields: {}, publicPermission,
+    forRecord: { recordName: root.recordName, recordChangeTag: root.recordChangeTag },
+  } };
+}
+
+export function sharingFailureMessage(prefix, error) {
+  const code = [error?.serverErrorCode, error?.ckErrorCode, error?.code].find(value =>
+    typeof value === "string" && /^[A-Z0-9_]{2,80}$/u.test(value)) || "";
+  const sentence = code ? `${prefix} (${code}).` : `${prefix}.`;
+  const reason = cloudKitReason(error?.reason) || cloudKitReason(error?.message);
+  return withCloudKitReason(sentence, { reason });
+}
+
+export function settleWithin(promise, milliseconds, onTimeout) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      try { reject(onTimeout()); } catch (error) { reject(error); }
+    }, milliseconds);
+    Promise.resolve(promise).then(value => {
+      clearTimeout(timer);
+      resolve(value);
+    }, error => {
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+}
+
 export function collaborativeShareOperations({ noteID, snapID, createdAt, stateVector, asset, byteCount, sharedAttachmentRecords = [] }) {
   return [
-    { operationType: "create", record: { recordType: noteType, recordName: noteID, fields: {
+    { operationType: "create", record: { recordType: noteType, recordName: noteID, createShortGUID: true, fields: {
       documentID: encrypted("STRING", noteID.toUpperCase()),
       createdAt: encrypted("TIMESTAMP", createdAt),
       schemaVersion: encrypted("INT64", 1),
@@ -124,9 +182,12 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
     const response = await privateDatabase.fetchRecords(shareID, { zoneID });
     checkCurrent();
     const share = response?.records?.[0];
-    const participants = share?.participants ?? share?.users;
-    if (response?.hasErrors || share?.recordName !== shareID || share.recordType !== "cloudkit.share"
-        || share.deleted || !Array.isArray(participants)) throw new Error("Sharing details are unavailable.");
+    if (response?.hasErrors || share?.recordName !== shareID || share.recordType !== "cloudkit.share" || share.deleted) {
+      throw new Error("Sharing details are unavailable.");
+    }
+    // A new share can exist before iCloud lists anyone else. That note stays private.
+    const participants = share.participants ?? share.users;
+    if (!Array.isArray(participants)) return [];
     const roster = privateShareMembers(share, accountID, ownerName || "Owner");
     if (roster.length < 2) return [];
     const profiles = createSharedNoteProfiles({ client, share: prepared, accountID, currentSession });
@@ -178,7 +239,7 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
     const rootOperation = previous
       ? { operationType: "update", record: { recordType: noteType, recordName: noteID,
         recordChangeTag: previous.root.recordChangeTag, fields: { currentSnapshotRecordName: encrypted("STRING", snapID) } } }
-      : { operationType: "create", record: { recordType: noteType, recordName: noteID, fields: {
+      : { operationType: "create", record: { recordType: noteType, recordName: noteID, createShortGUID: true, fields: {
         documentID: encrypted("STRING", noteID.toUpperCase()),
         createdAt: encrypted("TIMESTAMP", now),
         schemaVersion: encrypted("INT64", 1),
@@ -299,12 +360,105 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
     return roots;
   }
 
+  function requirePrepared(prepared) {
+    checkCurrent();
+    if (prepared?.root?.recordType !== noteType || prepared.root.recordName !== prepared.noteID
+        || prepared.zoneID !== zoneID) throw new Error("iCloud has not prepared this note for sharing.");
+  }
+
+  async function currentRoot(noteID) {
+    checkCurrent();
+    let root;
+    try {
+      root = await client.lookupRecord(noteID, undefined, zoneID);
+    } catch (error) {
+      if (absent.has(error?.code || error?.serverErrorCode)) return null;
+      throw error;
+    }
+    checkCurrent();
+    if (root.recordType !== noteType || root.recordName !== noteID || typeof root.recordChangeTag !== "string" || !root.recordChangeTag) {
+      const error = new Error("iCloud could not confirm this note’s sharing state.");
+      error.code = "BAD_REQUEST";
+      error.reason = "iCloud could not confirm this note’s sharing state.";
+      throw error;
+    }
+    return root;
+  }
+
+  async function loadShare(root) {
+    const name = root.share?.recordName;
+    if (typeof name !== "string" || !name) return null;
+    try {
+      return await client.lookupRecord(name, undefined, zoneID);
+    } catch (error) {
+      if (absent.has(error?.code || error?.serverErrorCode)) return null;
+      throw error;
+    }
+  }
+
+  function shareSaveError(record) {
+    const error = new Error("iCloud couldn’t save the sharing records.");
+    error.code = record?.serverErrorCode || "BAD_REQUEST";
+    error.serverErrorCode = error.code;
+    if (typeof record?.reason === "string") error.reason = record.reason;
+    return error;
+  }
+
+  // Private invites keep an existing share so its participants stay. A view-only
+  // link requires public read-only permission and the short GUID iCloud returns.
+  async function ensureShare(noteID, publicPermission) {
+    const root = await currentRoot(noteID);
+    if (!root) throw new Error("iCloud has not prepared this note for sharing.");
+    let share = await loadShare(root);
+    checkCurrent();
+    const reusable = share && share.recordType === shareType && !share.deleted
+      && (publicPermission !== "READ_ONLY" || share.publicPermission === "READ_ONLY");
+    if (!reusable) {
+      const response = await client.modifyRecords([shareRecordOperation({
+        root, publicPermission, existing: share?.recordType === shareType && !share.deleted ? share : null,
+      })], zoneID, true);
+      checkCurrent();
+      let saved = response?.records?.[0];
+      if (existing.has(saved?.serverErrorCode)) {
+        const fresh = await currentRoot(noteID);
+        share = fresh ? await loadShare(fresh) : null;
+        const recovered = share && share.recordType === shareType && !share.deleted
+          && (publicPermission !== "READ_ONLY" || share.publicPermission === "READ_ONLY");
+        if (!recovered) throw shareSaveError(saved);
+      } else if (!saved || saved.serverErrorCode || (saved.recordType && saved.recordType !== shareType)) {
+        throw shareSaveError(saved);
+      } else {
+        if (saved.publicPermission === undefined) saved = { ...saved, publicPermission };
+        share = saved;
+      }
+    }
+    checkCurrent();
+    if (publicPermission === "READ_ONLY" && share?.recordName && !shareGUID(share)) {
+      const loaded = await client.lookupRecord(share.recordName, undefined, zoneID);
+      checkCurrent();
+      share = loaded?.publicPermission === undefined ? { ...loaded, publicPermission } : loaded;
+    }
+    if (!share || share.deleted || (share.recordType && share.recordType !== shareType)) throw shareSaveError(share);
+    if (publicPermission === "READ_ONLY" && share.publicPermission !== "READ_ONLY") throw shareSaveError(share);
+    const fresh = await currentRoot(noteID);
+    if (!fresh) throw new Error("iCloud has not prepared this note for sharing.");
+    return { root: fresh, share };
+  }
+
   return {
     findRoot, open, prepare, listRoots, members,
+    async prepareInvitation(prepared) {
+      requirePrepared(prepared);
+      const { root } = await ensureShare(prepared.noteID, "NONE");
+      return { ...prepared, root };
+    },
+    async viewOnlyLink(prepared) {
+      requirePrepared(prepared);
+      const { share } = await ensureShare(prepared.noteID, "READ_ONLY");
+      return viewOnlyShareURL(share);
+    },
     showInvitations(prepared, parentElement) {
-      checkCurrent();
-      if (prepared?.root?.recordType !== noteType || prepared.root.recordName !== prepared.noteID
-          || prepared.zoneID !== zoneID) throw new Error("iCloud has not prepared this note for sharing.");
+      requirePrepared(prepared);
       return privateDatabase.shareWithUI({
         record: prepared.root,
         zoneID,

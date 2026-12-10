@@ -1694,7 +1694,8 @@ function rotatedWebAuthToken(response) {
 }
 var rateLimitCodes = /* @__PURE__ */ new Set(["THROTTLED", "REQUEST_RATE_LIMITED", "TRY_AGAIN_LATER", "ZONE_BUSY"]);
 function cloudKitRetryDelay(error, fallback = 2e3) {
-  if (![error?.httpStatus, error?.status, error?.statusCode].includes(429) && ![error?.code, error?.serverErrorCode, error?.errorCode].some((code2) => rateLimitCodes.has(code2))) return null;
+  const statuses = [error?.httpStatus, error?.status, error?.statusCode];
+  if (!statuses.includes(429) && !(statuses.includes(503) && Number.isFinite(error?.retryAfter)) && ![error?.code, error?.serverErrorCode, error?.errorCode].some((code2) => rateLimitCodes.has(code2))) return null;
   return Number.isFinite(error.retryAfter) && error.retryAfter >= 0 ? Math.max(250, error.retryAfter * 1e3) : fallback;
 }
 function retryAfterHeader(response) {
@@ -2494,7 +2495,7 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
       const result = proposalMetadata ? await client.request("changes/zone", {
         zones: [{ zoneID: richDocumentZone, ...cursor ? { syncToken: cursor } : {} }],
         resultsLimit: 200,
-        desiredKeys: ["noteUUID", "schemaEpoch", "bodyStorageRaw", "relativePath", "archivedAt", "modifiedAt"]
+        desiredKeys: ["noteUUID", "schemaEpoch", "relativePath", "archivedAt", "modifiedAt"]
       }) : await client.fetchRecordZoneChanges(richDocumentZone, cursor, 50);
       checkSession();
       if (filingIds && (result.zones?.length !== 1 || result.zones[0].moreComing != null && typeof result.zones[0].moreComing !== "boolean")) throw new Error("Incomplete private rich-note zone.");
@@ -2539,8 +2540,7 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
           entries.push({ id, omitted: true });
           continue;
         }
-        const unavailable = Boolean(record.share || record.parent || record.shareInfo || fields2.archivedAt?.value != null ||
-          fields2.bodyStorageRaw?.value === "deleted" || /^Archive\//iu.test(path2 || ""));
+        const unavailable = Boolean(record.share || record.parent || record.shareInfo || fields2.archivedAt?.value != null || /^Archive\//iu.test(path2 || ""));
         entries.push({
           id,
           revision: record.recordChangeTag,
@@ -2638,9 +2638,9 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
   async function write(id, opened, bytes, folder, dates = {}) {
     const name = recordName(id);
     checkSession();
-    const { modifiedAt = Date.now(), createdAt = modifiedAt } = dates;
+    const { modifiedAt = Date.now(), createdAt = modifiedAt, archivedAt = null } = dates;
     const validTime = (value) => Number.isSafeInteger(value) && Number.isFinite(new Date(value).getTime());
-    if (modifiedAt !== null && !validTime(modifiedAt) || !opened && !validTime(createdAt)) {
+    if (modifiedAt !== null && !validTime(modifiedAt) || !opened && !validTime(createdAt) || !opened && archivedAt !== null && !validTime(archivedAt)) {
       throw new TypeError("Expected valid rich note timestamps.");
     }
     if (!(bytes instanceof Uint8Array)) throw new TypeError("Expected canonical rich document bytes.");
@@ -2665,6 +2665,7 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
     if (!opened) {
       fields.createdAt = field("TIMESTAMP", createdAt);
       if (folder) fields.relativePath = field("STRING", folder + "/" + name);
+      if (archivedAt !== null) fields.archivedAt = field("TIMESTAMP", archivedAt);
     }
     if (body.length <= inlineLimit) {
       fields.bodyStorageRaw = field("STRING", "rich-v1-inline");

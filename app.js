@@ -26,6 +26,7 @@
   const launchLibrary = window.ArborLaunchLibrary;
   let attachmentModule, richAttachments;
   let richLibrary, richReady, richOwner, activeRichNote, readRichDocument, richInputProblem;
+  let flagshipMigrationController, flagshipMigrationAdapter, flagshipMigrationBindingKey = "", flagshipMigrationHistory = new Set();
   let manualOrderOrders = new Map(), manualOrderSyncSignature = "", manualOrderRefreshPromise = null, manualOrderWritePromise = Promise.resolve(), manualOrderAccount = "", manualOrderDrag = null, manualOrderRichReady = false;
   let notePinIndex = new Map(), notePinAccount = "", notePinSignature = "", notePinRefreshPromise = null;
   let notePinMutationRevision = 0, notePinStoreContext = null, notePinModulePromise = null;
@@ -864,6 +865,7 @@
     updateUndoControls();
     updateArborName();
     setConnection("Not connected", false);
+    syncFlagshipMigrationSettingsUI();
     showWelcomeSignedOut();
     return session;
   }
@@ -6633,23 +6635,7 @@
         return;
       }
       context.deferred.delete(noteId);
-      if (context.transport !== state.arborCloudKitTransport) {
-        const transport = state.arborCloudKitTransport;
-        const client = new window.ArborCloudKitWebServices.CloudKitEncryptedWebServices({
-          containerIdentifier: config.containerIdentifier,
-          environment: config.environment || "development",
-          apiToken: String(config.apiToken || ""),
-          authTokenStore: transport.authTokenStore,
-          fetchImpl: transport.fetch
-        });
-        context.transport = transport;
-        const current = () => context.current() && state.arborCloudKitTransport === transport;
-        context.sync = context.createSync(client, current, async (name, ids) => {
-          if (config.attachmentPreview !== true || !name.startsWith("rich-note-")) throw new Error("Private attachment history is unavailable.");
-          const module = await import("./private-rich-notes.mjs");
-          await module.retainVersionOriginals(context.scope, name.slice("rich-note-".length), ids, current);
-        });
-      }
+      noteVersionSyncForContext(context);
       const rows = await context.sync(rich ? "rich-v1" : state.nativeSchema ? "native" : "web", noteId, context.store.acknowledged(entry));
       if (!context.current()) return;
       if (rows === null || noteMetadata.isPermanentlyDeletedNote(state.records.get(noteId))) {
@@ -6672,6 +6658,27 @@
     }).finally(() => context.inFlight.delete(noteId));
     context.inFlight.set(noteId, job);
     return job;
+  }
+
+  function noteVersionSyncForContext(context) {
+    const transport = state.arborCloudKitTransport;
+    if (!context?.current() || !transport) throw new Error("Note history is unavailable in this Apple Account.");
+    if (context.transport === transport && context.sync) return context.sync;
+    const client = new window.ArborCloudKitWebServices.CloudKitEncryptedWebServices({
+      containerIdentifier: config.containerIdentifier,
+      environment: config.environment || "development",
+      apiToken: String(config.apiToken || ""),
+      authTokenStore: transport.authTokenStore,
+      fetchImpl: transport.fetch
+    });
+    context.transport = transport;
+    const current = () => context.current() && state.arborCloudKitTransport === transport;
+    context.sync = context.createSync(client, current, async (name, ids) => {
+      if (config.attachmentPreview !== true || !name.startsWith("rich-note-")) throw new Error("Private attachment history is unavailable.");
+      const module = await import("./private-rich-notes.mjs");
+      await module.retainVersionOriginals(context.scope, name.slice("rich-note-".length), ids, current);
+    });
+    return context.sync;
   }
 
   function loadVisibleNoteVersions(noteId) {
@@ -13477,6 +13484,8 @@
       renderAll();
     }
     state.previewHydrationReady = true;
+    syncFlagshipMigrationSettingsUI();
+    if (flagshipMigrationOwnerAllowed()) void ensureFlagshipMigrationSettings().catch(reportFlagshipMigrationSetupFailure);
     queueLibraryTextFill(session);
     queueNativePreview();
     flushPendingEdits().then(() => queueNoteVersionSync(0)).catch(() => {});
@@ -18930,8 +18939,198 @@
     }
   }
 
+  function flagshipMigrationOwnerAllowed() {
+    const settings = config.flagshipMigration;
+    return Boolean(config.environment === "production" && config.schemaMode === "web" && !demoMode && !state.demo &&
+      settings?.enabled === true && settings.ownerRecordName && settings.ownerRecordName === state.connectionUserID &&
+      state.user?.userRecordName === state.connectionUserID && state.database && !state.accountCacheSuspended &&
+      !state.nativeSchema && state.nativeZoneExists && browserLibraryOwner());
+  }
+
+  function syncFlagshipMigrationSettingsUI() {
+    const allowed = flagshipMigrationOwnerAllowed();
+    const tab = $("settings-tab-library");
+    const page = $("settings-page-library");
+    const scan = $("flagship-migration-scan");
+    if (tab) tab.hidden = !allowed;
+    if (page && !allowed) page.hidden = true;
+    if (scan) {
+      const currentBinding = state.connectionUserID + "\u001f" + state.accountSession;
+      scan.disabled = !allowed || !flagshipMigrationController || flagshipMigrationBindingKey !== currentBinding;
+    }
+    if (!allowed && tab?.getAttribute("aria-selected") === "true") $("settings-tab-general")?.click();
+    if (!allowed) {
+      flagshipMigrationAdapter = null;
+      flagshipMigrationBindingKey = "";
+      flagshipMigrationHistory = new Set();
+    }
+    return allowed;
+  }
+
+  function reportFlagshipMigrationSetupFailure(error) {
+    const status = $("flagship-migration-status");
+    if (!status || !flagshipMigrationOwnerAllowed()) return;
+    status.textContent = "The private note library could not be prepared for a read-only scan. " + safeMessage(error);
+  }
+
+  function flagshipMigrationSessionCurrent(session, transport, userID) {
+    return flagshipMigrationOwnerAllowed() && accountSessionCurrent(session) && state.connectionUserID === userID &&
+      state.arborCloudKitTransport === transport && browserLibraryOwner() !== "";
+  }
+
+  async function fetchFlagshipLegacyRecord(recordName, context) {
+    if (!noteMetadataAccountContextCurrent(context)) throw Object.assign(new Error("The Apple Account changed."), { code: "ACCOUNT_CHANGED" });
+    const response = assertResponse(await context.database.fetchRecords([recordName], { zoneID: cloudKitWebZone.ARBOR_WEB_ZONE_ID }));
+    if (!noteMetadataAccountContextCurrent(context)) throw Object.assign(new Error("The Apple Account changed."), { code: "ACCOUNT_CHANGED" });
+    return (response.records || []).find(record => record.recordName === recordName) || null;
+  }
+
+  async function changeFlagshipLegacyArchive(recordName, expectedRevision, _marker, archivedAt) {
+    const context = captureNoteMetadataContext();
+    if (!noteMetadataContextCurrent(context) || state.nativeSchema || !flagshipMigrationOwnerAllowed()) {
+      throw Object.assign(new Error("The signed-in account cannot archive this legacy note."), { code: "ACCOUNT_CHANGED" });
+    }
+    if (archivedAt !== null && (!Number.isSafeInteger(archivedAt) || !Number.isFinite(new Date(archivedAt).getTime()))) {
+      throw new TypeError("A verified archive timestamp is required.");
+    }
+    const record = await fetchFlagshipLegacyRecord(recordName, context);
+    if (!record || record.recordType !== "ArborNote" || record.recordChangeTag !== expectedRevision || record.share || record.parent || record.shareInfo ||
+        noteMetadata.isPermanentlyDeletedNote(record)) {
+      throw Object.assign(new Error("The legacy note changed after the scan."), { code: "SOURCE_CHANGED" });
+    }
+    const changes = noteMetadata.noteArchiveChanges("ArborNote", String(fieldValue(record, "relativePath") || "Untitled.md"), archivedAt);
+    const operation = noteMetadata.createNoteMetadataUpdate(record, changes);
+    const zoneID = cloudKitWebZone.ARBOR_WEB_ZONE_ID;
+    const acknowledgement = typeof context.database.updateMetadataRecord === "function"
+      ? await context.database.updateMetadataRecord(operation, zoneID)
+      : await noteMetadataClient(context).updateMetadataRecord(operation, zoneID);
+    if (!noteMetadataAccountContextCurrent(context)) throw Object.assign(new Error("The Apple Account changed."), { code: "ACCOUNT_CHANGED" });
+    noteMetadata.mergeNoteMetadataAcknowledgement(record, operation, acknowledgement);
+    const saved = await fetchFlagshipLegacyRecord(recordName, context);
+    const expectedPath = changes.relativePath?.value ?? fieldValue(record, "relativePath");
+    const savedArchiveValue = fieldValue(saved, "archivedAt");
+    const archiveMatches = archivedAt === null ? savedArchiveValue == null :
+      savedArchiveValue instanceof Date ? savedArchiveValue.getTime() === archivedAt :
+        Number.isFinite(Date.parse(String(savedArchiveValue))) ? Date.parse(String(savedArchiveValue)) === archivedAt : Number(savedArchiveValue) === archivedAt;
+    if (!saved || saved.recordType !== "ArborNote" || !saved.recordChangeTag || saved.recordChangeTag === expectedRevision ||
+        !archiveMatches || fieldValue(saved, "relativePath") !== expectedPath ||
+        fieldValue(saved, "bodyStorageRaw") !== fieldValue(record, "bodyStorageRaw") ||
+        fieldValue(saved, "contentFingerprint") !== fieldValue(record, "contentFingerprint")) {
+      throw Object.assign(new Error("iCloud did not independently confirm the legacy archive state."), { code: "SOURCE_CHANGED" });
+    }
+    state.records.set(recordName, saved);
+    return saved;
+  }
+
+  async function ensureFlagshipMigrationSettings() {
+    if (!syncFlagshipMigrationSettingsUI()) return null;
+    const session = state.accountSession, userID = state.connectionUserID, transport = state.arborCloudKitTransport;
+    const current = () => flagshipMigrationSessionCurrent(session, transport, userID);
+    const bindingKey = userID + "\u001f" + session;
+    if (flagshipMigrationAdapter && flagshipMigrationBindingKey === bindingKey && current()) return flagshipMigrationController;
+    const [{ createFlagshipMigrationWeb }, privateNotes, library] = await Promise.all([
+      import("./flagship-migration-web.mjs"), import("./private-rich-notes.mjs"), prepareRichLibrary()
+    ]);
+    if (!current()) return null;
+    if (!library?.current() || !transport) throw new Error("Wait for the signed-in private note library to finish loading, then reopen Settings.");
+    const privateSession = { config, transport, isCurrent: current, accountID: userID };
+    privateNotes.bindPrivateRichNotes(privateSession);
+    const richStore = await privateNotes.openPrivateRichNotes();
+    if (!current()) return null;
+    if (!library.current()) throw new Error("The signed-in private note library changed while Settings was opening.");
+    library.connect(richStore);
+    const receipts = await privateNotes.openPrivateFlagshipMigrationReceipts();
+    if (!current()) return null;
+    const migrationContext = () => captureNoteMetadataContext();
+    const listUnresolvedHistory = async recordNames => {
+      if (!current()) throw Object.assign(new Error("The Apple Account changed."), { code: "ACCOUNT_CHANGED" });
+      const names = [...new Set(recordNames)];
+      const context = await getNoteVersionContext();
+      if (!current() || !context?.current()) throw Object.assign(new Error("Note history could not be read for this account."), { code: "ACCOUNT_CHANGED" });
+      const local = await context.store.readMany(names);
+      if (!current() || !context.current()) throw Object.assign(new Error("The Apple Account changed."), { code: "ACCOUNT_CHANGED" });
+      const found = new Set();
+      for (const name of names) {
+        const entry = local.get(name);
+        if (entry?.rows?.length || entry?.baseline || noteRevisionStore.forNote(state.noteRevisions, name).length) found.add(name);
+      }
+      const sync = noteVersionSyncForContext(context);
+      const remote = await sync.readExistingMany("web", names);
+      if (!current() || !context.current()) throw Object.assign(new Error("The Apple Account changed."), { code: "ACCOUNT_CHANGED" });
+      for (const name of remote) found.add(name);
+      flagshipMigrationHistory = found;
+      return found;
+    };
+    const adapter = createFlagshipMigrationWeb({
+      accountID: userID,
+      ownerVerified: config.flagshipMigration.ownerRecordName === userID && state.user?.userRecordName === userID,
+      enabled: config.flagshipMigration.enabled === true,
+      compatibilityVerified: config.flagshipMigration.compatibilityVerified === true,
+      current,
+      isOnline: () => current() && !browserOffline() && navigator.onLine !== false,
+      withLock: async (name, work) => {
+        if (!navigator.locks?.request) throw Object.assign(new Error("This browser cannot protect a migration from another tab."), { code: "LOCK_UNAVAILABLE" });
+        return navigator.locks.request(name, { ifAvailable: true }, lock => {
+          if (!lock) throw Object.assign(new Error("Another tab is using this note. Try again after it finishes."), { code: "LOCK_UNAVAILABLE" });
+          return work();
+        });
+      },
+      async listLegacyRecords() {
+        if (!current() || state.loadingRecords || state.prepareInitialNotes || !state.syncToken) {
+          throw Object.assign(new Error("Wait until the complete library has loaded before scanning."), { code: "NEEDS_REVIEW" });
+        }
+        await refreshZoneRecords(session, current);
+        if (!current()) throw Object.assign(new Error("The Apple Account changed."), { code: "ACCOUNT_CHANGED" });
+        return [...state.records.values()].filter(record => record.recordType === "ArborNote");
+      },
+      async readLegacyRecord(name) {
+        const context = migrationContext();
+        return fetchFlagshipLegacyRecord(name, context);
+      },
+      async readLegacyBody(record) {
+        if (fieldValue(record, "bodyStorageRaw") === "asset") return loadAssetBody(record);
+        return String(fieldValue(record, "body") || "");
+      },
+      archiveLegacy: changeFlagshipLegacyArchive,
+      restoreLegacy: (recordName, revision) => changeFlagshipLegacyArchive(recordName, revision, null, null),
+      hasPendingDraft: name => Boolean(noteEditInProgress(name) || state.noteSaveFlights.has(name) || pendingEditFor(name) ||
+        state.recoveredEditNames.has(name) || state.pendingNewNoteRecords.has(name) ||
+        name === state.selectedRecordName && (state.dirty || state.saveFlightCount > 0)),
+      hasUnresolvedHistory: name => flagshipMigrationHistory.has(name),
+      listUnresolvedHistory,
+      titleFromMarkdown: body => splitDocument(body).title,
+      richStore,
+      async listRichNotes() {
+        if (!current() || !library.current()) throw Object.assign(new Error("The Apple Account changed."), { code: "ACCOUNT_CHANGED" });
+        await library.discover(true, current);
+        if (!current() || !library.discoveryReady) throw new Error("The complete Flagship list could not be verified.");
+        return [...library.notes.values()].map(note => ({ recordName: note.recordName, title: note.title,
+          revision: note.revision, shared: note.shared, filingEligible: note.filingEligible }));
+      },
+      receipts
+    });
+    if (!current()) return null;
+    flagshipMigrationAdapter = adapter;
+    flagshipMigrationBindingKey = bindingKey;
+    const root = $("flagship-migration-controls");
+    const { bindFlagshipMigrationSettings } = await import("./flagship-migration-settings.mjs");
+    if (!current()) return null;
+    flagshipMigrationController = bindFlagshipMigrationSettings({
+      root,
+      sessionKey: bindingKey,
+      scan: (...args) => flagshipMigrationAdapter?.scan(...args),
+      migrate: (...args) => flagshipMigrationAdapter?.migrate(...args),
+      recover: (...args) => flagshipMigrationAdapter?.recover(...args),
+      onRefresh: () => requestNotePoll("flagship-migration", session),
+      compatibilityVerified: config.flagshipMigration.compatibilityVerified === true
+    });
+    return flagshipMigrationController;
+  }
+
   function openSettings() {
     syncArborsBetaUI();
+    syncFlagshipMigrationSettingsUI();
+    if (flagshipMigrationOwnerAllowed()) void ensureFlagshipMigrationSettings().catch(reportFlagshipMigrationSetupFailure);
     $("settings-open-setup").disabled = !state.database && !state.demo;
     const modal = $("settings-modal");
     if (!modal.hidden) { focusSettingsStart(); return; }
@@ -20785,9 +20984,10 @@
       clearSettingsSearch();
       if (section === "account") refreshAccountProfile();
       if (section === "writing") refreshWritingPreferences();
+      if (section === "library") void ensureFlagshipMigrationSettings().catch(reportFlagshipMigrationSetupFailure);
       if (section === "keyboard") void syncKeyboardShortcutPreferences(state.accountSession);
     }
-    const settingsTabs = Array.from(document.querySelectorAll("[data-settings-section]"));
+    const allSettingsTabs = Array.from(document.querySelectorAll("[data-settings-section]"));
     const settingsSectionsNav = document.querySelector(".settings-sections");
     const compactSettings = window.matchMedia("(max-width: 760px)");
     function syncSettingsTabOrientation() {
@@ -20795,9 +20995,12 @@
     }
     syncSettingsTabOrientation();
     compactSettings.addEventListener("change", syncSettingsTabOrientation);
-    settingsTabs.forEach(function (button, index) {
+    allSettingsTabs.forEach(function (button) {
       button.addEventListener("click", function () { activateSettingsSection(button); });
       button.addEventListener("keydown", function (event) {
+        const settingsTabs = allSettingsTabs.filter(item => !item.hidden);
+        const index = settingsTabs.indexOf(button);
+        if (index < 0) return;
         let nextIndex = index;
         const rtl = compactSettings.matches && getComputedStyle(settingsSectionsNav).direction === "rtl";
         const forward = compactSettings.matches ? (rtl ? "ArrowLeft" : "ArrowRight") : "ArrowDown";
@@ -20832,11 +21035,15 @@
       if (settingsSectionsNav) settingsSectionsNav.hidden = Boolean(query);
       if (!query) return;
       const matches = Array.from(document.querySelectorAll("[data-setting-label]"))
-        .filter(function (item) { return !item.hidden && !(item.id === "pwa-settings-field" && item.hidden); })
+        .filter(function (item) {
+          const page = item.closest("[data-settings-page]");
+          const tab = page && allSettingsTabs.find(function (button) { return button.dataset.settingsSection === page.dataset.settingsPage; });
+          return !item.hidden && (!page || !tab || !tab.hidden);
+        })
         .map(function (item) {
           const page = item.closest("[data-settings-page]");
           const section = page && page.dataset.settingsPage;
-          const tab = settingsTabs.find(function (button) { return button.dataset.settingsSection === section; });
+          const tab = allSettingsTabs.find(function (button) { return button.dataset.settingsSection === section; });
           const category = tab ? tab.textContent.trim() : "Settings";
           const text = [item.dataset.settingLabel, item.dataset.settingSearch, category].join(" ").toLowerCase();
           return text.includes(query) ? { item: item, section: section, category: category, label: item.dataset.settingLabel } : null;
@@ -20858,7 +21065,7 @@
         category.textContent = match.category;
         result.append(title, category);
         result.addEventListener("click", function () {
-          const tab = settingsTabs.find(function (button) { return button.dataset.settingsSection === match.section; });
+          const tab = allSettingsTabs.find(function (button) { return button.dataset.settingsSection === match.section; });
           if (tab) activateSettingsSection(tab);
           window.requestAnimationFrame(function () { focusSettingTarget(match.item); });
         });

@@ -1,6 +1,6 @@
 import { ArborShareAccessError, ArborShareInvitationPending, containerIdentifier, inspectArborShare, openArborShare } from "./cloudkit-share-reader.mjs";
 import { CloudKitEncryptedWebServices } from "./cloudkit-encrypted-web-services.mjs?v=arb-441-fixed-length-upload-20261204";
-import { createWebShareOwner, ownerAccessInterval } from "./cloudkit-share-owner.mjs";
+import { createWebShareOwner, ownerAccessInterval, settleWithin, sharingFailureMessage } from "./cloudkit-share-owner.mjs";
 import { bindSharedNoteEditor, paintSharedNoteBody } from "./shared-note-editor.mjs";
 import { createSharedNoteOperations } from "./shared-note-operations.mjs";
 import { createSharedNotePresence } from "./shared-note-presence.mjs";
@@ -88,6 +88,10 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
   const viewActions = document.getElementById("shared-note-view-actions");
   const publishButton = document.getElementById("shared-note-publish-view");
   const viewLinkButton = document.getElementById("shared-note-get-view-link");
+  const viewLinkRow = document.getElementById("shared-note-view-link");
+  const viewLinkInput = document.getElementById("shared-note-view-link-url");
+  const copyViewLinkButton = document.getElementById("shared-note-copy-view-link");
+  const shareUIWait = 20_000;
   let request = 0;
   let refreshing = false;
   let showingInvitations = false;
@@ -132,7 +136,7 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
     request += 1;
     openingLink = resumingTab = false;
     owned = null;
-    invitationHost.close();
+    dismissSharingHost();
     heading.textContent = "Open shared note";
     clearPreview();
     refreshing = false;
@@ -145,6 +149,9 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
     inviteButton.hidden = true;
     viewActions.hidden = true;
     viewLinkButton.hidden = true;
+    viewLinkButton.disabled = false;
+    viewLinkRow.hidden = true;
+    viewLinkInput.value = "";
     publishButton.disabled = false;
     setStatus("");
   }
@@ -618,18 +625,64 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
   });
   retry.addEventListener("click", () => void read(false));
   refreshButton.addEventListener("click", () => { void read(false); });
+  function openSharingHost() {
+    invitationHost.hidden = false;
+    invitationHost.style.display = "";
+    if (!invitationHost.open) invitationHost.showModal();
+  }
+  function dismissSharingHost() {
+    invitationHost.replaceChildren();
+    document.querySelectorAll(".cloudkit-sharing-ui").forEach(node => node.remove());
+    invitationHost.style.display = "none";
+    try { if (invitationHost.open) invitationHost.close(); } catch { /* The top layer can keep a closed dialog. */ }
+    invitationHost.removeAttribute("open");
+    invitationHost.hidden = true;
+  }
+  function shareUITimeout() {
+    const error = new Error("The iCloud sharing window did not open.");
+    error.code = "SHARE_UI_TIMEOUT";
+    error.ckErrorCode = "SHARE_UI_TIMEOUT";
+    error.reason = "The iCloud sharing window did not open.";
+    return error;
+  }
+  async function writeClipboard(value) {
+    try {
+      await navigator.clipboard.writeText(value);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  function showViewLink(url) {
+    viewLinkRow.hidden = false;
+    viewLinkInput.value = url;
+  }
+  async function publishSnapshot(context, attempt) {
+    const snapshot = await context.snapshot();
+    const publication = await attachments?.publication();
+    if (attempt !== request || owned !== context) return null;
+    context.viewPrepared = await context.viewer.prepare(context.prepared.noteID, {
+      title: snapshot.title, bodyPlainText: snapshot.bodyPlainText,
+      bodyMarkdown: snapshot.bodyPlainText, bodyDelta: snapshot.bodyDelta,
+    }, publication);
+    if (attempt !== request || owned !== context) return null;
+    viewLinkButton.hidden = false;
+    return context.viewPrepared;
+  }
   async function showInvitations(owner, prepared, trigger) {
-    if (!currentSession() || showingInvitations) return;
+    if (!currentSession() || showingInvitations || !prepared) return;
     const attempt = request;
     showingInvitations = true;
     try {
-      invitationHost.showModal();
-      await owner.showInvitations(prepared, invitationHost);
-    } catch (_) {
-      if (attempt === request) dialogStatus.textContent = "Couldn’t open iCloud sharing. Try again.";
+      const ready = await owner.prepareInvitation(prepared);
+      if (attempt !== request) return;
+      openSharingHost();
+      await settleWithin(owner.showInvitations(ready, invitationHost), shareUIWait, shareUITimeout);
+    } catch (error) {
+      if (attempt === request) dialogStatus.textContent = sharingFailureMessage("Couldn’t open iCloud sharing", error);
     } finally {
-      invitationHost.close();
       showingInvitations = false;
+      dismissSharingHost();
       if (attempt === request) trigger.focus({ preventScroll: true });
     }
   }
@@ -642,27 +695,61 @@ export function createSharedNoteDialog({ currentSession, markdownHTML, enterInvi
     const context = owned;
     const attempt = request;
     publishButton.disabled = true;
+    viewLinkButton.disabled = true;
     dialogStatus.textContent = "Publishing a view-only snapshot…";
     try {
-      const snapshot = await context.snapshot();
-      const publication = await attachments?.publication();
-      if (attempt !== request || owned !== context) return;
-      context.viewPrepared = await context.viewer.prepare(context.prepared.noteID, {
-        title: snapshot.title, bodyPlainText: snapshot.bodyPlainText,
-        bodyMarkdown: snapshot.bodyPlainText, bodyDelta: snapshot.bodyDelta,
-      }, publication);
-      if (attempt !== request || owned !== context) return;
-      viewLinkButton.hidden = false;
-      dialogStatus.textContent = "Snapshot published. Open iCloud to copy its view-only link.";
-    } catch (_) {
-      if (attempt === request) dialogStatus.textContent = "Couldn’t publish the view-only snapshot. Try again.";
+      const prepared = await publishSnapshot(context, attempt);
+      if (prepared && attempt === request && owned === context) {
+        dialogStatus.textContent = "Snapshot published. Get the view-only link to copy it.";
+      }
+    } catch (error) {
+      if (attempt === request) dialogStatus.textContent = sharingFailureMessage("Couldn’t publish the view-only snapshot", error);
     } finally {
-      if (attempt === request) publishButton.disabled = false;
+      if (attempt === request) {
+        publishButton.disabled = false;
+        viewLinkButton.disabled = false;
+      }
     }
   });
-  viewLinkButton.addEventListener("click", () => {
-    if (owned?.viewPrepared) void showInvitations(owned.viewer, owned.viewPrepared, viewLinkButton);
+  viewLinkButton.addEventListener("click", async () => {
+    const context = owned;
+    if (!context?.viewer || viewLinkButton.disabled || publishButton.disabled) return;
+    const attempt = request;
+    viewLinkButton.disabled = true;
+    publishButton.disabled = true;
+    dialogStatus.textContent = "Getting the view-only link…";
+    try {
+      if (!context.viewPrepared) {
+        if (!context.snapshot) throw new Error("Publish a view-only snapshot first.");
+        const prepared = await publishSnapshot(context, attempt);
+        if (!prepared) return;
+      }
+      const url = await context.viewer.viewOnlyLink(context.viewPrepared);
+      if (attempt !== request || owned !== context) return;
+      showViewLink(url);
+      const copied = await writeClipboard(url);
+      if (attempt !== request || owned !== context) return;
+      dialogStatus.textContent = copied
+        ? "View-only link copied."
+        : "View-only link ready. Copy it if the clipboard is blocked.";
+    } catch (error) {
+      if (attempt === request) dialogStatus.textContent = sharingFailureMessage("Couldn’t open iCloud sharing", error);
+    } finally {
+      if (attempt === request) {
+        viewLinkButton.disabled = false;
+        publishButton.disabled = false;
+      }
+    }
   });
+  copyViewLinkButton.addEventListener("click", async () => {
+    const url = viewLinkInput.value;
+    if (!url) return;
+    const copied = await writeClipboard(url);
+    dialogStatus.textContent = copied
+      ? "View-only link copied."
+      : "View-only link ready. Copy it if the clipboard is blocked.";
+  });
+  viewLinkInput.addEventListener("focus", () => viewLinkInput.select());
   closeButton.addEventListener("click", () => { if (!publishButton.disabled) dialog.close(); });
   dialog.addEventListener("cancel", event => { if (publishButton.disabled) event.preventDefault(); });
   dialog.addEventListener("close", () => {

@@ -1,9 +1,14 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.47";
+export const WEB_VERSION = "0.1.48";
 export const releaseNotes = [
   {
+    version: "0.1.48", date: "2026-12-10",
+    Improved: ["The current release note now has a visible migration setup action. It opens owner verification; it does not migrate notes. A read-only scan and conversion remain gated on owner authorization and iPhone compatibility."],
+    action: "flagship-migration",
+  },
+  {
     version: "0.1.47", date: "2026-12-10",
-    Improved: ["The legacy-note migration release note opens the owner setup in Settings. Verified owners can run a read-only scan; conversion remains unavailable until iPhone compatibility is verified."],
+    Improved: ["Prepared guarded legacy-note migration support. Production access remains disabled pending owner verification and iPhone compatibility checks."],
   },
   {
     version: "0.1.46", date: "2026-12-10",
@@ -12,7 +17,6 @@ export const releaseNotes = [
   {
     version: "0.1.45", date: "2026-12-10",
     Improved: ["Prepared guarded legacy-note migration support. Production access remains disabled pending owner verification and iPhone compatibility checks."],
-    action: "flagship-migration",
   },
   {
     version: "0.1.44", date: "2026-12-10",
@@ -237,7 +241,8 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
-  "0.1.47": { title: "Open the legacy note migration" },
+  "0.1.48": { title: "Find the legacy note migration setup" },
+  "0.1.47": { title: "Guarded legacy note migration" },
   "0.1.45": { title: "Guarded legacy note migration" },
   "0.1.46": { title: "Publish an existing snapshot" },
   "0.1.44": { title: "View-only share link" },

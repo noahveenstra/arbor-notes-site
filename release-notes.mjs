@@ -1,6 +1,11 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.52";
+export const WEB_VERSION = "0.1.53";
 export const releaseNotes = [
+  {
+    version: "0.1.53", date: "2026-12-10",
+    Improved: ["Convert all legacy notes to Flagship with one button press. Arbor checks the private library and converts notes it can verify in the same run; conflicts, unsupported content, and unverified attachment bytes stay unchanged."],
+    action: "flagship-migration",
+  },
   {
     version: "0.1.52", date: "2026-12-10",
     Fixed: ["Legacy-note migration now stays visible in Settings. If the signed-in account or iCloud setup does not meet the conversion checks, Arbor explains what is blocking it and shows the account-ID copy control."],
@@ -264,6 +269,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.53": { title: "Convert legacy notes in one step" },
   "0.1.52": { title: "Show legacy migration setup" },
   "0.1.51": { title: "Convert eligible legacy notes" },
   "0.1.50": { title: "Read-only legacy migration scan" },

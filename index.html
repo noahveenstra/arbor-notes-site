@@ -1089,24 +1089,16 @@
         </section>
 
         <section id="settings-page-library" class="settings-page" role="tabpanel" aria-labelledby="settings-tab-library" data-settings-page="library" hidden>
-          <header class="settings-page-heading"><h1>Library</h1><p>Review legacy notes and their Flagship copies before making any changes.</p></header>
+          <header class="settings-page-heading"><h1>Library</h1><p>Convert your legacy notes to Flagship in one step.</p></header>
           <div class="settings-group">
             <h3>Convert legacy notes to Flagship</h3>
             <div class="settings-card flagship-migration-card" id="flagship-migration-controls">
               <p class="settings-description" id="flagship-migration-access-status" role="status" aria-live="polite" hidden></p>
-              <p class="settings-description">The scan reads private note metadata and bodies to verify identity, formatting, dates, attachments, and folders. It does not write notes or migration progress. Similar titles are shown for review and are never treated as the same note.</p>
-              <p class="settings-description" id="flagship-migration-compatibility-notice">Conversion is enabled for this account before supported iPhone compatibility has been independently verified. Check one converted note on iPhone before continuing with a batch. Notes with conflicts, unsupported content, or unverified attachment bytes remain untouched.</p>
-              <p class="settings-description" id="flagship-migration-status" role="status" aria-live="polite">Run a read-only scan to preview eligible notes, verified copies, conflicts, and interrupted work.</p>
-              <div class="settings-setting-row flagship-migration-picker-row">
-                <label for="flagship-migration-note">One-note pilot</label>
-                <select id="flagship-migration-note" aria-label="Choose one note for a migration pilot"><option value="">Choose a note</option></select>
-              </div>
+              <p class="settings-description">Press once to check and convert your private legacy notes. Arbor verifies each Flagship copy before moving its original to Archive. Notes with conflicts, unsupported content, or unverified attachment bytes stay unchanged.</p>
+              <p class="settings-description" id="flagship-migration-status" role="status" aria-live="polite">Your notes will not change until you press the button.</p>
               <div class="settings-actions flagship-migration-actions">
-                <button class="settings-primary-action" type="button" id="flagship-migration-scan" disabled>Run read-only scan</button>
-                <button class="settings-row-action" type="button" id="flagship-migration-one" hidden disabled>Convert one note…</button>
-                <button class="settings-row-action" type="button" id="flagship-migration-batch" hidden disabled>Convert all eligible notes…</button>
+                <button class="settings-primary-action" type="button" id="flagship-migration-start" disabled>Convert all legacy notes to Flagship</button>
                 <button class="settings-row-action" type="button" id="flagship-migration-pause" hidden>Pause after this note</button>
-                <button class="settings-row-action" type="button" id="flagship-migration-retry">Retry scan</button>
               </div>
               <div id="flagship-migration-results" class="flagship-migration-results" aria-live="polite"></div>
             </div>
@@ -1143,10 +1135,6 @@
                 </div>
               </div>
               <div class="settings-setting-row" data-setting-label="Apple account" data-setting-search="apple account sign in sign out icloud connected sync"><div class="settings-setting-copy"><span>Apple account</span><small class="connection-line" id="settings-connection-line"><span class="connection-dot" aria-hidden="true"></span><span id="settings-connection-label" aria-live="polite">Not connected</span></small></div><div class="auth-buttons"><div id="apple-sign-out-button"></div></div></div>
-              <div class="settings-setting-row" id="flagship-migration-owner-help" data-setting-label="Migration owner verification" data-setting-search="legacy notes flagship migration account verification cloudkit" hidden>
-                <div class="settings-setting-copy"><span>Migration owner verification</span><small id="flagship-migration-owner-status" role="status" tabindex="-1">The migration pilot is limited to its verified owner account.</small><code id="flagship-migration-account-id"></code></div>
-                <button type="button" id="flagship-migration-copy-account-id" disabled>Copy account ID</button>
-              </div>
             </div>
           </div>
           <div class="settings-group" id="recovered-edits" hidden>

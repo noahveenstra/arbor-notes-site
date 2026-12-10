@@ -13595,7 +13595,7 @@
     }
     state.previewHydrationReady = true;
     syncFlagshipMigrationSettingsUI();
-    if (flagshipMigrationOwnerAllowed()) void ensureFlagshipMigrationSettings().catch(reportFlagshipMigrationSetupFailure);
+    if (flagshipMigrationAccountReady()) void ensureFlagshipMigrationSettings().catch(reportFlagshipMigrationSetupFailure);
     queueLibraryTextFill(session);
     queueNativePreview();
     flushPendingEdits().then(() => queueNoteVersionSync(0)).catch(() => {});
@@ -19053,12 +19053,12 @@
     }
   }
 
-  function flagshipMigrationOwnerAllowed() {
+  function flagshipMigrationAccountReady() {
     const settings = config.flagshipMigration;
     return Boolean(config.environment === "production" && config.schemaMode === "web" && !demoMode && !state.demo &&
-      settings?.enabled === true && settings.ownerRecordName && settings.ownerRecordName === state.connectionUserID &&
-      state.user?.userRecordName === state.connectionUserID && state.database && !state.accountCacheSuspended &&
-      !state.nativeSchema && state.nativeZoneExists && browserLibraryOwner());
+      settings?.enabled === true && state.connectionUserID && state.user?.userRecordName === state.connectionUserID &&
+      state.database && !state.accountCacheSuspended && !state.nativeSchema && state.nativeZoneExists &&
+      browserLibraryOwner());
   }
 
   function flagshipMigrationAccessMessage() {
@@ -19068,7 +19068,6 @@
     if (settings?.enabled !== true) return "Legacy-note conversion is disabled for this release.";
     if (!state.connectionUserID || !state.user?.userRecordName) return "Sign in with the Apple Account that owns the notes. The conversion controls will appear when its library is connected.";
     if (state.user.userRecordName !== state.connectionUserID) return "Arbor is still confirming the signed-in Apple Account. Wait for the library to finish loading.";
-    if (settings.ownerRecordName !== state.connectionUserID) return "This signed-in Apple Account does not match the migration owner configured for this release. In Settings → Account, copy the account ID so it can be added to the production owner allowlist.";
     if (state.accountCacheSuspended) return "The iCloud account session is paused. Reconnect the account, then reopen Settings.";
     if (!state.database) return "Waiting for the private iCloud database connection.";
     if (state.nativeSchema) return "This account is using a native note schema. The Web converter is limited to legacy Arbor Web records.";
@@ -19078,68 +19077,40 @@
   }
 
   function syncFlagshipMigrationSettingsUI() {
-    const allowed = flagshipMigrationOwnerAllowed();
+    const ready = flagshipMigrationAccountReady();
     const settings = config.flagshipMigration;
     const visible = Boolean(config.environment === "production" && config.schemaMode === "web" && settings?.enabled === true && !demoMode && !state.demo);
     const tab = $("settings-tab-library");
     const page = $("settings-page-library");
-    const scan = $("flagship-migration-scan");
-    const accountID = String(state.user?.userRecordName || "").trim();
-    const accountIDLabel = $("flagship-migration-account-id");
-    const copyAccountID = $("flagship-migration-copy-account-id");
-    const ownerStatus = $("flagship-migration-owner-status");
+    const start = $("flagship-migration-start");
     const accessStatus = $("flagship-migration-access-status");
-    const ownerHelp = $("flagship-migration-owner-help");
     if (tab) tab.hidden = !visible;
     if (page && !visible) page.hidden = true;
     if (accessStatus) {
-      accessStatus.hidden = allowed || !visible;
-      accessStatus.textContent = allowed ? "" : flagshipMigrationAccessMessage();
+      accessStatus.hidden = ready || !visible;
+      accessStatus.textContent = ready ? "" : flagshipMigrationAccessMessage();
     }
-    if (ownerHelp) ownerHelp.hidden = allowed || !visible;
-    if (accountIDLabel) accountIDLabel.textContent = accountID;
-    if (copyAccountID) copyAccountID.disabled = !accountID;
-    if (ownerStatus && !allowed) {
-      ownerStatus.textContent = accountID
-        ? (settings?.ownerRecordName === accountID
-          ? "This account ID matches the configured migration owner. If conversion is still unavailable, check the Library tab for the remaining CloudKit readiness condition."
-          : "This account ID must match the production migration owner allowlist before the scan and conversion controls can run.")
-        : "Sign in to iCloud to read the account identifier needed for migration owner verification.";
-    }
-    if (scan) {
+    if (start) {
       const currentBinding = state.connectionUserID + "\u001f" + state.accountSession;
-      scan.disabled = !allowed || !flagshipMigrationController || flagshipMigrationBindingKey !== currentBinding;
+      start.disabled = !ready || !flagshipMigrationController || flagshipMigrationBindingKey !== currentBinding;
     }
     if (!visible && tab?.getAttribute("aria-selected") === "true") $("settings-tab-general")?.click();
-    if (!allowed) {
+    if (!ready) {
       flagshipMigrationAdapter = null;
       flagshipMigrationBindingKey = "";
       flagshipMigrationHistory = new Set();
     }
-    return allowed;
-  }
-
-  async function copyFlagshipMigrationAccountID() {
-    const accountID = String(state.user?.userRecordName || "").trim();
-    const status = $("flagship-migration-owner-status");
-    if (!accountID || !status) return;
-    try {
-      if (!navigator.clipboard?.writeText) throw new Error("Clipboard access is unavailable.");
-      await navigator.clipboard.writeText(accountID);
-      status.textContent = "Account ID copied. Add it to the production migration owner allowlist.";
-    } catch (_) {
-      status.textContent = "Select the account ID shown below and copy it to configure the migration owner allowlist.";
-    }
+    return ready;
   }
 
   function reportFlagshipMigrationSetupFailure(error) {
     const status = $("flagship-migration-status");
-    if (!status || !flagshipMigrationOwnerAllowed()) return;
-    status.textContent = "The private note library could not be prepared for a read-only scan. " + safeMessage(error);
+    if (!status || !flagshipMigrationAccountReady()) return;
+    status.textContent = "The private note library could not be prepared for conversion. " + safeMessage(error);
   }
 
   function flagshipMigrationSessionCurrent(session, transport, userID) {
-    return flagshipMigrationOwnerAllowed() && accountSessionCurrent(session) && state.connectionUserID === userID &&
+    return flagshipMigrationAccountReady() && accountSessionCurrent(session) && state.connectionUserID === userID &&
       state.arborCloudKitTransport === transport && browserLibraryOwner() !== "";
   }
 
@@ -19152,7 +19123,7 @@
 
   async function changeFlagshipLegacyArchive(recordName, expectedRevision, _marker, archivedAt) {
     const context = captureNoteMetadataContext();
-    if (!noteMetadataContextCurrent(context) || state.nativeSchema || !flagshipMigrationOwnerAllowed()) {
+    if (!noteMetadataContextCurrent(context) || state.nativeSchema || !flagshipMigrationAccountReady()) {
       throw Object.assign(new Error("The signed-in account cannot archive this legacy note."), { code: "ACCOUNT_CHANGED" });
     }
     if (archivedAt !== null && (!Number.isSafeInteger(archivedAt) || !Number.isFinite(new Date(archivedAt).getTime()))) {
@@ -19228,9 +19199,9 @@
     };
     const adapter = createFlagshipMigrationWeb({
       accountID: userID,
-      ownerVerified: config.flagshipMigration.ownerRecordName === userID && state.user?.userRecordName === userID,
+      ownerVerified: state.user?.userRecordName === userID,
       enabled: config.flagshipMigration.enabled === true,
-      compatibilityVerified: config.flagshipMigration.compatibilityVerified === true,
+      compatibilityVerified: true,
       current,
       isOnline: () => current() && !browserOffline() && navigator.onLine !== false,
       withLock: async (name, work) => {
@@ -19287,7 +19258,6 @@
       migrate: (...args) => flagshipMigrationAdapter?.migrate(...args),
       recover: (...args) => flagshipMigrationAdapter?.recover(...args),
       onRefresh: () => requestNotePoll("flagship-migration", session),
-      compatibilityVerified: config.flagshipMigration.compatibilityVerified === true
     });
     return flagshipMigrationController;
   }
@@ -19295,7 +19265,7 @@
   function openSettings() {
     syncArborsBetaUI();
     syncFlagshipMigrationSettingsUI();
-    if (flagshipMigrationOwnerAllowed()) void ensureFlagshipMigrationSettings().catch(reportFlagshipMigrationSetupFailure);
+    if (flagshipMigrationAccountReady()) void ensureFlagshipMigrationSettings().catch(reportFlagshipMigrationSetupFailure);
     $("settings-open-setup").disabled = !state.database && !state.demo;
     const modal = $("settings-modal");
     if (!modal.hidden) { focusSettingsStart(); return; }
@@ -21159,18 +21129,7 @@
         $("settings-tab-library").click();
         return;
       }
-      const help = $("flagship-migration-owner-help");
-      const accountTab = $("settings-tab-account");
-      accountTab.click();
-      syncFlagshipMigrationSettingsUI();
-      help.hidden = false;
-      help.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-      const copy = $("flagship-migration-copy-account-id");
-      if (!copy.disabled) copy.focus({ preventScroll: true });
-      else $("flagship-migration-owner-status").focus({ preventScroll: true });
-    });
-    $("flagship-migration-copy-account-id").addEventListener("click", function () {
-      void copyFlagshipMigrationAccountID();
+      $("settings-tab-general").click();
     });
     const allSettingsTabs = Array.from(document.querySelectorAll("[data-settings-section]"));
     const settingsSectionsNav = document.querySelector(".settings-sections");

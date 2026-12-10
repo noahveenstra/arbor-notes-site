@@ -65,12 +65,13 @@ export function publishedAttachments({ database, share, current, verifyAccess, f
 }
 
 // Only names from the discarded publication are removed. These copies are
-// independent of both the invited note and every newer publication.
+// independent of both the invited note and every newer publication, so
+// replacing them does not need their current change tag.
 export async function discardPublishedFiles(client, zoneID, checkpoint, files, check) {
   for (let i = 0; i < files.length; i += 100) {
     check();
     await client.modifyRecords(files.slice(i, i + 100).map(({ id }) => ({
-      operationType: "delete", record: { recordName: copyName(checkpoint, id) },
+      operationType: "forceDelete", record: { recordName: copyName(checkpoint, id) },
     })), zoneID, false);
   }
 }

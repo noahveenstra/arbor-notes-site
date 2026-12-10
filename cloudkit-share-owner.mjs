@@ -11,6 +11,7 @@ const snapshotType = "ArborCollaborativeSnapshot";
 const uuidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u;
 const absent = new Set(["NOT_FOUND", "RECORD_NOT_FOUND", "UNKNOWN_ITEM", "ZONE_NOT_FOUND"]);
 const existing = new Set(["ALREADY_EXISTS", "EXISTS", "CONFLICT"]);
+const staleTag = new Set(["SERVER_RECORD_CHANGED", "CONFLICT", "RECORD_CHANGED"]);
 export const ownerAccessInterval = 12_000;
 const checkpointKeys = ["currentSnapshotRecordName"];
 const maxOwnerSnapshotSize = 15 * 1024 * 1024;
@@ -55,8 +56,11 @@ export function viewOnlyShareURL(record) {
 // A new share points at the root. An existing share only changes its public permission.
 export function shareRecordOperation({ root, publicPermission, existing }) {
   if (existing) {
-    return { operationType: "update", record: {
-      recordType: shareType, recordName: existing.recordName, recordChangeTag: existing.recordChangeTag, publicPermission,
+    const recordChangeTag = typeof existing.recordChangeTag === "string" && existing.recordChangeTag ? existing.recordChangeTag : "";
+    return { operationType: recordChangeTag ? "update" : "forceUpdate", record: {
+      recordType: shareType, recordName: existing.recordName,
+      ...(recordChangeTag ? { recordChangeTag } : {}),
+      publicPermission,
     } };
   }
   return { operationType: "create", record: {
@@ -236,15 +240,12 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
       throw new Error("iCloud did not confirm the encrypted checkpoint asset.");
     }
     const now = Date.now();
-    const rootOperation = previous
-      ? { operationType: "update", record: { recordType: noteType, recordName: noteID,
-        recordChangeTag: previous.root.recordChangeTag, fields: { currentSnapshotRecordName: encrypted("STRING", snapID) } } }
-      : { operationType: "create", record: { recordType: noteType, recordName: noteID, createShortGUID: true, fields: {
-        documentID: encrypted("STRING", noteID.toUpperCase()),
-        createdAt: encrypted("TIMESTAMP", now),
-        schemaVersion: encrypted("INT64", 1),
-        currentSnapshotRecordName: encrypted("STRING", snapID),
-      } } };
+    const createRoot = { operationType: "create", record: { recordType: noteType, recordName: noteID, createShortGUID: true, fields: {
+      documentID: encrypted("STRING", noteID.toUpperCase()),
+      createdAt: encrypted("TIMESTAMP", now),
+      schemaVersion: encrypted("INT64", 1),
+      currentSnapshotRecordName: encrypted("STRING", snapID),
+    } } };
     const checkpoint = { recordType: snapshotType, recordName: snapID, fields: collaborativeCheckpointFields({
       asset, byteCount: data.size, stateVector: snapshot.stateVector, createdAt: now,
     }) };
@@ -268,17 +269,62 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
     const priorSnapshot = previous && publishedView
       ? await readCollaborationCheckpoint(privateDatabase, previous).catch(() => null) : null;
     checkCurrent();
+    async function discardPrior() {
+      if (!priorSnapshot?.publishedFiles?.length) return;
+      const { discardPublishedFiles } = await import("./attachments/published.mjs");
+      await discardPublishedFiles(client, zoneID, previous.root.fields.currentSnapshotRecordName.value, priorSnapshot.publishedFiles, checkCurrent).catch(() => {});
+    }
     const fileRecords = publishedView ? publishedFileRecords : sharedAttachmentRecords;
-    const response = await client.modifyRecords(publishedView ? [
-      rootOperation, attachCheckpoint,
-      ...publishedFileRecords.map(record => ({ operationType: "create", record })),
-      ...(previous ? [{ operationType: "delete", record: {
-        recordName: previous.root.fields.currentSnapshotRecordName.value,
-      } }] : []),
-    ] : collaborativeShareOperations({
-      noteID, snapID, createdAt: now, stateVector: snapshot.stateVector,
-      asset, byteCount: data.size, sharedAttachmentRecords,
-    }), zoneID, true);
+    let response;
+    let operationCount = 2 + fileRecords.length;
+    if (!publishedView) {
+      response = await client.modifyRecords(collaborativeShareOperations({
+        noteID, snapID, createdAt: now, stateVector: snapshot.stateVector,
+        asset, byteCount: data.size, sharedAttachmentRecords,
+      }), zoneID, true);
+    } else {
+      const fileOperations = publishedFileRecords.map(record => ({ operationType: "create", record }));
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const fresh = previous ? await savedRecord(noteID) : null;
+        if (previous && (!fresh || fresh.recordType !== noteType || !tagOf(fresh))) {
+          throw new Error("iCloud could not confirm the published version.");
+        }
+        if (attempt > 0 && fresh?.fields?.currentSnapshotRecordName?.value === snapID) {
+          const confirmedEarly = await findRoot(noteID);
+          if (confirmedEarly?.root.fields.currentSnapshotRecordName.value === snapID) {
+            await discardPrior();
+            return confirmedEarly;
+          }
+        }
+        const replacedName = fresh?.fields?.currentSnapshotRecordName?.value;
+        const replaced = replacedName && replacedName !== snapID ? await savedRecord(replacedName) : null;
+        const replacedTag = tagOf(replaced);
+        const operations = [
+          fresh ? { operationType: "update", record: { recordType: noteType, recordName: noteID, recordChangeTag: tagOf(fresh),
+            fields: { currentSnapshotRecordName: encrypted("STRING", snapID) } } } : createRoot,
+          attachCheckpoint,
+          ...fileOperations,
+          ...(replaced ? [{ operationType: replacedTag ? "delete" : "forceDelete", record: {
+            recordName: replaced.recordName, ...(replacedTag ? { recordChangeTag: replacedTag } : {}),
+          } }] : []),
+        ];
+        operationCount = operations.length;
+        try {
+          response = await client.modifyRecords(operations, zoneID, true);
+        } catch (error) {
+          if (!staleFailure(error) || attempt === 1) throw error;
+          continue;
+        }
+        checkCurrent();
+        const failed = staleFailure(response) ? response : (response?.records || []).find(record => staleFailure(record));
+        if (!failed) break;
+        if (attempt === 1) {
+          throw Object.assign(new Error(withCloudKitReason("iCloud could not prepare the collaborative note (" + (failed.serverErrorCode || "SERVER_RECORD_CHANGED") + ").", failed)), {
+            code: failed.serverErrorCode || "SERVER_RECORD_CHANGED", reason: failed.reason,
+          });
+        }
+      }
+    }
     checkCurrent();
     const byName = new Map((response?.records || []).map(record => [record.recordName, record]));
     const root = byName.get(noteID);
@@ -308,8 +354,9 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
         code: saved?.serverErrorCode, reason: saved?.reason,
       });
     }
-    if (response.records?.length !== (previous ? 3 : 2) + fileRecords.length || !root || root.serverErrorCode || !child || child.serverErrorCode) {
-      const failed = [root, child].find(record => record?.serverErrorCode);
+    const failedOperation = (response?.records || []).find(record => record?.serverErrorCode);
+    if (response.records?.length !== operationCount || !root || !child || failedOperation) {
+      const failed = failedOperation;
       throw Object.assign(new Error(withCloudKitReason("iCloud could not prepare the collaborative note (" + (failed?.serverErrorCode || "BAD_REQUEST") + ").", failed)), {
         code: failed?.serverErrorCode, reason: failed?.reason,
       });
@@ -318,10 +365,7 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
     if (!confirmed || confirmed.root.fields.currentSnapshotRecordName.value !== snapID) {
       throw new Error("iCloud did not confirm the shared checkpoint for this note.");
     }
-    if (priorSnapshot?.publishedFiles?.length) {
-      const { discardPublishedFiles } = await import("./attachments/published.mjs");
-      await discardPublishedFiles(client, zoneID, previous.root.fields.currentSnapshotRecordName.value, priorSnapshot.publishedFiles, checkCurrent).catch(() => {});
-    }
+    await discardPrior();
     return confirmed;
   }
 
@@ -364,6 +408,26 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
     checkCurrent();
     if (prepared?.root?.recordType !== noteType || prepared.root.recordName !== prepared.noteID
         || prepared.zoneID !== zoneID) throw new Error("iCloud has not prepared this note for sharing.");
+  }
+
+  function tagOf(record) {
+    return typeof record?.recordChangeTag === "string" && record.recordChangeTag ? record.recordChangeTag : "";
+  }
+
+  function staleFailure(error) {
+    return staleTag.has(error?.code || error?.serverErrorCode);
+  }
+
+  async function savedRecord(recordName) {
+    checkCurrent();
+    try {
+      const record = await client.lookupRecord(recordName, undefined, zoneID);
+      checkCurrent();
+      return record?.deleted ? null : record;
+    } catch (error) {
+      if (absent.has(error?.code || error?.serverErrorCode)) return null;
+      throw error;
+    }
   }
 
   async function currentRoot(noteID) {

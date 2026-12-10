@@ -1,6 +1,10 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.45";
+export const WEB_VERSION = "0.1.46";
 export const releaseNotes = [
+  {
+    version: "0.1.46", date: "2026-12-10",
+    Fixed: ["Publishing a view-only snapshot again includes the change tag iCloud requires, so a note that was already published can be published again."],
+  },
   {
     version: "0.1.45", date: "2026-12-10",
     Improved: ["Prepared guarded legacy-note migration support. Production access remains disabled pending owner verification and iPhone compatibility checks."],
@@ -228,6 +232,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.46": { title: "Publish an existing snapshot" },
   "0.1.44": { title: "View-only share link" },
   "0.1.43": { title: "Rich note and published assets" },
   "0.1.42": { title: "Sharing record fields" },

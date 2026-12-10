@@ -2195,13 +2195,25 @@ var CloudKitEncryptedWebServices = class {
   }
   deleteRecord(recordName2, zoneID) {
     if (typeof recordName2 !== "string" || !recordName2) throw new TypeError("Record name is required.");
-    return this.#request("records/modify", {
-      operations: [{ operationType: "delete", record: { recordName: recordName2 } }],
+    const gone = new Set(["NOT_FOUND", "RECORD_NOT_FOUND", "UNKNOWN_ITEM"]);
+    const stale = new Set(["SERVER_RECORD_CHANGED", "CONFLICT", "RECORD_CHANGED"]);
+    const remove = (recordChangeTag) => this.#request("records/modify", {
+      operations: [{ operationType: recordChangeTag ? "delete" : "forceDelete", record: {
+        recordName: recordName2, ...recordChangeTag ? { recordChangeTag } : {}
+      } }],
       ...zoneID ? { zoneID } : {}
     }).then((payload) => {
       const result = payload.records && payload.records[0];
+      if (result?.serverErrorCode && gone.has(result.serverErrorCode)) return { recordName: recordName2, deleted: true };
       if (!result || result.serverErrorCode) throw cloudKitError("CloudKit record cleanup failed", result || payload);
       return result;
+    });
+    const current = () => this.lookupRecord(recordName2, void 0, zoneID).then((record) => typeof record.recordChangeTag === "string" ? record.recordChangeTag : "");
+    const once = () => current().then(remove);
+    return once().catch((error) => {
+      if (gone.has(error?.code)) return { recordName: recordName2, deleted: true };
+      if (!stale.has(error?.code)) throw error;
+      return once();
     });
   }
   request(operation, body, method = "POST") {

@@ -1,6 +1,11 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.49";
+export const WEB_VERSION = "0.1.50";
 export const releaseNotes = [
+  {
+    version: "0.1.50", date: "2026-12-10",
+    Improved: ["The verified owner can run a read-only legacy migration scan in Settings → Library. Conversion stays disabled until iPhone compatibility is verified."],
+    action: "flagship-migration",
+  },
   {
     version: "0.1.49", date: "2026-12-10",
     Improved: [
@@ -249,6 +254,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.50": { title: "Read-only legacy migration scan" },
   "0.1.49": { title: "Quieter iCloud checks" },
   "0.1.48": { title: "Find the legacy note migration setup" },
   "0.1.47": { title: "Guarded legacy note migration" },

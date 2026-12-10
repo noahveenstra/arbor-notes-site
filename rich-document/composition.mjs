@@ -62,17 +62,19 @@ function renameDocumentTitle(document, title) {
 
 // Discovery keeps the searchable text projection in memory. Opened bodies and unsent edits
 // use the account-scoped journal with the existing sign-out purge prefix.
-export function compositionLibrary({ owner, current, notice, changed, mergeText, preferLocalEdit, canReconcile, paintReconciled, historyAuthor, writeHistory, historyError, filingRevision, readSharedPlacements, moveSharedPlacement, readIndexSnapshot, writeIndexSnapshot, acknowledgedSave, requestDiscovery }) {
+export function compositionLibrary({ owner, current, notice, changed, mergeText, preferLocalEdit, canReconcile, paintReconciled, historyAuthor, writeHistory, historyError, filingRevision, readSharedPlacements, moveSharedPlacement, readIndexSnapshot, writeIndexSnapshot, acknowledgedSave, requestDiscovery, sharedCooldown = () => 0 }) {
   const prefix = "arbor.web.draft.rich-v1." + encodeURIComponent(owner) + ".";
   const notes = new Map();
   const handles = new Map();
   const replays = new Map();
   let remote = new Map(), generatedTitles = new Map(), cursor, discovery, pendingDiscovery;
   let discoveryReady = false;
+  const reread = new Set();
   // Cached drafts can be edited before Apple restores the account session.
   let store;
   const connected = () => Boolean(store) && navigator.onLine;
   let retryAt = 0, rateLimitTimer, consecutiveLimits = 0;
+  const paused = () => Math.max(0, retryAt - Date.now(), Number(sharedCooldown()) || 0);
   function scheduleRateLimitRetry(error) {
     const delay = cloudKitRetryDelay(error, Math.min(60_000, 2000 * 2 ** consecutiveLimits));
     if (delay === null) return false;
@@ -333,8 +335,28 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
     }
   }
 
+  async function adoptIndex() {
+    try {
+      const cached = await readIndexSnapshot?.();
+      if (!current() || cached?.format !== 1 || !Array.isArray(cached.entries) ||
+          !Array.isArray(cached.generatedTitles) || cached.cursor != null && typeof cached.cursor !== "string") return false;
+      const validEntry = ([name, note]) => typeof name === "string" && name.startsWith("rich-note-") &&
+        (note === null || note?.recordName === name && note.rich === true && typeof note.revision === "string" && typeof note.editorBody === "string");
+      const validTitle = ([name, title]) => typeof name === "string" && name.startsWith("rich-note-") &&
+        (title === null || typeof title === "string");
+      if (!cached.entries.every(validEntry) || !cached.generatedTitles.every(validTitle)) return false;
+      remote = new Map(cached.entries);
+      generatedTitles = new Map(cached.generatedTitles.filter(([, title]) => typeof title === "string"));
+      cursor = cached.cursor || undefined;
+      loadIndex();
+      discoveryReady = true;
+      changed();
+      return true;
+    } catch { return false; }
+  }
+
   function discover(quiet = false, canContinue) {
-    if (!current() || !connected() || Date.now() < retryAt) return;
+    if (!current() || !connected() || paused() > 0) return;
     discovery ??= refresh(canContinue)
       .finally(() => { discovery = undefined; });
     if (canContinue) return discovery;
@@ -552,7 +574,10 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           clearTimeout(timer);
           void deliverHistory();
           if (locationFlight) return locationFlight.catch(() => {}).then(sync);
-          if (!flight && Date.now() < retryAt) return Promise.resolve();
+          if (!flight && paused() > 0) {
+            timer = setTimeout(sync, Math.min(2 ** 31 - 1, paused()));
+            return Promise.resolve();
+          }
           if (!flight) flight = drain().catch(error => {
             if (!scheduleRateLimitRetry(error) && current()) notice(withCloudKitReason(error.message, error));
           }).finally(() => { flight = null; });
@@ -572,7 +597,15 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           const hint = remote.get(name);
           if (!hint || hint.revision === base) return;
           const fresh = await store.read(id);
-          if (locationFlight || !fresh || fresh.revision !== hint.revision || !eligible() || hint !== remote.get(name)) return;
+          if (locationFlight || !fresh || !eligible() || hint !== remote.get(name)) return;
+          if (fresh.revision !== hint.revision) {
+            if (!reread.has(id)) {
+              reread.add(id);
+              requestDiscovery?.();
+            }
+            return;
+          }
+          reread.delete(id);
           const document = decodeDocument(fresh.body);
           const bytes = decoder.decode(fresh.body);
           if (bytes !== row.draft) checkpointHistory();
@@ -750,9 +783,9 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
     });
   }
   async function retryPending() {
-    if (!current() || !connected() || Date.now() < retryAt) return;
+    if (!current() || !connected() || paused() > 0) return;
     for (const name of [...notes.keys()]) {
-      if (!current() || Date.now() < retryAt) return;
+      if (!current() || paused() > 0) return;
       const id = name.slice("rich-note-".length);
       const active = handles.get(id);
       if (active) { await active.sync(); continue; }
@@ -791,7 +824,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
       });
     },
     connect(authenticatedStore) { check(); store = authenticatedStore; },
-    notes, current, prefix, loadIndex, discover, editableDocument, remapTextSelection,
+    notes, current, prefix, loadIndex, adoptIndex, discover, editableDocument, remapTextSelection,
     get discoveryReady() { return discoveryReady && !discovery && !pendingDiscovery; },
     get saving() { return [...handles.values()].some(handle => handle.saving()); },
     retry: retryPending

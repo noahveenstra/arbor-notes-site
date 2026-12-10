@@ -88,14 +88,16 @@ export function accountStorage(privateClient, sharedClient, owner, current) {
   };
 }
 
-export function renderStorage(meter, usage, plan) {
+export function renderStorage(meter, usage, plan, freshness = {}) {
   const capped = plan === "Free";
   const percent = usage && usage.total * 100 / freeAllowance;
   const value = !usage ? "–" : !capped ? "∞" : percent > 0 && percent < 1 ? "<1" : String(Math.floor(percent));
   const amount = usage && formatBytes(usage.total);
+  const stale = Boolean(usage) && freshness.fresh === false;
   const label = !usage ? "Note and attachment storage usage unavailable" :
     (capped ? value + "% of note and attachment storage used · " + amount + " of 1 GB" : amount + " used · Canopy") +
-    " · Notes: " + formatBytes(usage.notes) + " · Attachments: " + formatBytes(usage.attachments);
+    " · Notes: " + formatBytes(usage.notes) + " · Attachments: " + formatBytes(usage.attachments) +
+    (stale ? " Last measured. This is not a current total." : "");
   meter.querySelector("span").textContent = usage && capped ? value + "%" : value;
   meter.querySelector(".storage-progress").style.strokeDasharray = Math.min(capped ? percent || 0 : 0, 100) + " 100";
   meter.title = label;

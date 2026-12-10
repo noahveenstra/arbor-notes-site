@@ -98,7 +98,7 @@ export function attachmentEditor({ account, note, current, originals, root, pick
     paint(entry);
     if (staged) {
       await staging.retain(entry.id, () => originals(() => active(entry)), events.signal, file);
-      window.dispatchEvent(new Event("arbor-storage-changed"));
+      window.dispatchEvent(new CustomEvent("arbor-storage-changed", { detail: { reason: "attachment" } }));
       entry.status = "";
     }
   }

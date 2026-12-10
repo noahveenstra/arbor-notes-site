@@ -26,6 +26,27 @@
   const launchLibrary = window.ArborLaunchLibrary;
   let attachmentModule, richAttachments;
   let richLibrary, richReady, richOwner, activeRichNote, readRichDocument, richInputProblem;
+  let syncLead = null;
+  void installRequestTrace();
+  async function installRequestTrace() {
+    try {
+      const [{ createRequestCounter, installRequestCounter }, { WEB_VERSION }] = await Promise.all([
+        import("./request-counter.mjs"),
+        import("./release-notes.mjs"),
+      ]);
+      const counter = createRequestCounter({ build: WEB_VERSION });
+      installRequestCounter(counter, window);
+      window.arborRequestTrace = {
+        enable() { counter.enable(); },
+        disable() { counter.disable(); },
+        markSteady() { counter.markSteady(); },
+        summary(windowMs) { return counter.summary(windowMs); },
+        exportSummary(windowMs) { return JSON.stringify(counter.summary(windowMs ?? 600_000), null, 2); },
+      };
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("cktrace") === "1" || params.has("cktrace")) counter.enable();
+    } catch { /* The request counter is optional and must not block notes. */ }
+  }
   let flagshipMigrationController, flagshipMigrationAdapter, flagshipMigrationBindingKey = "", flagshipMigrationHistory = new Set();
   let manualOrderOrders = new Map(), manualOrderSyncSignature = "", manualOrderRefreshPromise = null, manualOrderWritePromise = Promise.resolve(), manualOrderAccount = "", manualOrderDrag = null, manualOrderRichReady = false;
   let notePinIndex = new Map(), notePinAccount = "", notePinSignature = "", notePinRefreshPromise = null;
@@ -722,6 +743,9 @@
     clearCapture();
     state.notePoller?.stop();
     state.notePoller = null;
+    syncLead?.stop();
+    syncLead = null;
+    state.syncLead = null;
     state.realtimeSyncPromise = null;
     window.clearTimeout(state.saveTimer);
     state.saveTimer = undefined;
@@ -7721,6 +7745,7 @@
       richLibrary = adapter.compositionLibrary({ owner, current,
         acknowledgedSave: () => confirmedNoteWrite(cacheSession),
         requestDiscovery: () => requestNotePoll("notification", cacheSession),
+        sharedCooldown: () => cloudCooldown(),
         readIndexSnapshot: () => readRichIndexSnapshot(cacheKey, cacheSession),
         writeIndexSnapshot: snapshot => writeRichIndexSnapshot(cacheKey, cacheSession, snapshot),
         async readSharedPlacements(noteIds) {
@@ -12742,8 +12767,9 @@
   }
 
   function confirmedNoteWrite(session) {
-    requestNotePoll("saved", session);
-    if (accountSessionCurrent(session)) window.dispatchEvent(new Event("arbor-storage-changed"));
+    // The debounced upload already happened. Do not start a follow-up poll
+    // and do not scan storage for a text save.
+    if (accountSessionCurrent(session)) syncLead?.publishInvalidate(["library"]);
   }
 
   function notePollBusy() {
@@ -12751,33 +12777,95 @@
       Boolean(noteSelectionOperation || pendingRichOpens.size);
   }
 
+  async function adoptLeaderLibrary() {
+    const library = richLibrary;
+    try { await library?.adoptIndex?.(); }
+    catch { /* The next foreground check reads iCloud. */ }
+    const handle = activeRichNote;
+    const editor = state.editor;
+    if (handle && editor?.canPaintRich?.() && !state.dirty && state.saveFlightCount === 0) {
+      await handle.refresh(() => handle === activeRichNote && editor.canPaintRich?.(), editor.replaceRichDocument, true);
+    }
+  }
+
   async function startRealtimeSync(session) {
-    const { notePolling } = await import("./note-polling.mjs");
+    const [{ notePolling }, { syncCoordination }] = await Promise.all([
+      import("./note-polling.mjs"),
+      import("./sync-coordination.mjs"),
+    ]);
     if (!accountSessionCurrent(session) || (!state.nativeZoneID && !richReady)) return;
+    const accountKey = state.connectionUserID;
+    if (!accountKey) return;
     state.notePoller?.stop();
+    syncLead?.stop();
+    const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("arbor.web.sync.v1." + accountKey) : null;
+    let storage = null;
+    try { storage = window.localStorage; } catch { storage = null; }
+    const transport = state.arborCloudKitTransport;
+    syncLead = syncCoordination({
+      accountKey,
+      locks: typeof navigator !== "undefined" ? navigator.locks : null,
+      channel,
+      storage,
+      visible: () => document.visibilityState === "visible",
+      online: () => !browserOffline(),
+      onLeader(leading) {
+        state.notePoller?.wake();
+        if (leading && syncLead?.remaining() === 0) requestNotePoll("return", session);
+      },
+      onInvalidate() {
+        if (syncLead?.isLeader()) {
+          if (syncLead.remaining() === 0) requestNotePoll("notification", session);
+          return;
+        }
+        void adoptLeaderLibrary();
+      },
+      onClear() {
+        void (async () => {
+          await flushPendingEdits().catch(() => {});
+          if (richLibrary?.current()) await richLibrary.retry().catch(() => {});
+          if (syncLead?.isLeader() && syncLead.remaining() === 0) requestNotePoll("return", session);
+        })();
+      },
+      onDeadline: until => transport?.holdUntil?.(until),
+    });
+    state.syncLead = syncLead;
+    transport?.bindSharedRetry?.({
+      remaining: () => syncLead?.remaining() ?? 0,
+      limited: info => syncLead?.observeLimit(info),
+    });
+    let markedSteady = false;
     state.notePoller = notePolling({
       available: () => accountSessionCurrent(session) && !state.prepareInitialNotes &&
-        !state.loadingRecords && document.visibilityState === "visible" && !browserOffline(),
+        !state.loadingRecords && document.visibilityState === "visible" && !browserOffline() &&
+        Boolean(syncLead?.isLeader()),
       busy: notePollBusy,
       cooldown: cloudCooldown,
       retryDelay: (error, fallback) => window.ArborCloudKitWebServices?.cloudKitRetryDelay(error, fallback),
-      withLock: work => navigator.locks ? navigator.locks.request(
-        "arbor.web.note-poll." + state.connectionUserID, { ifAvailable: true }, lock => lock && work()) : work(),
+      jitter: () => Math.floor(Math.random() * 15_000),
       async poll(canContinue) {
-        const metadataChanged = await refreshZoneRecords(session, canContinue);
-        await reconcileCachedFolders(session, canContinue);
-        if (!canContinue()) return metadataChanged;
-        const library = richLibrary;
-        const richChanged = library?.current() && await library.discover(true, canContinue);
-        const handle = activeRichNote, editor = state.editor;
-        const canPaint = () => canContinue() && library === richLibrary && library?.current() &&
-          handle === activeRichNote && editor === state.editor && editor?.canPaintRich?.();
-        if (handle && canPaint()) await handle.refresh(canPaint, editor.replaceRichDocument, true);
-        if (metadataChanged || richChanged) window.dispatchEvent(new Event("arbor-storage-changed"));
-        return metadataChanged || richChanged;
+        try {
+          const metadataChanged = await refreshZoneRecords(session, canContinue);
+          await reconcileCachedFolders(session, canContinue);
+          if (!canContinue()) return metadataChanged;
+          const library = richLibrary;
+          const richChanged = Boolean(library?.current() && await library.discover(true, canContinue));
+          const handle = activeRichNote, editor = state.editor;
+          const canPaint = () => canContinue() && library === richLibrary && library?.current() &&
+            handle === activeRichNote && editor === state.editor && editor?.canPaintRich?.();
+          if (handle && canPaint()) await handle.refresh(canPaint, editor.replaceRichDocument, true);
+          if (metadataChanged || richChanged) syncLead?.publishInvalidate(["library"]);
+          else syncLead?.clearAttempts?.();
+          return Boolean(metadataChanged || richChanged);
+        } finally {
+          if (!markedSteady) {
+            markedSteady = true;
+            window.arborRequestTrace?.markSteady?.();
+          }
+        }
       }
     });
-    requestNotePoll("start", session);
+    syncLead.start();
   }
 
   async function configureRealtimeNotifications(session) {
@@ -13316,38 +13404,60 @@
           },
           fetchImpl: (url, init) => transport.fetchForSession(url, init, isCurrent)
         });
+        let allowWhileEditing = false;
         const read = accountStorage(client("private"), client("shared"), userID,
-          () => isCurrent() && !document.hidden && !browserOffline() && !notePollBusy() && cloudCooldown() === 0);
+          () => isCurrent() && !document.hidden && !browserOffline() &&
+            (allowWhileEditing || !notePollBusy()) && cloudCooldown() === 0);
         const meter = $("storage-meter");
         // All current Web accounts use the Free plan.
         const plan = "Free";
-        let busy = false, timer, nextRead = 0;
+        let busy = false, queued = false, timer, last = null;
         const events = new AbortController();
-        async function refresh() {
-          if (!isCurrent() || events.signal.aborted) return;
-          if (!busy && !document.hidden && !browserOffline()) {
-            if (notePollBusy() || cloudCooldown() > 0) {
-              timer = setTimeout(refresh, Math.max(1000, cloudCooldown()));
-              return;
-            }
-            busy = true;
-            nextRead = Date.now() + 60_000;
-            try { const usage = await read(); if (isCurrent() && !events.signal.aborted) renderStorage(meter, usage, plan); }
-            catch { if (isCurrent()) renderStorage(meter, null, plan); }
-            finally { busy = false; }
+        function paint(fresh) {
+          if (!last) { renderStorage(meter, null, plan); return; }
+          renderStorage(meter, { notes: last.notes, attachments: last.attachments, total: last.total }, plan, { fresh });
+        }
+        async function refresh(reason, opened = false) {
+          if (!isCurrent() || events.signal.aborted || document.hidden || browserOffline()) return;
+          if (busy) { queued = queued || opened; return; }
+          // Opening the meter is an explicit read. Typing must not delay it.
+          // An iCloud wait still applies, and the shown total stays marked stale.
+          if (cloudCooldown() > 0 || (!opened && notePollBusy())) {
+            if (last) paint(false);
+            clearTimeout(timer);
+            timer = setTimeout(() => refresh(reason, opened), Math.max(1000, cloudCooldown() || 1000));
+            return;
+          }
+          busy = true;
+          allowWhileEditing = opened;
+          try {
+            const usage = await read();
+            if (isCurrent() && !events.signal.aborted) { last = usage; paint(true); }
+          } catch {
+            if (isCurrent()) last ? paint(false) : renderStorage(meter, null, plan);
+          } finally {
+            allowWhileEditing = false;
+            busy = false;
+            if (queued && !events.signal.aborted) { queued = false; void refresh("open", true); }
           }
         }
-        function schedule() {
+        function invalidate(reason) {
+          if (last) paint(false);
           clearTimeout(timer);
-          if (!document.hidden) timer = setTimeout(refresh, Math.max(700, nextRead - Date.now()));
+          timer = setTimeout(() => refresh(reason), Math.max(700, cloudCooldown()));
         }
-        for (const event of ["focus", "online", "arbor-storage-changed"]) window.addEventListener(event, schedule, {signal: events.signal});
-        document.addEventListener("visibilitychange", schedule, {signal: events.signal});
+        window.addEventListener("arbor-storage-changed", event => {
+          const reason = event.detail?.reason;
+          if (reason === "attachment" || reason === "accounting") invalidate(reason);
+        }, { signal: events.signal });
+        const openStorage = () => { if (last) paint(false); void refresh("open", true); };
+        meter.addEventListener("focus", openStorage, { signal: events.signal });
+        meter.addEventListener("pointerdown", openStorage, { signal: events.signal });
         stopStorageMeter = () => {
           events.abort(); clearTimeout(timer); renderStorage(meter, null, plan);
           stopStorageMeter = null;
         };
-        schedule();
+        void refresh("startup");
       });
       Promise.all([prepareRichLibrary(), import("./private-rich-notes.mjs")]).then(async ([library, module]) => {
         if (!library?.current() || !isCurrent()) return;
@@ -13548,6 +13658,10 @@
   async function retryNoteLoad() {
     const session = state.accountSession;
     if (!accountSessionCurrent(session) || state.loadingRecords) return;
+    if (cloudCooldown() > 0) {
+      setConnection("Connected · waiting to sync", false);
+      return;
+    }
     setConnection("Refreshing notes…", false);
     if (!(await loadZoneRecordsWithFeedback(session))) return;
     if (session !== state.accountSession) return;
@@ -15047,7 +15161,7 @@
   }
 
   function scheduleSave(bodyChanged, historyOptions) {
-    editorActiveUntil = Date.now() + 5000;
+    editorActiveUntil = Date.now() + 1000;
     pauseProposalScans();
     if (activeRichNote) { persistRichInput(historyOptions); return; }
     if (sharedPage) { sharedNoteDialog?.change(); return; }
@@ -21421,19 +21535,27 @@
         (!event.newValue || event.newValue !== state.connectionUserID)) clearCapture();
   });
   let lastSettingsRefresh = -Infinity;
+  let lastOrderRefresh = -Infinity;
   function returnToWebNotes() {
+    syncLead?.visibilityChanged();
     state.notePoller?.wake();
-    if (document.visibilityState === "visible" && !browserOffline()) {
-      requestNotePoll("return");
-      if (Date.now() - lastSettingsRefresh < 1000) return;
-      lastSettingsRefresh = Date.now();
-      refreshAutoFilingPreference();
-      refreshWritingPreferences();
+    if (document.visibilityState !== "visible" || browserOffline()) return;
+    requestNotePoll("return");
+    if (document.visibilityState === "visible" && !browserOffline() && cloudCooldown() === 0 &&
+        Date.now() - lastOrderRefresh >= 1000) {
+      lastOrderRefresh = Date.now();
       void refreshNotePins(true);
       void refreshManualOrders(true);
       void refreshManualFolderOrders(true);
-      void syncKeyboardShortcutPreferences(state.accountSession);
     }
+    if (cloudCooldown() > 0 || Date.now() - lastSettingsRefresh < 120_000) return;
+    lastSettingsRefresh = Date.now();
+    refreshAutoFilingPreference();
+    refreshWritingPreferences();
+    void refreshNotePins();
+    void refreshManualOrders();
+    void refreshManualFolderOrders();
+    void syncKeyboardShortcutPreferences(state.accountSession);
   }
   window.addEventListener("focus", returnToWebNotes);
   window.addEventListener("pageshow", event => { if (event.persisted) returnToWebNotes(); });

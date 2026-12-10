@@ -1,4 +1,5 @@
 import { cloudKitAssetURL } from "./cloudkit-share-reader.mjs";
+import { classifyCloudKitRequest, httpCategory, traceNetwork } from "./request-counter.mjs";
 
 const CLOUDKIT_WEB_SERVICES = "https://api.apple-cloudkit.com/database/1";
 const CLOUDKIT_API_HOST = "api.apple-cloudkit.com";
@@ -89,7 +90,24 @@ export function createCloudKitAuthTransport({
   let lastConsumedToken = null;
   let queue = Promise.resolve();
   let rateLimitedUntil = 0;
+  let sharedRemaining = () => 0;
+  let onLimited = () => {};
   const setToken = value => authTokenStore.putToken(containerIdentifier, typeof value === "string" && value ? value : null);
+
+  function rememberLimit(delay, hinted) {
+    if (!(delay > 0)) return;
+    rateLimitedUntil = Math.max(rateLimitedUntil, Date.now() + delay);
+    try { onLimited({ delay, hinted: Boolean(hinted) }); }
+    catch { /* A retry observer must not change the CloudKit response. */ }
+  }
+
+  function classifyInit(url, init) {
+    let body = null;
+    if (typeof init?.body === "string") {
+      try { body = JSON.parse(init.body); } catch { body = null; }
+    }
+    return classifyCloudKitRequest({ pathname: url?.pathname || "", body });
+  }
 
   function fetchSerialized(input, init, isCurrent) {
     const checkSession = () => {
@@ -106,7 +124,7 @@ export function createCloudKitAuthTransport({
     queue = release.promise;
     return previous.then(async () => {
       checkSession();
-      const cooldown = rateLimitedUntil - Date.now();
+      const cooldown = Math.max(rateLimitedUntil - Date.now(), sharedRemaining());
       if (cooldown > 0) throw Object.assign(new Error("iCloud is temporarily limiting requests."), {
         code: "THROTTLED", httpStatus: 429, retryAfter: cooldown / 1000,
       });
@@ -122,6 +140,8 @@ export function createCloudKitAuthTransport({
       lastConsumedToken = currentToken;
       requestURL.searchParams.set("ckWebAuthToken", currentToken);
 
+      const traced = classifyInit(requestURL, init);
+      traceNetwork({ kind: "network", family: traced.family, outcome: "start", operation: traced.operation, http: "none", ck: "none" });
       let response;
       try {
         const requestInput = typeof Request !== "undefined" && input instanceof Request
@@ -133,6 +153,7 @@ export function createCloudKitAuthTransport({
         // Keep the last token so a request that never reached Apple does not
         // force a new sign-in on the next page load. If Apple did consume it,
         // its explicit authentication error will clear the stale value below.
+        traceNetwork({ kind: "network", family: traced.family, outcome: "error", operation: traced.operation, http: "network", ck: "none" });
         release.resolve();
         throw new Error("CloudKit did not return a usable response.");
       }
@@ -143,7 +164,9 @@ export function createCloudKitAuthTransport({
       const hasHeaderToken = typeof headerToken === "string" && Boolean(headerToken);
       if (hasHeaderToken) setToken(headerToken);
       if (!response || !response.body || typeof ReadableStream === "undefined" || typeof Response === "undefined") {
-        if (headerDelay !== null) rateLimitedUntil = Math.max(rateLimitedUntil, Date.now() + headerDelay);
+        if (headerDelay !== null) rememberLimit(headerDelay, true);
+        traceNetwork({ kind: "network", family: traced.family, outcome: response && (response.status === 429 || response.status === 503) ? "throttle" : response && response.ok ? "success" : "error",
+          operation: traced.operation, http: httpCategory(response?.status), ck: headerDelay !== null ? "throttled" : "none" });
         release.resolve();
         return response;
       }
@@ -155,10 +178,13 @@ export function createCloudKitAuthTransport({
       let responseSample = "";
       let foundReplacement = hasHeaderToken;
       let released = false;
-      const finish = (clearUnrotatedToken = true, retryDelay = headerDelay) => {
+      const finish = (clearUnrotatedToken = true, retryDelay = headerDelay, hinted = Number.isFinite(retryAfterHeader(response))) => {
         if (released) return;
         released = true;
-        if (retryDelay !== null) rateLimitedUntil = Math.max(rateLimitedUntil, Date.now() + retryDelay);
+        if (retryDelay !== null) rememberLimit(retryDelay, hinted);
+        const throttled = retryDelay !== null || response.status === 429 || response.status === 503;
+        traceNetwork({ kind: "network", family: traced.family, outcome: throttled ? "throttle" : response.ok ? "success" : "error",
+          operation: traced.operation, http: httpCategory(response.status), ck: throttled ? "throttled" : "none" });
         if (clearUnrotatedToken && !foundReplacement && retryDelay === null) setToken(null);
         release.resolve();
       };
@@ -197,7 +223,15 @@ export function createCloudKitAuthTransport({
                 catch { /* An HTTP 429 can also arrive without a JSON body. */ }
               }
               controller.close();
-              finish(true, retryDelay);
+              let hinted = Number.isFinite(retryAfterHeader(response));
+              if (responseSample) {
+                try {
+                  const parsed = JSON.parse(responseSample);
+                  hinted = hinted || [parsed, ...(Array.isArray(parsed?.zones) ? parsed.zones : []), ...(Array.isArray(parsed?.records) ? parsed.records : [])]
+                    .some(entry => Number.isFinite(entry?.retryAfter));
+                } catch { /* The header remains the hint when the body is not JSON. */ }
+              }
+              finish(true, retryDelay, hinted);
               return;
             }
             inspect(value, false);
@@ -231,7 +265,12 @@ export function createCloudKitAuthTransport({
 
   return Object.freeze({
     authTokenStore,
-    retryDelay: () => Math.max(0, rateLimitedUntil - Date.now()),
+    retryDelay: () => Math.max(0, rateLimitedUntil - Date.now(), sharedRemaining()),
+    holdUntil(until) { rateLimitedUntil = Math.max(rateLimitedUntil, Number(until) || 0); },
+    bindSharedRetry({ remaining, limited } = {}) {
+      if (typeof remaining === "function") sharedRemaining = remaining;
+      if (typeof limited === "function") onLimited = limited;
+    },
     fetch: (input, init) => fetchSerialized(input, init),
     fetchForSession(input, init, isCurrent) {
       if (typeof isCurrent !== "function") throw new TypeError("A current Apple Account session is required.");

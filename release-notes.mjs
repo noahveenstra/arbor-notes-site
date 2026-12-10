@@ -1,6 +1,14 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.48";
+export const WEB_VERSION = "0.1.49";
 export const releaseNotes = [
+  {
+    version: "0.1.49", date: "2026-12-10",
+    Improved: [
+      "One open tab checks iCloud about every two minutes, and about every five minutes after nothing has changed. A hidden tab does not check.",
+      "The storage total stays as last measured until a file changes or you open storage. A total that is not current says so.",
+    ],
+    Fixed: ["Saving a note no longer checks iCloud every few seconds."],
+  },
   {
     version: "0.1.48", date: "2026-12-10",
     Improved: ["The current release note now has a visible migration setup action. It opens owner verification; it does not migrate notes. A read-only scan and conversion remain gated on owner authorization and iPhone compatibility."],
@@ -241,6 +249,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.49": { title: "Quieter iCloud checks" },
   "0.1.48": { title: "Find the legacy note migration setup" },
   "0.1.47": { title: "Guarded legacy note migration" },
   "0.1.45": { title: "Guarded legacy note migration" },

@@ -214,7 +214,7 @@ export function bindSharedAttachments({ body, share, account, store, live, curre
           pending.delete(id);
           disposePending(node);
           apply(row);
-          window.dispatchEvent(new Event("arbor-storage-changed"));
+          window.dispatchEvent(new CustomEvent("arbor-storage-changed", { detail: { reason: "attachment" } }));
         }
       });
     } catch (error) {

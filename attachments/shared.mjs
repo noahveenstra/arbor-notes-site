@@ -1,3 +1,4 @@
+import { withCloudKitReason } from "../cloudkit-encrypted-web-services.mjs";
 import { ArborShareAccessError, collaborationZoneName, containerIdentifier } from "../cloudkit-share-reader.mjs";
 import { displayName, originalDigest } from "./original.mjs";
 import { attachmentAssetField, attachmentMetadataField, metadataField, readVerifiedOriginal, uploadOriginal, recordType, uuid } from "./cloud.mjs";
@@ -77,7 +78,12 @@ export function sharedAttachments({ client, share, account, current, verifyAcces
         // If the response is lost, Retry uses the same ID and verifies the committed record.
         const result = await client.modifyRecords([{ operationType: "create", record }], zoneID, true);
         check();
-        if (result.records?.[0]?.serverErrorCode || result.records?.[0]?.recordName !== name) throw new Error("iCloud did not confirm the file.");
+        const saved = result.records?.[0];
+        if (saved?.serverErrorCode || saved?.recordName !== name) {
+          throw Object.assign(new Error(withCloudKitReason("iCloud did not confirm the file (" + (saved?.serverErrorCode || "BAD_REQUEST") + ").", saved)), {
+            code: saved?.serverErrorCode, reason: saved?.reason,
+          });
+        }
         row = await lookup(id, true);
       }
       if (row.data.digest !== digest || row.data.type !== type || row.data.name !== data.name || row.data.size !== file.size ||

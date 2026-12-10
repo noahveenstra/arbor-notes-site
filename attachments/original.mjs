@@ -1,3 +1,5 @@
+import { withCloudKitReason } from "../cloudkit-encrypted-web-services.mjs";
+
 // Pinned js-sha256 0.11.1, MIT. Incremental hashing avoids making a file-sized
 // ArrayBuffer just to check the digest of a Blob.
 
@@ -41,18 +43,6 @@ export async function previewType(blob) {
 
 export function family(mime) {
   return /^(image|audio|video)\//u.exec(mime)?.[1] || "file";
-}
-
-function cloudKitReason(error) {
-  if (typeof error?.reason !== "string") return "";
-  const reason = error.reason.replace(/[\u0000-\u001f\u007f]+/gu, " ").replace(/\s+/gu, " ").trim();
-  if (!reason || reason.length > 180 || /ckAPIToken|ckWebAuthToken|https?:\/|Bearer\s/i.test(reason)) return "";
-  return reason;
-}
-
-function withCloudKitReason(sentence, error) {
-  const reason = cloudKitReason(error);
-  return reason ? sentence.replace(/\.$/u, ": " + reason + ".") : sentence;
 }
 
 export function transferProblem(error) {

@@ -1,3 +1,5 @@
+import { withCloudKitReason } from "./cloudkit-encrypted-web-services.mjs";
+
 const NOTE_METADATA_FIELDS = Object.freeze({
   CD_CapturedNote: new Set(["folderID", "archivedAt"]),
   ArborNote: new Set(["relativePath", "archivedAt", "modifiedAt", "lastModifiedDeviceID", "lastModifiedDeviceName"])
@@ -88,8 +90,10 @@ const UNCERTAIN_METADATA_ERRORS = new Set(["NETWORK_ERROR", "INVALID_RESPONSE", 
 
 function metadataResultError(value) {
   if (value instanceof Error) return value;
-  const error = new Error(value ? "iCloud could not update this note." : "iCloud did not confirm this note’s update.");
-  error.code = value?.serverErrorCode || "UNKNOWN_OUTCOME";
+  const code = value?.serverErrorCode || "UNKNOWN_OUTCOME";
+  const error = new Error(withCloudKitReason((value ? "iCloud could not update this note" : "iCloud did not confirm this note’s update") + " (" + code + ").", value));
+  error.code = code;
+  error.reason = value?.reason;
   error.retryAfter = value?.retryAfter;
   return error;
 }

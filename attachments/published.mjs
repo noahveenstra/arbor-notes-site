@@ -1,30 +1,27 @@
 import { viewingZoneName } from "../cloudkit-share-reader.mjs";
 import { attachmentAssetField, readVerifiedOriginal, recordType, uploadOriginal, uuid } from "./cloud.mjs";
+import { originalDigest } from "./original.mjs";
 
 function copyName(snapshot, id) {
   if (!uuid.test(id)) throw new Error("Invalid published file identity.");
   return snapshot + "-file-" + id;
 }
 
-// The checkpoint is still private while these children are prepared. Parenting
-// that checkpoint to the published note commits the whole generation at once.
-export async function copyPublishedFiles({ client, zoneID, snapshot, publication, check }) {
+// Uploads happen before the snapshot exists. The owner creates these children
+// in the same atomic batch as the snapshot, whose parent is the published note.
+export async function stagePublishedFiles({ client, zoneID, snapshot, publication, check }) {
+  const records = [];
   for (const data of publication.files) {
     check();
     const file = await publication.read(data.id);
     const name = copyName(snapshot, data.id);
     check();
+    if (file.size !== data.size || await originalDigest(file, check) !== data.digest) throw new Error("Incomplete published file.");
     const asset = await uploadOriginal(client, zoneID, name, file, check);
-    const record = { recordType, recordName: name, parent: { recordName: snapshot },
-      fields: { asset: attachmentAssetField(asset) } };
-    const result = await client.modifyRecords([{ operationType: "create", record }], zoneID, true);
-    check();
-    if (result.records?.[0]?.recordName !== name || result.records[0].serverErrorCode) throw new Error("Couldn’t prepare a published file.");
-    const saved = await client.lookupRecord(name, ["asset"], zoneID);
-    if (saved.recordName !== name || saved.recordType !== recordType || saved.parent?.recordName !== snapshot ||
-        saved.fields?.asset?.value?.size !== data.size) throw new Error("Incomplete published file.");
-    await readVerifiedOriginal({ data, asset: saved.fields.asset.value }, undefined, check);
+    records.push({ recordType, recordName: name, parent: { recordName: snapshot },
+      fields: { asset: attachmentAssetField(asset) } });
   }
+  return records;
 }
 
 export function publishedAttachments({ database, share, current, verifyAccess, fetchOriginal = fetch }) {

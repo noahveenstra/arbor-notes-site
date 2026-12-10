@@ -1979,10 +1979,33 @@ function safeErrorCode(payload) {
   const code2 = String(payload && payload.serverErrorCode || "REQUEST_FAILED");
   return /^[A-Z_]+$/.test(code2) ? code2 : "REQUEST_FAILED";
 }
+function cloudKitReason(value) {
+  if (typeof value !== "string") return "";
+  const reason = value.replace(/[\u0000-\u001f\u007f]+/gu, " ").replace(/\s+/gu, " ").trim();
+  if (!reason || reason.length > 180 || /ckAPIToken|ckWebAuthToken|https?:\/|Bearer\s/i.test(reason)) return "";
+  return reason;
+}
+function withCloudKitReason(sentence, error) {
+  const reason = cloudKitReason(typeof error === "string" ? error : error?.reason);
+  if (!reason || sentence.includes(reason)) return sentence;
+  const text4 = reason.endsWith(".") ? reason : reason + ".";
+  return sentence.endsWith(".") ? sentence.replace(/\.$/u, ": " + text4) : sentence + ": " + text4;
+}
+function cloudKitFailure(payload) {
+  const nested = [].concat(payload?.records || [], payload?.zones || []).find((item) => item && typeof item === "object" && (item.serverErrorCode || item.reason));
+  const topCode = safeErrorCode(payload);
+  const nestedCode = nested ? safeErrorCode(nested) : "";
+  const code2 = topCode === "REQUEST_FAILED" || topCode === "ATOMIC_ERROR" ? nestedCode && nestedCode !== "REQUEST_FAILED" ? nestedCode : topCode : topCode;
+  const topReason = cloudKitReason(payload?.reason);
+  const nestedReason = cloudKitReason(nested?.reason);
+  const reason = !topReason || topReason === "Atomic failure" ? nestedReason || topReason : topReason;
+  return { code: code2, reason };
+}
 function cloudKitError(message, payload, { operation = null, httpStatus = null } = {}) {
-  const code2 = safeErrorCode(payload);
-  const error = new Error(`${message} (${code2}).`);
-  error.code = code2;
+  const failure = cloudKitFailure(payload);
+  const error = new Error(`${message} (${failure.code}).`);
+  error.code = failure.code;
+  if (failure.reason) error.reason = failure.reason;
   if (Number.isFinite(payload?.retryAfter) && payload.retryAfter >= 0) error.retryAfter = payload.retryAfter;
   if (typeof operation === "string" && /^[a-z]+(?:\/[a-z]+)+$/.test(operation)) error.operation = operation;
   if (Number.isInteger(httpStatus) && httpStatus >= 0) error.httpStatus = httpStatus;
@@ -2314,6 +2337,23 @@ var uuid2 = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u;
 var text = new TextDecoder("utf-8", { fatal: true });
 var utf82 = new TextEncoder();
 var field = (type2, value) => ({ type: type2, value });
+var writableAssetKeys = ["wrappingKey", "fileChecksum", "receipt", "referenceChecksum"];
+function attachmentAssetValue(upload, byteCount) {
+  if (!upload || typeof upload !== "object" || Array.isArray(upload) || !Number.isSafeInteger(byteCount) || byteCount < 0 || upload.size !== byteCount) {
+    throw new Error("The attachment upload is incomplete.");
+  }
+  const value = {};
+  for (const key of writableAssetKeys) {
+    const part = upload[key];
+    if (typeof part !== "string" || !part) throw new Error("The attachment upload is incomplete.");
+    value[key] = part;
+  }
+  value.size = byteCount;
+  return value;
+}
+function attachmentAssetField(value) {
+  return { type: "ASSETID", value };
+}
 var InvalidRichRecord = class extends Error {
 };
 function changedError(current, writeRejected = false) {
@@ -2580,7 +2620,7 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
     if (!revision || current?.revision !== revision || current.shared || current.archived === nextArchived || nextArchived && !validTime || !canWrite()) throw changedError(current);
     if (!await validate2() || !canWrite()) throw changedError(current);
     const path = !nextArchived && /^Archive\//iu.test(current.path || "") ? current.path.replace(/^Archive\//iu, "") : current.path;
-    const fields = { archivedAt: field("TIMESTAMP", nextArchived ? archivedAt : null) };
+    const fields = { archivedAt: nextArchived ? field("TIMESTAMP", archivedAt) : { value: null } };
     if (path !== current.path) fields.relativePath = field("STRING", path);
     checkSession();
     const result = await client.modifyRecords([{ operationType: "update", record: {
@@ -2629,7 +2669,7 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
     if (body.length <= inlineLimit) {
       fields.bodyStorageRaw = field("STRING", "rich-v1-inline");
       fields.body = field("STRING", text.decode(body));
-      fields.bodyAsset = { value: null };
+      if (opened) fields.bodyAsset = { value: null };
     } else {
       checkSession();
       const result = await client.requestAssetUploads([{ recordName: name, recordType: type, fieldName: "bodyAsset" }], richDocumentZone);
@@ -2637,10 +2677,9 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
       if (token?.recordName !== name || token.fieldName !== "bodyAsset") throw new Error("Unexpected rich note upload token.");
       checkSession();
       const uploaded = await client.uploadAssetData(cloudKitAssetURL(token.url).href, new Blob([body]));
-      if (!uploaded.receipt || uploaded.size !== body.length) throw new Error("iCloud did not confirm the complete rich note upload.");
       fields.bodyStorageRaw = field("STRING", "rich-v1-asset");
-      fields.bodyAsset = field("ASSET", uploaded);
-      fields.body = { value: null };
+      fields.bodyAsset = attachmentAssetField(attachmentAssetValue(uploaded, body.length));
+      if (opened) fields.body = { value: null };
     }
     checkSession();
     const record = { recordName: name, recordType: type, fields };
@@ -2649,8 +2688,9 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
     try {
       const result = await client.modifyRecords([{ operationType: opened ? "update" : "create", record }], richDocumentZone, true);
       reply = result?.records?.[0];
-      if (reply?.serverErrorCode) throw Object.assign(new Error("iCloud rejected the rich note save."), {
+      if (reply?.serverErrorCode) throw Object.assign(new Error(withCloudKitReason("iCloud rejected the rich note save (" + reply.serverErrorCode + ").", reply)), {
         code: reply.serverErrorCode,
+        reason: reply.reason,
         retryAfter: reply.retryAfter
       });
     } catch (error) {

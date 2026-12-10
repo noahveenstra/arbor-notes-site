@@ -1,4 +1,5 @@
-import { metadataField } from "./attachments/cloud.mjs";
+import { attachmentAssetField, attachmentAssetValue, metadataField } from "./attachments/cloud.mjs";
+import { withCloudKitReason } from "./cloudkit-encrypted-web-services.mjs";
 import {
   cloudKitAssetURL, collaborationZoneName, containerIdentifier, privateShareMembers, readCollaborationCheckpoint, viewingZoneName,
 } from "./cloudkit-share-reader.mjs";
@@ -15,6 +16,35 @@ const checkpointKeys = ["currentSnapshotRecordName"];
 const maxOwnerSnapshotSize = 15 * 1024 * 1024;
 
 function encrypted(type, value) { return { type, value, isEncrypted: true }; }
+
+// The checkpoint asset uses the same records/modify token and dictionary as an
+// attachment. The schema field type is ASSET; the write token is ASSETID.
+export function collaborativeCheckpointFields({ asset, byteCount, stateVector, createdAt }) {
+  return {
+    payloadAsset: attachmentAssetField(attachmentAssetValue(asset, byteCount)),
+    revision: encrypted("BYTES", stateVector),
+    createdAt: encrypted("TIMESTAMP", createdAt),
+  };
+}
+
+// First share of a private note, including the attachment children ARB-344
+// copies into the same zone. Parent is the share parent and carries only
+// recordName; CloudKit rejects action and zoneID on that key.
+export function collaborativeShareOperations({ noteID, snapID, createdAt, stateVector, asset, byteCount, sharedAttachmentRecords = [] }) {
+  return [
+    { operationType: "create", record: { recordType: noteType, recordName: noteID, fields: {
+      documentID: encrypted("STRING", noteID.toUpperCase()),
+      createdAt: encrypted("TIMESTAMP", createdAt),
+      schemaVersion: encrypted("INT64", 1),
+      currentSnapshotRecordName: encrypted("STRING", snapID),
+    } } },
+    { operationType: "create", record: {
+      recordType: snapshotType, recordName: snapID, parent: { recordName: noteID },
+      fields: collaborativeCheckpointFields({ asset, byteCount, stateVector, createdAt }),
+    } },
+    ...sharedAttachmentRecords.map(record => ({ operationType: "create", record })),
+  ];
+}
 
 async function encodeSnapshot(noteID, source) {
   const replica = await openSharedNoteReplica({ noteID, initial: source });
@@ -154,14 +184,14 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
         schemaVersion: encrypted("INT64", 1),
         currentSnapshotRecordName: encrypted("STRING", snapID),
       } } };
-    const checkpoint = { recordType: snapshotType, recordName: snapID, fields: {
-      payloadAsset: { type: "ASSET", value: asset },
-      revision: encrypted("BYTES", snapshot.stateVector),
-      createdAt: encrypted("TIMESTAMP", now),
-    } };
+    const checkpoint = { recordType: snapshotType, recordName: snapID, fields: collaborativeCheckpointFields({
+      asset, byteCount: data.size, stateVector: snapshot.stateVector, createdAt: now,
+    }) };
     // CloudKit Web Services accepts only recordName in the special parent field.
-    let attachCheckpoint = { operationType: "create", record: { ...checkpoint, parent: { recordName: noteID } } };
+    // Parent is set when the snapshot is created, in the same atomic batch as the root.
+    const attachCheckpoint = { operationType: "create", record: { ...checkpoint, parent: { recordName: noteID } } };
     let sharedAttachmentRecords = [];
+    let publishedFileRecords = [];
     if (!publishedView && source.attachments?.length) {
       const { stageSharedAttachmentRecords } = await import("./attachments/shared-copy.mjs");
       sharedAttachmentRecords = await stageSharedAttachmentRecords({ client, zoneID, noteID,
@@ -170,36 +200,24 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
       checkCurrent();
     }
     if (publishedView && publication?.files.length) {
-      const { copyPublishedFiles, discardPublishedFiles } = await import("./attachments/published.mjs");
-      const staged = await client.modifyRecords([{ operationType: "create", record: checkpoint }], zoneID, true);
-      const saved = staged.records?.[0];
-      if (saved?.recordName !== snapID || saved.serverErrorCode) throw new Error("Couldn’t stage the published snapshot.");
-      const tag = saved.recordChangeTag || (await client.lookupRecord(snapID, [], zoneID)).recordChangeTag;
-      if (!tag) throw new Error("Couldn’t verify the staged checkpoint.");
-      try {
-        await copyPublishedFiles({ client, zoneID, snapshot: snapID, publication, check: checkCurrent });
-      } catch (error) {
-        // No root mutation has been sent: this generation was never shared.
-        checkCurrent();
-        await discardPublishedFiles(client, zoneID, snapID, publication.files, checkCurrent).catch(() => {});
-        checkCurrent();
-        await client.modifyRecords([{ operationType: "delete", record: { recordName: snapID } }], zoneID).catch(() => {});
-        throw error;
-      }
+      const { stagePublishedFiles } = await import("./attachments/published.mjs");
+      publishedFileRecords = await stagePublishedFiles({ client, zoneID, snapshot: snapID, publication, check: checkCurrent });
       checkCurrent();
-      attachCheckpoint = { operationType: "update", record: { recordType: snapshotType, recordName: snapID,
-        recordChangeTag: tag, parent: { recordName: noteID } } };
     }
     const priorSnapshot = previous && publishedView
       ? await readCollaborationCheckpoint(privateDatabase, previous).catch(() => null) : null;
     checkCurrent();
-    const response = await client.modifyRecords([
+    const fileRecords = publishedView ? publishedFileRecords : sharedAttachmentRecords;
+    const response = await client.modifyRecords(publishedView ? [
       rootOperation, attachCheckpoint,
-      ...sharedAttachmentRecords.map(record => ({ operationType: "create", record })),
+      ...publishedFileRecords.map(record => ({ operationType: "create", record })),
       ...(previous ? [{ operationType: "delete", record: {
         recordName: previous.root.fields.currentSnapshotRecordName.value,
       } }] : []),
-    ], zoneID, true);
+    ] : collaborativeShareOperations({
+      noteID, snapID, createdAt: now, stateVector: snapshot.stateVector,
+      asset, byteCount: data.size, sharedAttachmentRecords,
+    }), zoneID, true);
     checkCurrent();
     const byName = new Map((response?.records || []).map(record => [record.recordName, record]));
     const root = byName.get(noteID);
@@ -214,10 +232,26 @@ export function createWebShareOwner({ client, privateDatabase, accountID, curren
     });
     if (failedFile) {
       const name = JSON.parse(failedFile.fields[metadataField].value).name;
-      throw new Error("iCloud couldn’t add “" + name + "” to the shared note. No shared note was created.");
+      const saved = byName.get(failedFile.recordName);
+      throw Object.assign(new Error(withCloudKitReason("iCloud couldn’t add “" + name + "” to the shared note (" + (saved?.serverErrorCode || "BAD_REQUEST") + "). No shared note was created.", saved)), {
+        code: saved?.serverErrorCode, reason: saved?.reason,
+      });
     }
-    if (response.records?.length !== (previous ? 3 : 2) + sharedAttachmentRecords.length || !root || root.serverErrorCode || !child || child.serverErrorCode) {
-      throw new Error("iCloud could not prepare the collaborative note.");
+    const failedPublished = publishedFileRecords.find(record => {
+      const saved = byName.get(record.recordName);
+      return !saved || saved.serverErrorCode;
+    });
+    if (failedPublished) {
+      const saved = byName.get(failedPublished.recordName);
+      throw Object.assign(new Error(withCloudKitReason("Couldn’t prepare a published file (" + (saved?.serverErrorCode || "BAD_REQUEST") + ").", saved)), {
+        code: saved?.serverErrorCode, reason: saved?.reason,
+      });
+    }
+    if (response.records?.length !== (previous ? 3 : 2) + fileRecords.length || !root || root.serverErrorCode || !child || child.serverErrorCode) {
+      const failed = [root, child].find(record => record?.serverErrorCode);
+      throw Object.assign(new Error(withCloudKitReason("iCloud could not prepare the collaborative note (" + (failed?.serverErrorCode || "BAD_REQUEST") + ").", failed)), {
+        code: failed?.serverErrorCode, reason: failed?.reason,
+      });
     }
     const confirmed = await findRoot(noteID);
     if (!confirmed || confirmed.root.fields.currentSnapshotRecordName.value !== snapID) {

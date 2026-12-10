@@ -348,11 +348,20 @@ function safeErrorCode(payload) {
 
 // CloudKit's reason names the rejected field or record type. Keep it short and
 // drop anything that could carry a URL, token, or file body.
-function cloudKitReason(value) {
+export function cloudKitReason(value) {
   if (typeof value !== "string") return "";
   const reason = value.replace(/[\u0000-\u001f\u007f]+/gu, " ").replace(/\s+/gu, " ").trim();
   if (!reason || reason.length > 180 || /ckAPIToken|ckWebAuthToken|https?:\/|Bearer\s/i.test(reason)) return "";
   return reason;
+}
+
+// Keep the sentence, then CloudKit's own reason. Drop reasons that could carry
+// a token, a URL, or a file body. Attachment rows already use this shape.
+export function withCloudKitReason(sentence, error) {
+  const reason = cloudKitReason(typeof error === "string" ? error : error?.reason);
+  if (!reason || sentence.includes(reason)) return sentence;
+  const text = reason.endsWith(".") ? reason : reason + ".";
+  return sentence.endsWith(".") ? sentence.replace(/\.$/u, ": " + text) : sentence + ": " + text;
 }
 
 function cloudKitFailure(payload) {

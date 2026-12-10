@@ -1,6 +1,14 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.41";
+export const WEB_VERSION = "0.1.43";
 export const releaseNotes = [
+  {
+    version: "0.1.43", date: "2026-12-10",
+    Fixed: ["Large rich notes and published snapshots use the asset identifier iCloud accepts, and restoring a note clears its archive time."],
+  },
+  {
+    version: "0.1.42", date: "2026-12-10",
+    Fixed: ["Sharing a note sends iCloud the asset identifier for the shared copy, and an iCloud save error includes the reason iCloud sent."],
+  },
   {
     version: "0.1.41", date: "2026-12-09",
     Fixed: ["Saving an attachment sends iCloud the asset identifier it expects, and keeps the file description in an encrypted field."],
@@ -212,6 +220,8 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.43": { title: "Rich note and published assets" },
+  "0.1.42": { title: "Sharing record fields" },
   "0.1.41": { title: "Attachment record fields" },
   "0.1.40": { title: "iCloud’s attachment error" },
   "0.1.39": { title: "Documented attachment receipts" },

@@ -1,3 +1,5 @@
+import { withCloudKitReason } from "./cloudkit-encrypted-web-services.mjs";
+
 const type = "ArborCollaborativePresence";
 const keys = ["selection", "displayName", "lastSeenAt", "expiresAt"];
 const ttl = 45_000;
@@ -68,8 +70,11 @@ export function createSharedNotePresence({ client, share, displayName, currentSe
         },
       }], zoneID, true);
       checkCurrent();
-      if (records?.[0]?.recordName !== recordName || records[0].serverErrorCode) {
-        throw new Error("iCloud did not confirm the collaborator’s selection.");
+      const saved = records?.[0];
+      if (saved?.recordName !== recordName || saved?.serverErrorCode) {
+        throw Object.assign(new Error(withCloudKitReason("iCloud did not confirm the collaborator’s selection (" + (saved?.serverErrorCode || "BAD_REQUEST") + ").", saved)), {
+          code: saved?.serverErrorCode, reason: saved?.reason,
+        });
       }
       lastPublished = now;
       lastSelection = json;

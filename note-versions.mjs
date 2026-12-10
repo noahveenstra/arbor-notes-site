@@ -1,3 +1,4 @@
+import { withCloudKitReason } from "./cloudkit-encrypted-web-services.mjs";
 import { versionOriginals } from "./attachments/references.mjs";
 
 export const NOTE_VERSION_DATABASE = "arbor-web-note-versions";
@@ -317,7 +318,9 @@ export function createNoteVersionSync(client, isCurrent, retainOriginals) {
         const response = await client.modifyRecords(operations, ZONE, true);
         requireCurrent();
         const error = response.records?.find(record => record.serverErrorCode);
-        if (error) throw Object.assign(new Error("iCloud could not save this note’s history."), { code: error.serverErrorCode });
+        if (error) throw Object.assign(new Error(withCloudKitReason("iCloud could not save this note’s history (" + error.serverErrorCode + ").", error)), {
+          code: error.serverErrorCode, reason: error.reason,
+        });
         const confirmed = operations.every(({ operationType, record }) => {
           const saved = response.records?.find(item => item.recordName === record.recordName);
           if (operationType === "delete") return saved?.deleted === true;

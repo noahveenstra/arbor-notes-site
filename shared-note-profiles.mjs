@@ -1,3 +1,4 @@
+import { withCloudKitReason } from "./cloudkit-encrypted-web-services.mjs";
 import { collaborationZoneName } from "./cloudkit-share-reader.mjs";
 import { profilePhotoURL, prepareProfilePhoto } from "./profile-photo.mjs";
 
@@ -99,7 +100,9 @@ export function createSharedNoteProfiles({ client, share, accountID, currentSess
       const result = (await client.modifyRecords([{ operationType, record }], zoneID, true)).records?.[0];
       checkCurrent();
       if (result?.recordName !== name || result.serverErrorCode) {
-        throw new Error("iCloud couldn’t save your profile photo. Refresh and try again.");
+        throw Object.assign(new Error(withCloudKitReason("iCloud couldn’t save your profile photo (" + (result?.serverErrorCode || "BAD_REQUEST") + "). Refresh and try again.", result)), {
+          code: result?.serverErrorCode, reason: result?.reason,
+        });
       }
       const confirmed = (await client.lookupRecords([name], zoneID, ["avatar"])).records?.[0];
       checkCurrent();
@@ -147,7 +150,7 @@ export function bindSharedNoteProfiles(dialog) {
     } catch (error) {
       if (active === entry && entry.current()) {
         status.textContent = error?.operation === "records/modify" || !error?.message
-          ? "iCloud couldn’t save your photo. Try again." : error.message;
+          ? withCloudKitReason("iCloud couldn’t save your photo. Try again.", error) : withCloudKitReason(error.message, error);
       }
     } finally {
       if (active === entry) {

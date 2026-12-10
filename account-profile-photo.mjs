@@ -1,3 +1,4 @@
+import { withCloudKitReason } from "./cloudkit-encrypted-web-services.mjs";
 import { profilePhotoURL, prepareProfilePhoto } from "./profile-photo.mjs";
 
 const zone = { zoneName: "ArborNoteVersionsV1" };
@@ -154,8 +155,8 @@ export function bindAccountProfilePhoto(row, getSession, storeFor, onPhoto) {
         showPhoto(bytes);
         loaded = true;
         status.textContent = bytes ? "Profile photo saved." : "Profile photo removed.";
-      } catch (_) {
-        if (current()) status.textContent = "iCloud couldn’t confirm the change. Try again.";
+      } catch (error) {
+        if (current()) status.textContent = withCloudKitReason("iCloud couldn’t confirm the change. Try again.", error);
       }
     }, { write: true });
   }

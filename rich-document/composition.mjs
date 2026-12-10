@@ -2,7 +2,7 @@ import { decodeDocument, encodeDocument, matchingGeneratedTitle, mergeDisjointRi
 import { richSourceText } from "../filing-text.mjs";
 import { newUnfiledReceipt } from "../filing-eligibility.mjs";
 import { editableDocument, remapTextSelection } from "./editor.mjs";
-import { cloudKitRetryDelay } from "../cloudkit-encrypted-web-services.mjs";
+import { cloudKitRetryDelay, withCloudKitReason } from "../cloudkit-encrypted-web-services.mjs";
 export { editableDocument };
 
 const encoder = new TextEncoder();
@@ -91,7 +91,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
       return;
     }
     void retryPending().then(() => requestDiscovery ? requestDiscovery() : discover(true)).catch(error => {
-      if (!scheduleRateLimitRetry(error) && current()) notice(error.message);
+      if (!scheduleRateLimitRetry(error) && current()) notice(withCloudKitReason(error.message, error));
     });
   }
   function check() {
@@ -338,7 +338,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
     discovery ??= refresh(canContinue)
       .finally(() => { discovery = undefined; });
     if (canContinue) return discovery;
-    return discovery.catch(error => { if (!scheduleRateLimitRetry(error) && current() && !quiet) notice(error.message); });
+    return discovery.catch(error => { if (!scheduleRateLimitRetry(error) && current() && !quiet) notice(withCloudKitReason(error.message, error)); });
   }
 
   // Hold one origin-wide writer lease through read, edit and acknowledged save.
@@ -441,7 +441,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
         }
         function captureHistory() {
           try { checkpointHistory(); }
-          catch (error) { if (current()) notice(error.message); return Promise.resolve(false); }
+          catch (error) { if (current()) notice(withCloudKitReason(error.message, error)); return Promise.resolve(false); }
           return deliverHistory();
         }
         function reconcile(fresh, orderInsertions, submitted, submittedAt) {
@@ -554,7 +554,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           if (locationFlight) return locationFlight.catch(() => {}).then(sync);
           if (!flight && Date.now() < retryAt) return Promise.resolve();
           if (!flight) flight = drain().catch(error => {
-            if (!scheduleRateLimitRetry(error) && current()) notice(error.message);
+            if (!scheduleRateLimitRetry(error) && current()) notice(withCloudKitReason(error.message, error));
           }).finally(() => { flight = null; });
           return flight;
         }
@@ -762,7 +762,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
         const replay = open(id).then(handle => handle.close());
         replays.set(id, replay);
         try { await replay; }
-        catch (error) { if (!scheduleRateLimitRetry(error) && current()) notice(error.message); }
+        catch (error) { if (!scheduleRateLimitRetry(error) && current()) notice(withCloudKitReason(error.message, error)); }
         finally { replays.delete(id); }
       }
     }

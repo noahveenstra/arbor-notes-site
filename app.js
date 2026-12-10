@@ -2262,9 +2262,9 @@
     } catch (error) {
       if (current()) {
         if (error?.operation === "assets/transfer" && error.code === "NETWORK_ERROR") {
-          sharingError = "The browser couldn’t reach Arbor’s upload relay. No upload response was available.";
+          sharingError = cloudKitSaveMessage("The browser couldn’t reach Arbor’s upload relay. No upload response was available.", error);
         } else if (error?.operation === "records/modify" && error.code === "BAD_REQUEST") {
-          sharingError = "iCloud couldn’t save the sharing records. (records/modify · HTTP 400 · BAD_REQUEST)";
+          sharingError = cloudKitSaveMessage("iCloud couldn’t save the sharing records. (records/modify · HTTP 400 · BAD_REQUEST)", error);
         } else {
           sharingError = readableError(error);
         }
@@ -3364,7 +3364,8 @@
     if (cloudRetryDelay(error) !== null) return ICLOUD_BUSY_MESSAGE;
     const code = [error.serverErrorCode, error.code, error.errorCode]
       .find(value => typeof value === "string" && /^[A-Z_]+$/.test(value)) || "";
-    const text = [error.reason || error.message || error.description || String(error), code].filter(Boolean).join(" ");
+    const reason = window.ArborCloudKitWebServices?.cloudKitReason?.(error.reason) || "";
+    const text = [reason || error.message || error.description || String(error), code].filter(Boolean).join(" ");
     const operation = typeof error.operation === "string" && /^[a-z]+(?:\/[a-z-]+)+$/.test(error.operation) ? error.operation : "";
     const httpStatus = [error.httpStatus, error.status, error.statusCode].find(value => Number.isInteger(value) && value >= 100 && value <= 599);
     const status = httpStatus === undefined ? "" : `HTTP ${httpStatus}`;
@@ -3372,18 +3373,23 @@
       .filter(Boolean).join(" · ");
     const withDiagnostic = message => diagnostic ? `${message} (${diagnostic})` : message;
     if (/AUTHENTICATION_REQUIRED|NOT_AUTHENTICATED|AUTHENTICATION_FAILED|request needs authorization/i.test(text)) {
-      return withDiagnostic("Apple sign-in completed, but CloudKit rejected Arbor’s saved session. Refresh the connection to continue.");
+      return cloudKitSaveMessage(withDiagnostic("Apple sign-in completed, but CloudKit rejected Arbor’s saved session. Refresh the connection to continue."), error);
     }
     if (/NETWORK_ERROR|network error|did not return a usable response/i.test(text)) {
-      return withDiagnostic("Arbor couldn’t reach iCloud. Your Arbor session is still saved; retry sync when your connection is back.");
+      return cloudKitSaveMessage(withDiagnostic("Arbor couldn’t reach iCloud. Your Arbor session is still saved; retry sync when your connection is back."), error);
     }
     if (/record too large|record size.{0,24}(?:limit|exceed)|(?:limit|exceed).{0,24}record size/i.test(text)) {
-      return withDiagnostic("CloudKit rejected a note because its record exceeded the size limit. Arbor did not truncate the Markdown; earlier notes in this import may already be saved.");
+      return cloudKitSaveMessage(withDiagnostic("CloudKit rejected a note because its record exceeded the size limit. Arbor did not truncate the Markdown; earlier notes in this import may already be saved."), error);
     }
-    if (/ZONE_NOT_FOUND|UNKNOWN_ITEM/i.test(text)) return withDiagnostic("The Arbor notes zone is not available in this CloudKit environment yet.");
-    if (/OPLOCK|SERVER_RECORD_CHANGED|serverRecordChanged|RECORD_CHANGED/i.test(text)) return withDiagnostic("This note changed on another device. Arbor kept your local draft and is refreshing the newer iCloud version.");
-    if (/SERVER_RECORD_CHANGED|CONFLICT/i.test(text)) return withDiagnostic("This note changed in another place. Reload the note before saving more changes.");
-    return withDiagnostic(text);
+    if (/ZONE_NOT_FOUND|UNKNOWN_ITEM/i.test(text)) return cloudKitSaveMessage(withDiagnostic("The Arbor notes zone is not available in this CloudKit environment yet."), error);
+    if (/OPLOCK|SERVER_RECORD_CHANGED|serverRecordChanged|RECORD_CHANGED/i.test(text)) return cloudKitSaveMessage(withDiagnostic("This note changed on another device. Arbor kept your local draft and is refreshing the newer iCloud version."), error);
+    if (/SERVER_RECORD_CHANGED|CONFLICT/i.test(text)) return cloudKitSaveMessage(withDiagnostic("This note changed in another place. Reload the note before saving more changes."), error);
+    return cloudKitSaveMessage(withDiagnostic(text), error);
+  }
+
+  function cloudKitSaveMessage(sentence, error) {
+    const format = window.ArborCloudKitWebServices?.withCloudKitReason;
+    return typeof format === "function" ? format(sentence, error) : sentence;
   }
 
   function cloudKitErrorText(error) {
@@ -18882,7 +18888,7 @@
       if (write) void reconcileDisplayNameDictionary().catch(() => {});
     } catch (error) {
       if (current()) status.textContent = sample && error instanceof TypeError ? error.message :
-        write ? "iCloud couldn’t confirm the name. Try again." : "Couldn’t load the name from iCloud. Reopen Account to try again.";
+        cloudKitSaveMessage(write ? "iCloud couldn’t confirm the name. Try again." : "Couldn’t load the name from iCloud. Reopen Account to try again.", error);
     } finally {
       if (accountNameJob === job) {
         accountNameJob = null;

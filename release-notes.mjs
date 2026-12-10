@@ -1,6 +1,11 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.50";
+export const WEB_VERSION = "0.1.51";
 export const releaseNotes = [
+  {
+    version: "0.1.51", date: "2026-12-10",
+    Improved: ["Settings → Library now lets the verified owner convert all eligible private legacy notes to Flagship after a read-only scan. Confirmed conversions keep verified originals recoverable in Archive. Notes with conflicts, unsupported content, or unverified attachments stay untouched. iPhone compatibility has not been independently verified; check a converted note on iPhone before continuing with a batch."],
+    action: "flagship-migration",
+  },
   {
     version: "0.1.50", date: "2026-12-10",
     Improved: ["The verified owner can run a read-only legacy migration scan in Settings → Library. Conversion stays disabled until iPhone compatibility is verified."],
@@ -254,6 +259,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.51": { title: "Convert eligible legacy notes" },
   "0.1.50": { title: "Read-only legacy migration scan" },
   "0.1.49": { title: "Quieter iCloud checks" },
   "0.1.48": { title: "Find the legacy note migration setup" },

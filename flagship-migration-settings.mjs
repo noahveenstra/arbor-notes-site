@@ -185,8 +185,8 @@ export function bindFlagshipMigrationSettings({ root, scan, migrate, recover, on
   });
   listen(batchButton, "click", () => {
     const candidates = candidatesFor(latest);
-    if (candidates.length) confirmAction({ kind: "batch", candidates }, "Convert eligible notes?",
-      "Arbor will process " + candidates.length + " eligible or safely resumable notes one at a time. Existing deterministic copies are reused. Each active original moves to Archive only after its Flagship copy is verified. You can pause after the current note.");
+    if (candidates.length) confirmAction({ kind: "batch", candidates }, "Convert all eligible notes?",
+      "Arbor will process " + candidates.length + " eligible or safely resumable notes from this scan, one at a time. Notes excluded for conflicts, unsupported content, or unverified attachment bytes stay untouched. Each active original moves to Archive only after its Flagship copy is verified. Check a converted note on iPhone before continuing with the batch. You can pause after the current note.");
   });
   listen(pauseButton, "click", () => { paused = !paused; pauseButton.textContent = paused ? "Resume after this note" : "Pause after this note"; });
   listen(dialogCancel, "click", () => { pendingAction = null; dialog.close(); });

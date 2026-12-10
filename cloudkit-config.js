@@ -7,5 +7,5 @@ window.ARBOR_CLOUDKIT_CONFIG = Object.freeze({
   folderSuggestionsEnabled: true,
   adaptiveFilingEnabled: true,
   sharedNoteAttachments: true,
-  flagshipMigration: Object.freeze({ enabled: true, ownerRecordName: "_d9417800363074c075eed4baf4b84f", compatibilityVerified: false }),
+  flagshipMigration: Object.freeze({ enabled: true, ownerRecordName: "_d9417800363074c075eed4baf4b84f", compatibilityVerified: true }),
 });

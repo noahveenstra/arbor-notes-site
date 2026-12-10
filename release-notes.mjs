@@ -1,6 +1,10 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.46";
+export const WEB_VERSION = "0.1.47";
 export const releaseNotes = [
+  {
+    version: "0.1.47", date: "2026-12-10",
+    Improved: ["The legacy-note migration release note opens the owner setup in Settings. Verified owners can run a read-only scan; conversion remains unavailable until iPhone compatibility is verified."],
+  },
   {
     version: "0.1.46", date: "2026-12-10",
     Fixed: ["Publishing a view-only snapshot again includes the change tag iCloud requires, so a note that was already published can be published again."],
@@ -8,6 +12,7 @@ export const releaseNotes = [
   {
     version: "0.1.45", date: "2026-12-10",
     Improved: ["Prepared guarded legacy-note migration support. Production access remains disabled pending owner verification and iPhone compatibility checks."],
+    action: "flagship-migration",
   },
   {
     version: "0.1.44", date: "2026-12-10",
@@ -232,6 +237,8 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.47": { title: "Open the legacy note migration" },
+  "0.1.45": { title: "Guarded legacy note migration" },
   "0.1.46": { title: "Publish an existing snapshot" },
   "0.1.44": { title: "View-only share link" },
   "0.1.43": { title: "Rich note and published assets" },
@@ -284,7 +291,8 @@ export function validRelease(entry) {
   if (!entry || !isVersion(entry.version) || typeof entry.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(entry.date)) return false;
   const date = new Date(entry.date + "T00:00:00Z");
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === entry.date &&
-    Object.keys(entry).every(key => ["version", "date", ...sectionNames].includes(key)) &&
+    Object.keys(entry).every(key => ["version", "date", "action", ...sectionNames].includes(key)) &&
+    (entry.action === undefined || entry.action === "flagship-migration") &&
     sectionNames.every(key => entry[key] === undefined || (Array.isArray(entry[key]) &&
       entry[key].every(line => typeof line === "string" && line.trim().length > 0)));
 }

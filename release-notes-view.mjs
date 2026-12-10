@@ -64,6 +64,16 @@ export function releaseNotesView(doc) {
         section.append(changes);
         article.append(section);
       }
+      if (row.action === "flagship-migration") {
+        const action = make("button", "Open migration setup");
+        action.type = "button";
+        action.className = "changelog-action";
+        action.addEventListener("click", () => {
+          const EventConstructor = doc.defaultView?.CustomEvent;
+          if (EventConstructor) doc.dispatchEvent(new EventConstructor("arbor:open-flagship-migration"));
+        });
+        article.append(action);
+      }
       if (!article.querySelector(".changelog-category")) article.append(make("p", "No user-facing changes in this release."));
       release.append(meta, article);
       list.append(release);

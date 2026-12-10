@@ -18952,8 +18952,19 @@
     const tab = $("settings-tab-library");
     const page = $("settings-page-library");
     const scan = $("flagship-migration-scan");
+    const accountID = String(state.user?.userRecordName || "").trim();
+    const accountIDLabel = $("flagship-migration-account-id");
+    const copyAccountID = $("flagship-migration-copy-account-id");
+    const ownerStatus = $("flagship-migration-owner-status");
     if (tab) tab.hidden = !allowed;
     if (page && !allowed) page.hidden = true;
+    if (accountIDLabel) accountIDLabel.textContent = accountID;
+    if (copyAccountID) copyAccountID.disabled = !accountID;
+    if (ownerStatus && !$("flagship-migration-owner-help").hidden) {
+      ownerStatus.textContent = accountID
+        ? "The migration pilot is owner-only. This Apple Account needs to be added to its production owner allowlist before migration settings can open."
+        : "Sign in to iCloud to read the account identifier needed for migration owner verification.";
+    }
     if (scan) {
       const currentBinding = state.connectionUserID + "\u001f" + state.accountSession;
       scan.disabled = !allowed || !flagshipMigrationController || flagshipMigrationBindingKey !== currentBinding;
@@ -18965,6 +18976,19 @@
       flagshipMigrationHistory = new Set();
     }
     return allowed;
+  }
+
+  async function copyFlagshipMigrationAccountID() {
+    const accountID = String(state.user?.userRecordName || "").trim();
+    const status = $("flagship-migration-owner-status");
+    if (!accountID || !status) return;
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("Clipboard access is unavailable.");
+      await navigator.clipboard.writeText(accountID);
+      status.textContent = "Account ID copied. Add it to the production migration owner allowlist.";
+    } catch (_) {
+      status.textContent = "Select the account ID shown below and copy it to configure the migration owner allowlist.";
+    }
   }
 
   function reportFlagshipMigrationSetupFailure(error) {
@@ -20987,6 +21011,26 @@
       if (section === "library") void ensureFlagshipMigrationSettings().catch(reportFlagshipMigrationSetupFailure);
       if (section === "keyboard") void syncKeyboardShortcutPreferences(state.accountSession);
     }
+    document.addEventListener("arbor:open-flagship-migration", function () {
+      if ($("settings-page-release-notes").hidden) openSettings();
+      else $("release-notes-back").click();
+      if (flagshipMigrationOwnerAllowed()) {
+        $("settings-tab-library").click();
+        return;
+      }
+      const help = $("flagship-migration-owner-help");
+      const accountTab = $("settings-tab-account");
+      help.hidden = false;
+      accountTab.click();
+      syncFlagshipMigrationSettingsUI();
+      help.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+      const copy = $("flagship-migration-copy-account-id");
+      if (!copy.disabled) copy.focus({ preventScroll: true });
+      else $("flagship-migration-owner-status").focus({ preventScroll: true });
+    });
+    $("flagship-migration-copy-account-id").addEventListener("click", function () {
+      void copyFlagshipMigrationAccountID();
+    });
     const allSettingsTabs = Array.from(document.querySelectorAll("[data-settings-section]"));
     const settingsSectionsNav = document.querySelector(".settings-sections");
     const compactSettings = window.matchMedia("(max-width: 760px)");

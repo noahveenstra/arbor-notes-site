@@ -42,7 +42,7 @@ const detailLabels = {
   ATTACHMENTS_UNVERIFIED: "attachments could not be verified",
   PENDING_DRAFT: "an unsynced draft exists",
   SOURCE_CONVERSION_UNVERIFIED: "legacy content conversion could not be verified",
-  CONTENT_MISMATCH: "content or formatting differs",
+  AUTHORED_CONTENT_MISMATCH: "the text, links, code, or checklist state differs",
   METADATA_MISMATCH: "saved note details differ",
   ATTACHMENTS_MISMATCH: "attachments differ",
   FOLDER_MISMATCH: "folder differs",

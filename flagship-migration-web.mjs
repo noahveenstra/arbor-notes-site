@@ -37,6 +37,53 @@ function canonicalMetadata({ title, createdAt, modifiedAt, folder, starred = fal
 
 const richTitle = text => text.split(/\r\n?|\n/u, 1)[0]?.trim() || "Untitled";
 
+// Ignore visual styling and paragraph spacing for duplicate detection. Keep
+// authored words, link targets, code, and checklist state in reading order.
+// The original rich body checksum is still used for every newly written copy.
+function comparableContent(document) {
+  const segments = [];
+  function add(text, link = "", code = false) {
+    if (!text) return;
+    const previous = segments.at(-1);
+    if (previous?.kind === "text" && previous.link === link && previous.code === code) previous.text += text;
+    else segments.push({ kind: "text", text, link, code });
+  }
+  function walk(blocks) {
+    for (const block of blocks) {
+      switch (block.type) {
+        case "quote":
+          walk(block.blocks);
+          break;
+        case "list":
+          for (const item of block.items) {
+            if (block.kind === "task") segments.push({ kind: "task", checked: item.checked });
+            walk(item.blocks);
+            if (block.kind === "task") segments.push({ kind: "task-end" });
+          }
+          break;
+        case "codeBlock":
+          segments.push({ kind: "code-block", text: block.text, language: block.language || "" });
+          break;
+        case "attachment":
+          segments.push({ kind: "attachment", id: block.attachmentId, label: block.label });
+          break;
+        default:
+          for (const run of block.runs) add(run.text, run.marks?.link, run.marks?.code === true);
+          add("\n");
+      }
+    }
+  }
+  walk(document.blocks);
+  const normalizeSpacing = text => text.replace(/[ \t\r\n]+/gu, " ").trim();
+  const words = normalizeSpacing(segments.map(segment => segment.text ?? "").join(""));
+  const details = segments.flatMap(segment => {
+    if (segment.kind !== "text" || segment.code) return [segment];
+    const text = normalizeSpacing(segment.text);
+    return text ? [{ ...segment, text }] : [];
+  });
+  return JSON.stringify({ words, details });
+}
+
 function markdownTitle(markdown, titleFromMarkdown) {
   if (typeof titleFromMarkdown === "function") return titleFromMarkdown(markdown) || "Untitled";
   const first = String(markdown || "").trimStart().split(/\r\n?|\n/u, 1)[0];
@@ -111,10 +158,15 @@ export function createFlagshipMigrationWeb({
     if (typeof body === "string") bodyBytes = new TextEncoder().encode(body);
     const attachmentsVerified = attachmentFields.length === 0 && !/(?:attachment:\/\/|web-asset-v1:)/iu.test(body);
     let title = markdownTitle(body ?? "", titleFromMarkdown);
+    let comparableDigest = "";
     if (bodyBytes && !isShared && attachmentsVerified) {
       const { importLegacyForCutover, decodeDocument, richSourceText } = await loadCodec();
       convertedBody = importLegacyForCutover(bodyBytes);
-      if (convertedBody) title = richTitle(richSourceText(decodeDocument(convertedBody)).body);
+      if (convertedBody) {
+        const document = decodeDocument(convertedBody);
+        title = richTitle(richSourceText(document).body);
+        comparableDigest = await flagshipDigest(comparableContent(document));
+      }
     }
     const folder = noteFolder(path);
     const bodyDigest = bodyBytes ? await flagshipDigest(bodyBytes) : "";
@@ -125,7 +177,7 @@ export function createFlagshipMigrationWeb({
     return {
       recordName, recordType: "ArborNote", noteUUID: logicalID || String(value(record, "noteUUID") || ""), logicalID,
       revision: record.recordChangeTag, title, bodyBytes, bodyDigest, convertedBody,
-      convertedBodyDigest: convertedBody ? await flagshipDigest(convertedBody) : "",
+      convertedBodyDigest: convertedBody ? await flagshipDigest(convertedBody) : "", comparableDigest,
       conversionVerified: Boolean(convertedBody), metadataDigest, attachmentsDigest,
       placementDigest: folder ? await flagshipDigest(folder) : await flagshipDigest(""),
       archived, archivedAt, shared: isShared, deleted: false,
@@ -154,12 +206,14 @@ export function createFlagshipMigrationWeb({
         deleted: false, bodyAvailable: false, bodySupported: false, attachmentsVerified: false,
         hasPendingDraft: summary?.filingEligible === false, ancestryKnown: true };
     }
-    let text = "", attachmentRefs = [];
+    let text = "", attachmentRefs = [], comparableDigest = "";
     try {
       const { decodeDocument, richSourceText } = await loadCodec();
-      const view = richSourceText(decodeDocument(note.body));
+      const document = decodeDocument(note.body);
+      const view = richSourceText(document);
       text = view.body;
       attachmentRefs = view.attachments || [];
+      comparableDigest = await flagshipDigest(comparableContent(document));
     } catch (_) {
       return { recordName: noteName, recordType: "ArborNote", logicalID: id, noteUUID: id,
         title: summary?.title || "Untitled", revision: note.revision, shared: note.shared,
@@ -178,7 +232,7 @@ export function createFlagshipMigrationWeb({
       ? await flagshipDigest(canonicalMetadata({ title, createdAt, modifiedAt, folder, starred: note.starred === true })) : "";
     return {
       recordName: noteName, recordType: "ArborNote", logicalID: id, noteUUID: id, title,
-      revision: note.revision, bodyDigest, metadataDigest, attachmentsDigest,
+      revision: note.revision, bodyDigest, comparableDigest, metadataDigest, attachmentsDigest,
       placementDigest: folder ? await flagshipDigest(folder) : await flagshipDigest(""),
       archived: Boolean(note.archived), archivedAt: timestamp(note.archivedAt), shared: note.shared,
       deleted: false, bodyAvailable: true, bodySupported: true, attachmentsVerified: attachmentRefs.length === 0,

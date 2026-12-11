@@ -43,6 +43,7 @@ function snapshot(note) {
     revision: note.revision,
     bodyDigest: note.bodyDigest,
     convertedBodyDigest: note.convertedBodyDigest,
+    comparableDigest: note.comparableDigest,
     conversionVerified: note.conversionVerified === true,
     metadataDigest: note.metadataDigest,
     attachmentsDigest: note.attachmentsDigest,
@@ -73,6 +74,11 @@ function sameContentAndMetadata(left, right) {
     left.attachmentsDigest === right.attachmentsDigest && left.placementDigest === right.placementDigest);
 }
 
+function sameAuthoredContent(source, destination) {
+  return source.convertedBodyDigest === destination.bodyDigest ||
+    /^[a-f0-9]{64}$/iu.test(source.comparableDigest || "") && source.comparableDigest === destination.comparableDigest;
+}
+
 function activeCounterpart(source, destination) {
   // The original remains available in Archive. A later folder move, star
   // change, or timestamp change on the active copy should not block cleanup.
@@ -81,19 +87,20 @@ function activeCounterpart(source, destination) {
     destination.recordName === "rich-note-" + identityOf(source) &&
     identityOf(source) === identityOf(destination) &&
     source.conversionVerified === true && /^[a-f0-9]{64}$/iu.test(source.convertedBodyDigest || "") &&
-    source.convertedBodyDigest === destination.bodyDigest && source.attachmentsDigest === destination.attachmentsDigest);
+    sameAuthoredContent(source, destination) && source.attachmentsDigest === destination.attachmentsDigest);
 }
 
 function completedArchiveRepair(receipt, source, destination) {
   return Boolean(receipt?.format === RECEIPT_FORMAT && receipt.phase === "complete" &&
     receipt.source?.archived === true && !source?.archived &&
     receipt.source.recordName === source?.recordName && receipt.source.recordType === source?.recordType &&
-    sameContentAndMetadata(receipt.source, source) &&
+    identityOf(receipt.source) === identityOf(source) &&
     destination && !destination.archived && !destination.deleted && destination.shared === false &&
     !destination.hasPendingDraft && receipt.destination?.archived === false &&
     receipt.destination.recordName === destination.recordName &&
     destination.recordName === "rich-note-" + identityOf(source) &&
-    identityOf(receipt.destination) === identityOf(destination));
+    identityOf(receipt.destination) === identityOf(destination) &&
+    (sameContentAndMetadata(receipt.source, source) || activeCounterpart(source, destination)));
 }
 
 function sameReceipt(receipt, source, destination) {
@@ -147,8 +154,8 @@ function counterpartDifferences(source, destination) {
   const details = [];
   if (!source.conversionVerified || !/^[a-f0-9]{64}$/iu.test(source.convertedBodyDigest || "")) {
     details.push("SOURCE_CONVERSION_UNVERIFIED");
-  } else if (source.convertedBodyDigest !== destination.bodyDigest) {
-    details.push("CONTENT_MISMATCH");
+  } else if (!sameAuthoredContent(source, destination)) {
+    details.push("AUTHORED_CONTENT_MISMATCH");
   }
   if (source.metadataDigest !== destination.metadataDigest) details.push("METADATA_MISMATCH");
   if (source.attachmentsDigest !== destination.attachmentsDigest) details.push("ATTACHMENTS_MISMATCH");
@@ -374,7 +381,7 @@ function resumableCandidate(raw, source, receipt, matches) {
     ? { status: "resume", source, logicalID: source.logicalID, receipt } : null;
   if (!hasCurrentEvidence(destination) || destination.recordName !== "rich-note-" + source.logicalID ||
       identityOf(destination) !== source.logicalID || destination.shared !== false || destination.deleted ||
-      (destination.archived ? destination.bodyDigest !== source.convertedBodyDigest || destination.metadataDigest !== source.metadataDigest ||
+      (destination.archived || receipt.destination?.archived ? destination.bodyDigest !== source.convertedBodyDigest || destination.metadataDigest !== source.metadataDigest ||
         destination.attachmentsDigest !== source.attachmentsDigest || destination.placementDigest !== source.placementDigest
         : !activeCounterpart(source, destination))) return null;
   if (receipt.destination && (receipt.destination.recordName !== destination.recordName ||

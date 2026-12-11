@@ -1,7 +1,7 @@
 // Cache one integrity-checked release of the static app shell.
 // This worker never caches CloudKit traffic or user data.
 
-importScripts("./arbor-shell-10a667aad7fc3a5256637e7f0a4af2b4f9f136fb1f1d5727e09825169e589581.js");
+importScripts("./arbor-shell-d4fb36171b16162e72ddd14df40c5f5de264764579072761cd56b87d0c26ab3f.js");
 
 const APP_SHELL_CACHE = self.ARBOR_SHELL_RELEASE.cacheName;
 const RUNTIME_ASSET_CACHE = "arbor-runtime-v1";

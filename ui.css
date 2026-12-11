@@ -141,7 +141,6 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 
 .mobile-menu-button { display: none; }
 .note-list { min-height: 0; flex: 1; overflow: auto; padding: 0 8px 18px; scrollbar-color: var(--separator) transparent; scrollbar-width: thin; }
-#note-list { view-transition-name: arbor-note-list; }
 #note-list .note-card.is-batch-selected { position: relative; border-color: var(--focus-ring); background: var(--surface-control); }
 #note-list .note-card.is-batch-selected::after { display: none; }
 .note-group-title { margin: 15px 0 0; padding: 4px 10px 5px; color: var(--label); font: 650 19px/1.35 var(--font-sans); letter-spacing: -0.035em; }

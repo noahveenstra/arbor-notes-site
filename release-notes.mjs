@@ -1,6 +1,14 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.64";
+export const WEB_VERSION = "0.1.65";
 export const releaseNotes = [
+  {
+    version: "0.1.65", date: "2026-12-11",
+    Fixed: [
+      "Open and close folders smoothly while your notes load. The folder rail stays usable and highlights the note open in the editor.",
+      "Long names fit within the folder rail, leaving room for the More menu. The active note’s list highlight has balanced padding.",
+      "The Arbor logo stays visible when the rail is collapsed, and the Canopy mark uses the transparency from the design.",
+    ],
+  },
   {
     version: "0.1.64", date: "2026-12-11",
     Fixed: [
@@ -332,6 +340,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.65": { title: "Responsive folder navigation" },
   "0.1.64": { title: "Tighter desktop spacing" },
   "0.1.63": { title: "Quick Capture stays in place" },
   "0.1.62": { title: "Review legacy note conflicts side by side" },

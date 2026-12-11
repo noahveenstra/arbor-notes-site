@@ -187,6 +187,28 @@
   .capture-dialog .quick-dialog-bar textarea { font-size: 20px; }
 }
 
+@media (max-width: 899px) {
+  #folder-tree .folder-row-container { display: block; }
+  #folder-tree .folder-row-bar { display: flex; align-items: center; }
+  #folder-tree .folder-row-bar > .folder-row { flex: 1 1 0; }
+  #folder-tree .folder-row-more-actions { outline-offset: -2px; }
+  #folder-tree { --folder-indent-step: 8px; }
+  #folder-tree .folder-note-row { margin-inline-start: min(calc(var(--folder-depth, 0) * var(--folder-indent-step)), 25%); }
+  #folder-tree .folder-row-bar { margin-inline-start: min(calc(var(--folder-row-depth, 0) * var(--folder-indent-step)), 25%); }
+  #folder-tree .folder-branch.is-collapsed { display: none; }
+  #folder-tree .folder-note-row {
+    display: block;
+    max-inline-size: calc(100% - min(calc(var(--folder-depth, 0) * var(--folder-indent-step)), 25%));
+    border: 0;
+    color: var(--secondary-label);
+    background: transparent;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #folder-tree .folder-note-row.is-selected { color: var(--label); }
+}
+
 @media (min-width: 900px) {
   :root {
     --workspace-magnification: 1;
@@ -381,12 +403,12 @@
     position: absolute;
     inset: 0;
     background: currentColor;
-    mask: url("./icons/desktop-arbor-mark.svg") center / contain no-repeat;
+    mask: url("./icons/desktop-arbor-mark.svg") center / 70% 70% no-repeat;
     content: "";
   }
-  .app-frame.is-sidebar-collapsed .sidebar-header:is(:hover, :focus-within) .sidebar-brand::after { opacity: 0; }
+  .app-frame.is-sidebar-collapsed .sidebar-collapse-button { display: none; }
   .sidebar-collapse-button { width: 32px; height: 32px; padding: 0; border-radius: 4px; }
-  .sidebar-toggle-icon { width: 22px; height: 22px; margin: 0; }
+  .sidebar-toggle-icon { width: 15.4px; height: 15.4px; margin: 0; }
   #all-notes-button,
   #search-nav-button,
   #arbors-beta-launch {
@@ -405,7 +427,7 @@
     color: var(--label);
     font: 700 16px/21px var(--font-sans);
   }
-  .folders-heading .folder-sort-control { position: relative; margin-left: auto; }
+  .folders-heading .folder-sort-control { margin-inline-start: auto; }
   @media (hover: hover) and (pointer: fine) {
     .folders-heading:not(:hover, :focus-within) .folder-sort-trigger:not([aria-expanded="true"]) { opacity: 0; }
   }
@@ -431,7 +453,8 @@
     right: 0;
     display: grid;
     width: max-content;
-    min-width: 180px;
+    min-width: min(180px, 100%);
+    max-width: 100%;
     padding: 6px;
     border: 1px solid var(--separator);
     border-radius: 12px;
@@ -453,11 +476,20 @@
     font: 500 13px/1.2 var(--font-sans);
     cursor: pointer;
   }
-  .folder-sort-menu button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; visibility: hidden; }
+  .folder-sort-menu button svg { width: 16px; height: 16px; flex: 0 0 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; visibility: hidden; }
   .folder-sort-menu button[aria-checked="true"] { color: var(--label); }
   .folder-sort-menu button[aria-checked="true"] svg { visibility: visible; }
   .folder-sort-menu button:hover { background: var(--surface-control); }
-  #folder-tree { position: relative; gap: 0; margin-inline: -4px -10px; }
+  #folder-tree {
+    --folder-indent-step: 22px;
+    --folder-indent-limit: 42%;
+    --folder-action-width: 24px;
+    position: relative;
+    min-inline-size: 0;
+    overflow-x: clip;
+    gap: 0;
+    padding-inline: 2px;
+  }
   #folder-tree .folder-row-container {
     display: flex;
     width: 100%;
@@ -473,15 +505,16 @@
     min-width: 0;
     min-height: 29px;
     align-items: center;
-    margin-inline-start: calc(var(--folder-row-depth, 0) * 22px);
-    width: calc(100% - var(--folder-row-depth, 0) * 22px);
+    margin-inline-start: min(calc(var(--folder-row-depth, 0) * var(--folder-indent-step)), var(--folder-indent-limit));
   }
-  #folder-tree .folder-row-bar > .folder-row { width: auto; min-width: 0; flex: 1 1 auto; }
+  #folder-tree .folder-row-bar > .folder-row { width: auto; min-width: 0; flex: 1 1 0; }
+  #folder-tree .folder-row-label { min-width: 0; }
+  #folder-tree .folder-row-count { flex: 0 0 auto; }
   #folder-tree .folder-row-more-actions {
-    position: absolute;
-    inset-inline-end: 0;
-    width: 24px;
+    width: var(--folder-action-width);
     height: 28px;
+    flex: 0 0 var(--folder-action-width);
+    outline-offset: -2px;
   }
   @media (hover: hover) and (pointer: fine) {
     #folder-tree .folder-row-container .folder-row-more-actions { opacity: 0; pointer-events: none; }
@@ -500,6 +533,7 @@
     visibility: visible;
     transition: grid-template-rows var(--motion-fade-duration) var(--ease-standard), opacity var(--motion-fade-duration) var(--ease-standard);
   }
+  .folder-branch[hidden] { display: none; }
   .folder-branch.is-collapsed {
     grid-template-rows: 0fr;
     opacity: 0;
@@ -520,7 +554,7 @@
     position: absolute;
     top: 2px;
     bottom: 8px;
-    left: calc(11px + var(--branch-depth, 0) * 22px);
+    inset-inline-start: min(calc(11px + var(--branch-depth, 0) * var(--folder-indent-step)), var(--folder-indent-limit));
     width: 1px;
     background: light-dark(#bdbdbd, #5e5e5e);
     content: "";
@@ -530,16 +564,19 @@
     height: 29px;
     min-height: 29px;
     gap: 6px;
-    padding-inline: 4px 26px;
+    padding-inline: 4px 3px;
     border-radius: 4px;
     color: var(--desktop-muted-ink);
     font: 500 16px/21px var(--font-sans);
   }
   #folder-tree .folder-row:is(.is-selected, .is-active, [data-folder-branch]:not(.is-branch-collapsed)) { color: var(--label); }
-  #folder-tree .folder-row:not([data-folder-branch]) { padding-inline-start: 20px; }
+  #folder-tree .folder-row:not([data-folder-branch]) .folder-disclosure { visibility: hidden; }
   @media (pointer: coarse) {
-    #folder-tree .folder-row-bar { padding-inline-end: 44px; }
-    #folder-tree .folder-row-more-actions { width: 44px; }
+    #folder-tree { --folder-action-width: calc(44px / var(--app-scale)); --folder-indent-limit: 30%; }
+    #folder-tree :is(.folder-row-bar, .folder-row, .folder-row-more-actions, .folder-note-row) {
+      min-height: calc(44px / var(--app-scale));
+    }
+    #folder-tree .folder-row-more-actions { opacity: 1; pointer-events: auto; }
   }
   .folder-disclosure {
     width: 10px;
@@ -554,11 +591,12 @@
   #folder-tree .folder-row .folder-glyph { display: none; }
   #folder-tree .folder-note-row {
     display: block;
-    width: calc(100% - var(--folder-depth, 1) * 22px);
+    width: calc(100% - min(calc(var(--folder-depth, 1) * var(--folder-indent-step)), var(--folder-indent-limit)));
     height: 29px;
     min-height: 29px;
-    margin: 0 0 0 calc(var(--folder-depth, 1) * 22px);
-    padding: 0 18px 0 4px;
+    margin: 0;
+    margin-inline-start: min(calc(var(--folder-depth, 1) * var(--folder-indent-step)), var(--folder-indent-limit));
+    padding: 0 4px;
     overflow: hidden;
     border: 0;
     color: var(--secondary-label);
@@ -569,8 +607,8 @@
     white-space: nowrap;
     cursor: pointer;
   }
-  #folder-tree .folder-note-row:is(.is-selected, :hover),
-  #folder-tree .folder-branch .folder-branch .folder-note-row { color: var(--label); }
+  #folder-tree .folder-note-row:hover { color: var(--label); }
+  #folder-tree .folder-note-row.is-selected { color: light-dark(#171717, #fff); }
   .app-frame.is-sidebar-collapsed #folder-tree :is(.folder-row-count, .folder-branch) { display: none; }
   .folder-glyph,
   #note-list .note-row-folder .folder-glyph,
@@ -700,10 +738,10 @@
     min-height: 73px;
     flex-direction: column;
     align-items: stretch;
-    justify-content: flex-start;
+    justify-content: center;
     gap: 1px;
     margin: 0 0 10px;
-    padding: 0 4px 0 0;
+    padding: 5px 8px;
     border-radius: 8px;
     background: transparent;
     box-shadow: none;

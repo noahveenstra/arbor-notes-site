@@ -54,7 +54,6 @@
   const notePinBusyNames = new Set();
   let manualFolderOrders = new Map(), manualFolderOrderTags = new Map(), manualFolderOrderSyncSignature = "", manualFolderOrderRefreshPromise = null,
     manualFolderOrderWritePromise = Promise.resolve(), manualFolderOrderAccount = "", folderOrderDrag = null, noteRowDrag = null, noteDragPreviewElement = null;
-  let folderLabelClickTimer = 0;
   const config = window.ARBOR_CLOUDKIT_CONFIG || { demoMode: false };
   const EDITOR_DIVIDER_MARKER = "────────────";
   const previewMode = new URLSearchParams(window.location.search).get("preview");
@@ -428,8 +427,7 @@
   let shortcutCloseTimer = 0;
   let shortcutHelpInvoker = null;
   let themeTransitionGeneration = 0;
-  let noteListTransitionGeneration = 0;
-  let activeNoteListTransition = null;
+  let noteListAnimation = null;
   let noteOpenRequest = 0;
   const pendingRichOpens = new Map();
   let folderActionPath = "";
@@ -735,6 +733,8 @@
   }
 
   function discardInMemoryLibrary() {
+    expandedFolderPaths.clear();
+    lastRenderedFolderPath = "";
     resetSharedNote();
     accountPhotoControls?.clear();
     clearAccountName();
@@ -774,7 +774,6 @@
     manualFolderOrderWritePromise = Promise.resolve();
     manualFolderOrderAccount = "";
     folderOrderDrag = null;
-    window.clearTimeout(folderLabelClickTimer);
     noteRowDrag = null;
     notePinIndex = new Map();
     notePinAccount = "";
@@ -4251,266 +4250,286 @@
   }
 
   const expandedFolderPaths = new Set();
+  let lastRenderedFolderPath = "";
 
   function revealFolderAncestors(path) {
     const parts = String(path || "").split("/").filter(Boolean);
     for (let index = 1; index < parts.length; index += 1) expandedFolderPaths.add(parts.slice(0, index).join("/"));
   }
 
-  function toggleFolderBranch(path) {
+  function applyFolderDisclosure(container) {
+    const path = container.dataset.folderPath;
+    const open = expandedFolderPaths.has(path);
+    const row = container.querySelector(":scope > .folder-row-bar > .folder-row");
+    row.classList.toggle("is-branch-collapsed", !open);
+    row.querySelector(".folder-disclosure").classList.toggle("is-collapsed", !open);
+    const branch = container.querySelector(":scope > .folder-branch");
+    branch.classList.toggle("is-collapsed", !open);
+    branch.inert = !open;
+  }
+
+  function toggleFolderBranch(container) {
+    const path = container.dataset.folderPath;
     if (expandedFolderPaths.has(path)) expandedFolderPaths.delete(path);
     else expandedFolderPaths.add(path);
-    renderFolderTree();
-    const next = folderRowAt(path);
-    if (next) next.focus({ preventScroll: true });
+    applyFolderDisclosure(container);
+  }
+
+  function syncFolderNoteSelection() {
+    const tree = $("folder-tree");
+    const active = historyNoteId();
+    const selected = active && tree.querySelector('.folder-note-row[data-record-name="' + CSS.escape(active) + '"]');
+    tree.querySelectorAll(".folder-note-row.is-selected").forEach(row => {
+      if (row === selected) return;
+      row.classList.remove("is-selected");
+      row.removeAttribute("aria-current");
+    });
+    if (selected && !selected.classList.contains("is-selected")) {
+      selected.classList.add("is-selected");
+      selected.setAttribute("aria-current", "true");
+    }
   }
 
   function renderFolderTree() {
     const nav = $("folder-tree");
-    nav.replaceChildren();
     void refreshManualFolderOrders();
-    const selectedExists = state.selectedFolder === "" || state.folders.some(function (folder) { return folder.path === state.selectedFolder; });
-    if (!selectedExists) state.selectedFolder = "";
-    revealFolderAncestors(state.selectedFolder);
-
-    const branchHosts = new Map();
-    const pendingFolderNotes = [];
-    function treeHost(path) {
-      return branchHosts.get(path) || nav;
+    if (state.selectedFolder && !state.folders.some(folder => folder.path === state.selectedFolder)) state.selectedFolder = "";
+    if (state.selectedFolder !== lastRenderedFolderPath) {
+      revealFolderAncestors(state.selectedFolder);
+      lastRenderedFolderPath = state.selectedFolder;
     }
-    orderedFoldersForTree().forEach(function (folder) {
-      const depth = folder.path.split("/").length - 1;
-      const label = folder.path.split("/").pop();
-      const notesHere = noteSorting.sortNotes(allLibraryNotes().filter(function (note) {
-        return !noteIsArchived(note) && note.folderPath === folder.path;
-      }), state.preferences.noteSortOrder, manualOrderSortState());
-      const hasChildren = notesHere.length > 0 || state.folders.some(function (item) { return item.path.startsWith(folder.path + "/"); });
-      const expanded = expandedFolderPaths.has(folder.path);
-      const row = document.createElement("button");
-      row.type = "button";
-      row.className = "folder-row" + (state.selectedFolder === folder.path ? " is-selected is-active" : "");
-      row.style.setProperty("--folder-depth", String(depth));
-      row.dataset.folderPath = folder.path;
-      if (hasChildren) {
-        row.dataset.folderBranch = "true";
-        row.classList.toggle("is-branch-collapsed", !expanded);
-        const disclosure = document.createElement("span");
-        disclosure.className = "folder-disclosure" + (expanded ? "" : " is-collapsed");
-        disclosure.setAttribute("aria-hidden", "true");
-        row.appendChild(disclosure);
-      }
-      row.setAttribute("aria-label", "Open folder " + folder.path);
-      row.title = label + " · Double-click to rename";
-      row.setAttribute("aria-haspopup", "menu");
-      row.setAttribute("aria-controls", "folder-context-menu");
-      row.setAttribute("aria-expanded", "false");
-      row.draggable = true;
-      if (state.selectedFolder === folder.path) row.setAttribute("aria-current", "page");
-      row.appendChild(folderIcon());
-      const name = document.createElement("span");
-      name.className = "folder-row-label";
-      name.textContent = label;
-      row.appendChild(name);
 
-      const count = allLibraryNotes().filter(function (note) {
-        return !noteIsArchived(note) && (note.folderPath === folder.path || note.folderPath.indexOf(folder.path + "/") === 0);
-      }).length;
-      const countElement = document.createElement("span");
-      countElement.className = "folder-row-count";
-      countElement.textContent = count;
-      row.appendChild(countElement);
-      const more = document.createElement("button");
-      more.type = "button";
-      more.className = "folder-row-more-actions";
-      more.setAttribute("aria-label", "More actions for folder " + label);
-      more.setAttribute("aria-haspopup", "menu");
-      more.setAttribute("aria-controls", "folder-context-menu");
-      more.setAttribute("aria-expanded", "false");
-      more.title = "More actions for folder " + label;
-      more.textContent = "⋯";
-      more.addEventListener("click", function (event) {
-        event.preventDefault();
-        event.stopPropagation();
-        const bounds = more.getBoundingClientRect();
-        openFolderContextMenu(folder.path, bounds.left, bounds.bottom, more);
-      });
+    const folders = orderedFoldersForTree();
+    const rows = new Map(Array.from(nav.querySelectorAll(".folder-row-container"), row => [row.dataset.folderPath, row]));
+    const noteRows = new Map(Array.from(nav.querySelectorAll(".folder-note-row"), row => [row.dataset.recordName, row]));
+    const notesByFolder = new Map();
+    const counts = new Map();
+    for (const note of allLibraryNotes()) {
+      if (!note.folderPath || noteIsArchived(note)) continue;
+      if (!notesByFolder.has(note.folderPath)) notesByFolder.set(note.folderPath, []);
+      notesByFolder.get(note.folderPath).push(note);
+      for (let path = note.folderPath; path; path = parentPath(path)) counts.set(path, (counts.get(path) || 0) + 1);
+    }
+    const byParent = new Map();
+    for (const folder of folders) {
+      const path = parentPath(folder.path);
+      if (!byParent.has(path)) byParent.set(path, []);
+      byParent.get(path).push(folder);
+    }
+    const folderPaths = new Set(folders.map(folder => folder.path));
+    const sortState = manualOrderSortState();
+    const paintFolder = folder => {
+      const path = folder.path;
+      const container = rows.get(path) || createFolderRow(path);
+      const row = container.querySelector(":scope > .folder-row-bar > .folder-row");
+      const selected = state.selectedFolder === path;
+      row.classList.toggle("is-selected", selected);
+      row.classList.toggle("is-active", selected);
+      if (selected) row.setAttribute("aria-current", "page");
+      else row.removeAttribute("aria-current");
+      const count = String(counts.get(path) || 0);
+      const countLabel = row.querySelector(".folder-row-count");
+      if (countLabel.textContent !== count) countLabel.textContent = count;
+      const foldersHere = byParent.get(path) || [];
+      const notesHere = notesByFolder.get(path) || [];
+      const hasChildren = foldersHere.length > 0 || notesHere.length > 0;
+      if (hasChildren) row.dataset.folderBranch = "true";
+      else delete row.dataset.folderBranch;
+      const branch = container.querySelector(":scope > .folder-branch");
+      branch.hidden = !hasChildren;
+      applyFolderDisclosure(container);
+      const children = foldersHere.map(paintFolder);
+      for (const note of noteSorting.sortNotes(notesHere, state.preferences.noteSortOrder, sortState)) {
+        const noteRow = noteRows.get(note.recordName) || createFolderNoteRow(note.recordName);
+        noteRow.style.setProperty("--folder-depth", String(path.split("/").length));
+        const title = note.title || "Untitled";
+        if (noteRow.textContent !== title) {
+          noteRow.textContent = title;
+          noteRow.title = title;
+        }
+        children.push(noteRow);
+      }
+      reconcileNoteChildren(branch.firstElementChild, children);
+      return container;
+    };
+    const children = folders.filter(folder => !folderPaths.has(parentPath(folder.path))).map(paintFolder);
+    const highlight = nav.querySelector(":scope > .workspace-hover-highlight");
+    if (highlight) children.push(highlight);
+    reconcileNoteChildren(nav, children);
+    syncFolderNoteSelection();
+  }
 
-      let lastPointerType = "";
-      let touchPress = null;
-      let suppressTouchClick = false;
-      function cancelTouchPress(event) {
-        if (event && touchPress && event.pointerId !== touchPress.pointerId) return;
-        if (touchPress) window.clearTimeout(touchPress.timer);
-        touchPress = null;
-      }
-      function openFolderRow() {
-        const session = state.accountSession;
-        const navigation = ++state.noteSelectionNavigationRevision;
-        flushSave().finally(function () {
-          if (session !== state.accountSession || navigation !== state.noteSelectionNavigationRevision ||
-            !state.folders.some(item => item.path === folder.path)) return;
-          state.showingArchive = false;
-          state.selectedFolder = folder.path;
-          if (!state.preferences.tabsEnabled) {
-            state.selectedRecordName = null;
-            selectNote(null);
-          }
-          renderAll();
-          closeMobileNavigation();
-        });
-      }
-      row.addEventListener("pointerdown", function (event) {
-        lastPointerType = event.pointerType;
-        suppressTouchClick = false;
-        if (event.pointerType !== "touch" || !event.isPrimary) return;
-        cancelTouchPress();
-        touchPress = { pointerId: event.pointerId, x: event.clientX, y: event.clientY,
-          timer: window.setTimeout(function () {
-            if (!row.isConnected || !touchPress) return;
-            suppressTouchClick = true;
-            openFolderContextMenu(folder.path, touchPress.x, touchPress.y, row);
-          }, 500) };
-      });
-      row.addEventListener("pointermove", function (event) {
-        if (touchPress && event.pointerId === touchPress.pointerId && Math.hypot(event.clientX - touchPress.x, event.clientY - touchPress.y) > 8) cancelTouchPress(event);
-      });
-      row.addEventListener("pointercancel", cancelTouchPress);
-      row.addEventListener("pointerup", cancelTouchPress);
-      row.addEventListener("click", function (event) {
-        if (!suppressTouchClick || event.detail === 0) return;
-        suppressTouchClick = false;
-        event.preventDefault();
-        event.stopImmediatePropagation();
-      }, true);
-      function showFolderContents() {
-        if (!hasChildren) return;
-        const open = !expandedFolderPaths.has(folder.path);
-        if (open) expandedFolderPaths.add(folder.path);
-        else expandedFolderPaths.delete(folder.path);
-        row.classList.toggle("is-branch-collapsed", !open);
-        const disclosure = row.querySelector(".folder-disclosure");
-        if (disclosure) disclosure.classList.toggle("is-collapsed", !open);
-        const branch = container.querySelector(":scope > .folder-branch");
-        if (branch && branch.dataset.folderPath === folder.path) branch.classList.toggle("is-collapsed", !open);
-      }
-      row.addEventListener("click", function (event) {
-        window.clearTimeout(folderLabelClickTimer);
-        if (event.detail > 1) return;
-        showFolderContents();
-        if (!event.target.closest(".folder-row-label") || event.detail === 0 || lastPointerType === "touch") { openFolderRow(); return; }
-        const session = state.accountSession;
-        const navigation = state.noteSelectionNavigationRevision;
-        // Sync and manual-order updates replace folder rows while the app waits
-        // to distinguish a single click from a double-click rename.
-        folderLabelClickTimer = window.setTimeout(function () {
-          if (session === state.accountSession && navigation === state.noteSelectionNavigationRevision) openFolderRow();
-        }, 500);
-      });
-      row.addEventListener("dblclick", function (event) {
-        if (!event.target.closest(".folder-row-label") || lastPointerType === "touch") return;
-        event.preventDefault();
-        window.clearTimeout(folderLabelClickTimer);
-        if (row.isConnected) void renameFolder(folder.path, false);
-      });
-      row.addEventListener("contextmenu", function (event) {
-        if (suppressTouchClick) return;
-        event.preventDefault();
-        event.stopPropagation();
-        if (event.pointerType === "touch") suppressTouchClick = true;
-        cancelTouchPress();
-        openFolderContextMenu(folder.path, event.clientX, event.clientY, row);
-      });
-      row.addEventListener("blur", function () { row.classList.remove("is-pointer-focus"); });
-      row.addEventListener("keydown", function (event) {
-        row.classList.remove("is-pointer-focus");
-        if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && row.dataset.folderBranch === "true") {
-          const open = expandedFolderPaths.has(folder.path);
-          if ((event.key === "ArrowLeft" && open) || (event.key === "ArrowRight" && !open)) {
-            event.preventDefault();
-            toggleFolderBranch(folder.path);
-          }
-          return;
-        }
-        if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
-        event.preventDefault();
-        const rect = row.getBoundingClientRect();
-        openFolderContextMenu(folder.path, rect.left + 16, rect.bottom - 8, row, true);
-      });
-      row.addEventListener("dragstart", function (event) {
-        folderOrderDrag = { sourcePath: folder.path, sourceId: folderOrderIdentity(folder) };
-        row.classList.add("is-folder-dragging");
-        event.dataTransfer.setData("text/arbor-folder", folder.path);
-        event.dataTransfer.effectAllowed = "move";
-      });
-      row.addEventListener("dragend", function () {
-        row.classList.remove("is-folder-dragging");
-        folderOrderDrag = null;
-        clearFolderDropTarget();
-        $("all-notes-button").classList.remove("is-folder-root-drop");
-      });
-      row.addEventListener("dragover", function (event) {
-        if (updateFolderDropTarget(event, row)) return;
-        if (updateNoteDropTarget(event, row, "folder", folder.path)) return;
-        clearFolderDropTarget();
-      });
-      row.addEventListener("dragleave", function (event) {
-        if (!event.relatedTarget || !row.contains(event.relatedTarget)) {
-          row.classList.remove("is-drop-target", "is-note-drop-target", "is-folder-drop-before", "is-folder-drop-after", "is-folder-nest-target", "is-folder-drop-invalid");
-        }
-      });
-      row.addEventListener("drop", function (event) {
-        if (Array.from(event.dataTransfer?.types || []).includes("text/arbor-folder")) {
+  function createFolderNoteRow(recordName) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "folder-note-row";
+    row.dataset.recordName = recordName;
+    row.addEventListener("click", function () {
+      const note = allLibraryNotes().find(item => item.recordName === recordName);
+      if (!note) return;
+      navigateNoteCollection("folder", note.folderPath, { keepEditor: true });
+      void openNote(recordName, { tabIntent: "replace" });
+    });
+    return row;
+  }
+
+  function createFolderRow(path) {
+    const depth = path.split("/").length - 1;
+    const label = path.split("/").pop();
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "folder-row";
+    row.style.setProperty("--folder-depth", String(depth));
+    row.dataset.folderPath = path;
+    const disclosure = document.createElement("span");
+    disclosure.className = "folder-disclosure";
+    disclosure.setAttribute("aria-hidden", "true");
+    row.appendChild(disclosure);
+    row.setAttribute("aria-label", "Open folder " + path);
+    row.title = label + " · Double-click to rename";
+    row.setAttribute("aria-haspopup", "menu");
+    row.setAttribute("aria-controls", "folder-context-menu");
+    row.setAttribute("aria-expanded", "false");
+    row.draggable = true;
+    row.appendChild(folderIcon());
+    const name = document.createElement("span");
+    name.className = "folder-row-label";
+    name.textContent = label;
+    row.appendChild(name);
+    const count = document.createElement("span");
+    count.className = "folder-row-count";
+    row.appendChild(count);
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "folder-row-more-actions";
+    more.setAttribute("aria-label", "More actions for folder " + label);
+    more.setAttribute("aria-haspopup", "menu");
+    more.setAttribute("aria-controls", "folder-context-menu");
+    more.setAttribute("aria-expanded", "false");
+    more.title = "More actions for folder " + label;
+    more.textContent = "⋯";
+    more.addEventListener("click", function (event) {
+      event.stopPropagation();
+      const bounds = more.getBoundingClientRect();
+      openFolderContextMenu(path, bounds.left, bounds.bottom, more);
+    });
+
+    let lastPointerType = "";
+    let touchPress = null;
+    let suppressTouchClick = false;
+    function cancelTouchPress(event) {
+      if (event && touchPress && event.pointerId !== touchPress.pointerId) return;
+      if (touchPress) window.clearTimeout(touchPress.timer);
+      touchPress = null;
+    }
+    row.addEventListener("pointerdown", function (event) {
+      lastPointerType = event.pointerType;
+      suppressTouchClick = false;
+      if (event.pointerType !== "touch" || !event.isPrimary) return;
+      cancelTouchPress();
+      touchPress = { pointerId: event.pointerId, x: event.clientX, y: event.clientY,
+        timer: window.setTimeout(function () {
+          if (!row.isConnected || !touchPress) return;
+          suppressTouchClick = true;
+          openFolderContextMenu(path, touchPress.x, touchPress.y, row);
+        }, 500) };
+    });
+    row.addEventListener("pointermove", function (event) {
+      if (touchPress && event.pointerId === touchPress.pointerId && Math.hypot(event.clientX - touchPress.x, event.clientY - touchPress.y) > 8) cancelTouchPress(event);
+    });
+    row.addEventListener("pointercancel", cancelTouchPress);
+    row.addEventListener("pointerup", cancelTouchPress);
+    row.addEventListener("click", function (event) {
+      if (!suppressTouchClick || event.detail === 0) return;
+      suppressTouchClick = false;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
+    row.addEventListener("click", function (event) {
+      if (event.detail > 1) return;
+      if (row.hasAttribute("data-folder-branch")) toggleFolderBranch(container);
+      navigateNoteCollection("folder", path);
+    });
+    row.addEventListener("dblclick", function (event) {
+      if (!event.target.closest(".folder-row-label") || lastPointerType === "touch") return;
+      event.preventDefault();
+      if (row.isConnected) void renameFolder(path, false);
+    });
+    row.addEventListener("contextmenu", function (event) {
+      if (suppressTouchClick) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.pointerType === "touch") suppressTouchClick = true;
+      cancelTouchPress();
+      openFolderContextMenu(path, event.clientX, event.clientY, row);
+    });
+    row.addEventListener("blur", function () { row.classList.remove("is-pointer-focus"); });
+    row.addEventListener("keydown", function (event) {
+      row.classList.remove("is-pointer-focus");
+      if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && row.dataset.folderBranch === "true") {
+        const open = expandedFolderPaths.has(path);
+        if ((event.key === "ArrowLeft" && open) || (event.key === "ArrowRight" && !open)) {
           event.preventDefault();
-          event.stopPropagation();
-          clearFolderDropTarget();
-          void completeFolderDrop(folder.path, event);
-          return;
+          toggleFolderBranch(container);
         }
-        if (!finishNoteDrop(event, "folder", folder.path)) row.classList.remove("is-drop-target", "is-note-drop-target");
-      });
-      const container = document.createElement("div");
-      container.className = "folder-row-container";
-      container.style.setProperty("--folder-row-depth", String(depth));
-      container.dataset.folderPath = folder.path;
-      const bar = document.createElement("div");
-      bar.className = "folder-row-bar";
-      bar.append(row, more);
-      container.append(bar);
-      const parentPath = folder.path.includes("/") ? folder.path.slice(0, folder.path.lastIndexOf("/")) : "";
-      treeHost(parentPath).appendChild(container);
-      const childFolders = state.folders.some(function (item) { return item.path.startsWith(folder.path + "/"); });
-      if (!notesHere.length && !childFolders) return;
-      const branch = document.createElement("div");
-      branch.className = "folder-branch" + (expanded ? "" : " is-collapsed");
-      branch.dataset.folderPath = folder.path;
-      branch.style.setProperty("--branch-depth", String(depth));
-      const clip = document.createElement("div");
-      clip.className = "folder-branch-clip";
-      branch.appendChild(clip);
-      container.appendChild(branch);
-      branchHosts.set(folder.path, clip);
-      if (notesHere.length) pendingFolderNotes.push({ branch: clip, notes: notesHere, depth: depth, folderPath: folder.path });
+        return;
+      }
+      if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+      event.preventDefault();
+      const rect = row.getBoundingClientRect();
+      openFolderContextMenu(path, rect.left + 16, rect.bottom - 8, row, true);
     });
-    pendingFolderNotes.forEach(function (entry) {
-      entry.notes.forEach(function (note) {
-        const noteRow = document.createElement("button");
-        noteRow.type = "button";
-        noteRow.className = "folder-note-row" + (state.selectedRecordName === note.recordName ? " is-selected" : "");
-        noteRow.style.setProperty("--folder-depth", String(entry.depth + 1));
-        noteRow.dataset.recordName = note.recordName;
-        noteRow.textContent = note.title || "Untitled";
-        noteRow.addEventListener("click", function () {
-          const live = allLibraryNotes().find(function (item) { return item.recordName === note.recordName; }) || note;
-          state.showingArchive = false;
-          state.selectedFolder = live.folderPath || "";
-          revealFolderAncestors(state.selectedFolder);
-          if (state.selectedFolder) expandedFolderPaths.add(state.selectedFolder);
-          renderFolderTree();
-          void openNote(live.recordName, { tabIntent: "replace" });
-        });
-        entry.branch.appendChild(noteRow);
-      });
+    row.addEventListener("dragstart", function (event) {
+      const folder = state.folders.find(item => item.path === path);
+      if (!folder) { event.preventDefault(); return; }
+      folderOrderDrag = { sourcePath: path, sourceId: folderOrderIdentity(folder) };
+      row.classList.add("is-folder-dragging");
+      event.dataTransfer.setData("text/arbor-folder", path);
+      event.dataTransfer.effectAllowed = "move";
     });
+    row.addEventListener("dragend", function () {
+      row.classList.remove("is-folder-dragging");
+      folderOrderDrag = null;
+      clearFolderDropTarget();
+      $("all-notes-button").classList.remove("is-folder-root-drop");
+    });
+    row.addEventListener("dragover", function (event) {
+      if (updateFolderDropTarget(event, row)) return;
+      if (updateNoteDropTarget(event, row, "folder", path)) return;
+      clearFolderDropTarget();
+    });
+    row.addEventListener("dragleave", function (event) {
+      if (!event.relatedTarget || !row.contains(event.relatedTarget)) {
+        row.classList.remove("is-drop-target", "is-note-drop-target", "is-folder-drop-before", "is-folder-drop-after", "is-folder-nest-target", "is-folder-drop-invalid");
+      }
+    });
+    row.addEventListener("drop", function (event) {
+      if (Array.from(event.dataTransfer?.types || []).includes("text/arbor-folder")) {
+        event.preventDefault();
+        event.stopPropagation();
+        clearFolderDropTarget();
+        void completeFolderDrop(path, event);
+        return;
+      }
+      if (!finishNoteDrop(event, "folder", path)) row.classList.remove("is-drop-target", "is-note-drop-target");
+    });
+    const container = document.createElement("div");
+    container.className = "folder-row-container";
+    container.style.setProperty("--folder-row-depth", String(depth));
+    container.dataset.folderPath = path;
+    const bar = document.createElement("div");
+    bar.className = "folder-row-bar";
+    bar.append(row, more);
+    container.append(bar);
+    const branch = document.createElement("div");
+    branch.className = "folder-branch is-collapsed";
+    branch.dataset.folderPath = path;
+    branch.style.setProperty("--branch-depth", String(depth));
+    const clip = document.createElement("div");
+    clip.className = "folder-branch-clip";
+    branch.appendChild(clip);
+    container.appendChild(branch);
+    return container;
   }
 
   function noteVisible(note) {
@@ -4804,6 +4823,7 @@
     manualOrderSyncSignature = "";
     persistSettingsPreferences();
     syncSettingsControls();
+    renderFolderTree();
     renderNotes();
     updateNoteSortMenu();
     closeNoteSortMenu();
@@ -5178,6 +5198,7 @@
       manualOrderOrders = next;
       manualOrderAccount = context.accountId;
       manualOrderSyncSignature = signature;
+      renderFolderTree();
       renderNotes();
     })().catch(error => {
       if (retryOrderRefresh(error)) return;
@@ -5255,6 +5276,7 @@
   }
 
   function applyListCursor() {
+    syncFolderNoteSelection();
     const list = $("note-list");
     if (!list) return;
     let active = null;
@@ -5327,34 +5349,17 @@
     const previousSignature = list.dataset.motionSignature;
     const skipTransition = state.skipNextListTransition;
     state.skipNextListTransition = false;
-    const generation = ++noteListTransitionGeneration;
-    const root = document.documentElement;
-    const render = function () {
-      if (generation === noteListTransitionGeneration) renderNoteList(list, visible, signature, dateGroup);
-    };
-    if (previousSignature === undefined || previousSignature === signature || skipTransition || typeof document.startViewTransition !== "function") {
-      activeNoteListTransition?.skipTransition();
-      root.classList.remove("is-note-list-transitioning");
-      render();
-      return;
+    if (previousSignature !== signature || skipTransition) {
+      noteListAnimation?.cancel();
+      noteListAnimation = null;
     }
-
-    root.classList.add("is-note-list-transitioning");
-    let transition;
-    try {
-      transition = document.startViewTransition(render);
-    } catch (_) {
-      if (generation === noteListTransitionGeneration) root.classList.remove("is-note-list-transitioning");
-      render();
-      return;
+    renderNoteList(list, visible, signature, dateGroup);
+    if (previousSignature !== undefined && previousSignature !== signature && !skipTransition &&
+        !reducedWorkspaceMotion.matches) {
+      noteListAnimation = list.animate([{ opacity: .65 }, { opacity: 1 }], {
+        duration: workspaceFadeDuration(), easing: "ease-out"
+      });
     }
-    activeNoteListTransition = transition;
-    transition.ready.catch(function () {});
-    const finish = function () {
-      if (activeNoteListTransition === transition) activeNoteListTransition = null;
-      if (generation === noteListTransitionGeneration) root.classList.remove("is-note-list-transitioning");
-    };
-    transition.finished.then(finish, finish);
   }
 
   function renderNoteList(list, visible, signature, dateGroup) {
@@ -5552,20 +5557,39 @@
     nav.appendChild(current);
   }
 
-  function navigateNoteLocation(kind, path) {
-    state.noteSelectionNavigationRevision += 1;
-    flushSave().finally(function () {
-      closeSearchResults(false);
-      collapseSearchField({ clear: true, restoreFocus: false });
-      state.showingArchive = kind === "archive";
-      state.selectedFolder = kind === "folder" ? path : "";
-      if (!state.preferences.tabsEnabled) {
-        state.selectedRecordName = null;
-        selectNote(null);
-      }
-      renderAll();
+  function navigateNoteCollection(kind, path, { keepEditor = false } = {}) {
+    const folder = kind === "folder" ? path : "";
+    const archive = kind === "archive";
+    if (state.selectedFolder === folder && state.showingArchive === archive) {
       closeMobileNavigation();
-    });
+      return;
+    }
+
+    const session = state.accountSession;
+    const navigation = ++state.noteSelectionNavigationRevision;
+    const request = ++noteOpenRequest;
+    state.showingArchive = archive;
+    state.selectedFolder = folder;
+    closeNoteActions();
+    if (!keepEditor) {
+      if (state.preferences.tabsEnabled) void flushSave().catch(() => {});
+      else void prepareEditorNavigation().then(ready => {
+        if (!ready || session !== state.accountSession || navigation !== state.noteSelectionNavigationRevision ||
+            request !== noteOpenRequest) return;
+        selectNote(null);
+        applyListCursor();
+      }).catch(error => {
+        if (session === state.accountSession && request === noteOpenRequest) showToast(readableError(error), true);
+      });
+    }
+    renderAll();
+    closeMobileNavigation();
+  }
+
+  function navigateNoteLocation(kind, path) {
+    closeSearchResults(false);
+    collapseSearchField({ clear: true, restoreFocus: false });
+    navigateNoteCollection(kind, path);
   }
 
   function renderOpenNoteTabs() {
@@ -8033,10 +8057,12 @@
           if (activeRichNote && !richLibrary.notes.has("rich-note-" + activeRichNote.id)) selectNote(null);
           updateRichGeneratedTitle();
           refreshLexicalIndex(name);
+          renderFolderTree();
           renderNotes();
           if (activeRichNote && !$("about-note-panel").hidden) renderAboutPanel();
         } });
       refreshLexicalIndex();
+      renderFolderTree();
       renderNotes();
       return richLibrary;
     }).catch(error => {
@@ -12608,6 +12634,7 @@
       workspace.hidden = true; empty.hidden = false;
       $("note-actions-button").hidden = true;
       state.selectedRecord = null; state.selectedRecordName = null;
+      syncFolderNoteSelection();
       renderNoteOwnership();
       toggleAboutPanel(false, { immediate: true });
       state.editorHistoryBaseline = null;
@@ -12624,6 +12651,7 @@
     useWarmPreviewBody(note);
     state.selectedRecord = note.record;
     state.selectedRecordName = note.recordName;
+    syncFolderNoteSelection();
     renderNoteOwnership();
     applyNoteFontStyle(note);
     registerOpenNote(note);
@@ -12955,6 +12983,8 @@
 
   async function loadZoneRecords(session) {
     if (!accountSessionCurrent(session)) return;
+    const initialOpenRequest = noteOpenRequest;
+    const initialCollection = state.noteSelectionNavigationRevision;
     state.loadingRecords = true; state.libraryLoadSlow = false; state.libraryLoadSlowMessage = ""; state.loadRecordsErrorMessage = ""; state.libraryLoadOperation = ""; renderNotes();
     if (config.schemaMode === "web") {
       state.nativeSchema = false;
@@ -13029,7 +13059,8 @@
     // Apply the refreshed sort order in the same frame as the loaded library.
     state.skipNextListTransition = true;
     renderAll();
-    if (!state.prepareInitialNotes) selectLoadedLibraryNote();
+    if (!state.prepareInitialNotes && initialOpenRequest === noteOpenRequest &&
+        initialCollection === state.noteSelectionNavigationRevision) selectLoadedLibraryNote();
     scheduleLibraryCacheWrite();
   }
 
@@ -20769,7 +20800,10 @@
       notePageWidth = width;
       if (!$("note-title").hidden) fitTitle();
     }).observe($("note-page"));
-    reducedWorkspaceMotion.addEventListener("change", () => noteTransition?.());
+    reducedWorkspaceMotion.addEventListener("change", () => {
+      noteTransition?.();
+      noteListAnimation?.cancel();
+    });
     wireShortcutTooltips();
     $("settings-reorganize").addEventListener("click", () => {
       void filingControlsReady().then(ui => ui.reorganize()).catch(() => showToast("Couldn’t open folder organization.", true));
@@ -20993,17 +21027,7 @@
     window.addEventListener("resize", updateEditorToolbarViewport);
     window.visualViewport?.addEventListener("resize", updateEditorToolbarViewport);
     window.visualViewport?.addEventListener("scroll", updateEditorToolbarViewport);
-    $("all-notes-button").addEventListener("click", function () {
-      state.noteSelectionNavigationRevision += 1;
-      flushSave().finally(function () {
-        state.showingArchive = false;
-        state.selectedFolder = "";
-        closeNoteActions();
-        if (!state.preferences.tabsEnabled) selectNote(null);
-        renderAll();
-        closeMobileNavigation();
-      });
-    });
+    $("all-notes-button").addEventListener("click", () => navigateNoteCollection("all"));
     $("all-notes-button").addEventListener("dragover", function (event) {
       if (folderOrderDrag && Array.from(event.dataTransfer?.types || []).includes("text/arbor-folder")) {
         event.preventDefault();
@@ -21026,17 +21050,7 @@
       }
       if (!finishNoteDrop(event, "all-notes", "")) this.classList.remove("is-note-drop-target");
     });
-    $("archive-notes-button").addEventListener("click", function () {
-      state.noteSelectionNavigationRevision += 1;
-      flushSave().finally(function () {
-        state.showingArchive = true;
-        state.selectedFolder = "";
-        closeNoteActions();
-        if (!state.preferences.tabsEnabled) selectNote(null);
-        renderAll();
-        closeMobileNavigation();
-      });
-    });
+    $("archive-notes-button").addEventListener("click", () => navigateNoteCollection("archive"));
     $("archive-notes-button").addEventListener("dragover", function (event) {
       if (!updateNoteDropTarget(event, this, "archive", "")) this.classList.remove("is-note-drop-target");
     });

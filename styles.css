@@ -239,23 +239,10 @@
 @keyframes arbor-theme-fade-out { from { opacity: 1; } to { opacity: 0; } }
 @keyframes arbor-theme-fade-in { from { opacity: 0; } to { opacity: 1; } }
 
-:root.is-note-list-transitioning::view-transition-old(arbor-note-list),
-:root.is-note-list-transitioning::view-transition-new(arbor-note-list) {
-  animation-duration: var(--motion-fade-duration);
-  animation-timing-function: ease;
-}
-:root.is-note-list-transitioning::view-transition-old(arbor-note-list) { animation-name: arbor-list-fade-out; }
-:root.is-note-list-transitioning::view-transition-new(arbor-note-list) { animation-name: arbor-list-fade-in; }
-@keyframes arbor-list-fade-out { from { opacity: 1; } to { opacity: 0; } }
-@keyframes arbor-list-fade-in { from { opacity: 0; } to { opacity: 1; } }
-
 @media (prefers-reduced-motion: reduce) {
   :root.is-theme-transitioning::view-transition-group(root),
   :root.is-theme-transitioning::view-transition-old(root),
-  :root.is-theme-transitioning::view-transition-new(root),
-  :root.is-note-list-transitioning::view-transition-group(arbor-note-list),
-  :root.is-note-list-transitioning::view-transition-old(arbor-note-list),
-  :root.is-note-list-transitioning::view-transition-new(arbor-note-list) {
+  :root.is-theme-transitioning::view-transition-new(root) {
     animation-duration: .01ms !important;
   }
 }
@@ -375,7 +362,7 @@ button { color: inherit; }
   border-right: 1px solid var(--line);
   background: var(--surface-sidebar-solid);
 }
-.side-top { display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; overflow: auto; }
+.side-top { display: flex; min-width: 0; min-height: 0; flex: 1 1 auto; flex-direction: column; overflow: hidden auto; }
 .nav-row, .folder-row { width: 100%; border: 0; background: transparent; text-align: left; cursor: pointer; }
 .all-notes {
   display: flex;

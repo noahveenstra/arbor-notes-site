@@ -421,6 +421,9 @@
   if (window.ArborShortcuts) state.shortcutBindings = window.ArborShortcuts.resolveShortcutBindings(state.shortcutOperations);
   let captureResizeAnimation = null;
   let captureDraft = null;
+  const desktopWorkspace = window.matchMedia("(min-width: 900px)");
+  const reducedWorkspaceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  let noteTransition;
   let layoutMotionReadyScheduled = false;
   let shortcutCloseTimer = 0;
   let shortcutHelpInvoker = null;
@@ -2161,6 +2164,7 @@
   async function presentOwnedRichShare(id) {
     const key = richNoteRecordName(id);
     if (sharedPage?.rich && sharedPage.id === id && sharedNoteDialog?.hasPage()) return sharedPage.loading;
+    const finishTransition = startNoteTransition(key);
     pendingShareNoteId = id;
     if (activeRichNote) {
       if (richLibrary?.current() && richInputProblem && !persistRichInput()) {
@@ -2195,6 +2199,7 @@
     if (row) renderNoteDate(row);
     if (window.matchMedia("(max-width: 760px)").matches) frame.classList.add("mobile-note-open", "mobile-editor-open");
     const loading = openSharedPage(id);
+    finishTransition?.();
     if (sharedPage) sharedPage.loading = loading;
     renderNotes();
     renderOpenNoteTabs();
@@ -4465,6 +4470,7 @@
       });
       const container = document.createElement("div");
       container.className = "folder-row-container";
+      container.style.setProperty("--folder-row-depth", String(depth));
       container.dataset.folderPath = folder.path;
       const bar = document.createElement("div");
       bar.className = "folder-row-bar";
@@ -5735,6 +5741,27 @@
       groups.push(group);
       if (notePage && active) notePage.setAttribute("aria-labelledby", tab.id);
     });
+    // Leave only a decorative shell while a removed tab collapses. It is
+    // disconnected from the tablist's controls and cannot take focus.
+    const closing = Array.from(tabList.querySelectorAll(".desktop-tab-closing"));
+    for (const [name, group] of existingGroups) {
+      if (state.openNoteTabs.includes(name) || !desktopWorkspace.matches || reducedWorkspaceMotion.matches) continue;
+      const placeholder = document.createElement("span");
+      placeholder.className = "desktop-tab-closing";
+      placeholder.setAttribute("aria-hidden", "true");
+      placeholder.inert = true;
+      placeholder.style.width = getComputedStyle(group).width;
+      const next = groups.findIndex(item => item === group.nextElementSibling);
+      groups.splice(next < 0 ? groups.length : next, 0, placeholder);
+      const animation = placeholder.animate([{ width: placeholder.style.width, opacity: 1 }, { width: "0px", opacity: 0 }], {
+        duration: workspaceFadeDuration(), easing: "ease-out"
+      });
+      animation.onfinish = () => placeholder.remove();
+    }
+    for (const placeholder of closing) {
+      const next = groups.indexOf(placeholder.nextElementSibling);
+      groups.splice(next < 0 ? groups.length : next, 0, placeholder);
+    }
     reconcileNoteChildren(tabList, groups);
     track.classList.toggle("is-overflowing", tabList.scrollWidth > tabList.clientWidth + 1);
     const emphasis = track.querySelector(".note-tab-group:focus-within") || track.querySelector(".note-tab-group:hover") || track.querySelector(".note-tab-group.is-active");
@@ -8078,6 +8105,7 @@
       if (!library.current() || !current()) return false;
       const handle = await library.open(id, folder, creationOrigin);
       if (!library.current() || !current() || (richInputProblem && !persistRichInput())) { handle.close(); return false; }
+      const finishTransition = startNoteTransition("rich-note-" + id);
       selectNote(null);
       activeRichNote = handle;
       $("note-actions-button").hidden = false;
@@ -8099,6 +8127,7 @@
       fitTitle();
       renderNoteDate(note);
       createEditor("", handle.document);
+      finishTransition?.();
       updateRichGeneratedTitle();
       renderNotes();
       void refreshNotePins();
@@ -8153,9 +8182,11 @@
     }
   }
 
-  async function openCapture() {
+  async function openCapture({ compose = false } = {}) {
     captureActiveNoteVersion();
-    if (state.showingArchive) {
+    const desktop = desktopWorkspace.matches;
+    const dialog = $("capture-dialog");
+    if (!desktop && state.showingArchive) {
       state.showingArchive = false;
       state.selectedFolder = "";
       renderAll();
@@ -8163,7 +8194,7 @@
     if (captureDraft?.opening) return;
     if (!captureDraft) {
       const draft = { id: crypto.randomUUID().toUpperCase(), folder: "", owner: browserLibraryOwner(),
-        submitted: false, attempted: false, busy: false, opening: true };
+        rich: desktop && usesRichComposition(), submitted: false, attempted: false, busy: false, opening: true };
       captureDraft = draft;
       $("capture-input").value = "";
       $("capture-status").textContent = "";
@@ -8180,7 +8211,8 @@
         if (claim?.stored) {
           const stored = claim.stored;
           draft.id = stored.id;
-          draft.folder = stored.submitted || stored.attempted ? stored.folder : "";
+          draft.folder = stored.folder;
+          draft.rich = stored.rich === true;
           draft.submitted = stored.submitted === true;
           draft.attempted = stored.attempted === true;
           draft.retryOnReconnect = stored.retryOnReconnect === true;
@@ -8193,7 +8225,7 @@
       }
       // Resume a pre-update capture under its original ID, including a submission
       // whose iCloud acknowledgement may still be outstanding.
-      if (usesRichComposition() && !draft.claim?.stored) {
+      if ((!desktop || compose) && usesRichComposition() && !draft.claim?.stored) {
         draft.claim?.release();
         captureDraft = null;
         return openRichComposition(draft.id.toLowerCase(), draft.folder, ++noteOpenRequest, { creationOrigin: "capture" });
@@ -8202,8 +8234,18 @@
     }
     resizeCaptureInput();
     syncCaptureComposer();
-    if (!$("capture-dialog").open) $("capture-dialog").showModal();
-    window.requestAnimationFrame(function () { $("capture-input").focus(); });
+    if (!dialog.open) {
+      captureDraft.desktop = desktop;
+      captureDraft.invoker = document.activeElement;
+      dialog.showModal();
+    }
+    focusCaptureInput();
+  }
+
+  function focusCaptureInput() {
+    const input = $("capture-input");
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(input.value.length, input.value.length);
   }
 
   function captureFolderLabel(path) {
@@ -8229,6 +8271,7 @@
     const menu = $("capture-folder-menu");
     const trigger = $("capture-folder-trigger");
     if (!menu || menu.hidden) return;
+    menu.inert = true;
     menu.hidden = true;
     if (trigger) trigger.setAttribute("aria-expanded", "false");
   }
@@ -8241,10 +8284,11 @@
     const triggerRect = trigger.getBoundingClientRect();
     const formRect = form.getBoundingClientRect();
     const zoom = Number.parseFloat(getComputedStyle(document.body).zoom) || 1;
-    menu.style.left = ((triggerRect.left - formRect.left) / zoom) + "px";
-    menu.style.top = ((triggerRect.top - formRect.top) / zoom) + "px";
-    const room = window.innerHeight - triggerRect.top - 12;
-    menu.style.maxHeight = Math.max(120, Math.min(320, room / zoom)) + "px";
+    const maxHeight = Math.min(320, (window.innerHeight - 24) / zoom);
+    const top = Math.max(12, Math.min(triggerRect.top, window.innerHeight - 12 - Math.min(menu.scrollHeight + 2, maxHeight) * zoom));
+    menu.style.left = ((triggerRect.left - formRect.left) / zoom - form.clientLeft) + "px";
+    menu.style.top = ((top - formRect.top) / zoom - form.clientTop) + "px";
+    menu.style.maxHeight = maxHeight + "px";
   }
 
   function renderCaptureFolderMenu() {
@@ -8255,6 +8299,7 @@
     function addRow(path, depth) {
       const button = document.createElement("button");
       button.type = "button";
+      button.title = path || "All Notes";
       button.className = "capture-folder-option" + (path === current ? " is-selected" : "");
       button.setAttribute("role", "menuitemradio");
       button.setAttribute("aria-checked", path === current ? "true" : "false");
@@ -8270,23 +8315,21 @@
           captureDraft.folder = path;
           persistCapture(captureDraft);
         }
-        syncCaptureComposer();
         closeCaptureFolderMenu();
-        $("capture-input").focus();
+        syncCaptureComposer();
+        focusCaptureInput();
       });
       menu.appendChild(button);
       return button;
     }
-    if (current) {
-      addRow(current, 0);
-      const divider = document.createElement("div");
-      divider.className = "capture-folder-divider";
-      divider.setAttribute("role", "separator");
-      menu.appendChild(divider);
-    }
-    addRow("", 0);
+    addRow(current, 0);
+    const divider = document.createElement("div");
+    divider.className = "capture-folder-divider";
+    divider.setAttribute("role", "separator");
+    menu.appendChild(divider);
+    if (current) addRow("", 0);
     orderedFoldersForTree().forEach(function (folder) {
-      addRow(folder.path, folder.path.split("/").length - 1);
+      if (folder.path !== current) addRow(folder.path, folder.path.split("/").length - 1);
     });
   }
 
@@ -8296,10 +8339,11 @@
     if (!menu || !trigger) return;
     renderCaptureFolderMenu();
     menu.hidden = false;
+    menu.inert = false;
     trigger.setAttribute("aria-expanded", "true");
     positionCaptureFolderMenu();
     const selected = menu.querySelector('[aria-checked="true"]') || menu.querySelector("button");
-    if (selected) selected.focus();
+    if (selected) selected.focus({ preventScroll: true });
   }
 
   function persistCapture(draft) {
@@ -8308,8 +8352,8 @@
     const text = $("capture-input").value;
     try {
       if (text.trim()) {
-        const { id, folder, attempted, submitted, retryOnReconnect } = draft;
-        localStorage.setItem(draft.claim.key, JSON.stringify({ id, folder, text, attempted, submitted, retryOnReconnect }));
+        const { id, folder, rich, attempted, submitted, retryOnReconnect } = draft;
+        localStorage.setItem(draft.claim.key, JSON.stringify({ id, folder, rich, text, attempted, submitted, retryOnReconnect }));
       } else localStorage.removeItem(draft.claim.key);
       draft.persistedText = text;
       return true;
@@ -8350,11 +8394,22 @@
       try { localStorage.removeItem(captureDraft.claim.key); } catch (_) {}
       captureDraft.claim.release();
     }
+    if ($("capture-dialog").open) closeCapture();
     captureDraft = null;
     $("capture-input").value = "";
     $("capture-input").readOnly = false;
+    $("capture-folder-trigger").disabled = false;
     $("capture-status").textContent = "";
-    if ($("capture-dialog").open) $("capture-dialog").close();
+  }
+
+  function closeCapture() {
+    const { invoker, desktop } = captureDraft || {};
+    closeCaptureFolderMenu();
+    $("capture-dialog").close();
+    if (desktop && invoker?.isConnected) {
+      delete document.documentElement.dataset.workspaceKeyboard;
+      invoker.focus({ preventScroll: true });
+    }
   }
 
   function hasUnsavedCapture() {
@@ -8371,9 +8426,14 @@
     persistCapture(draft);
     if (draft !== captureDraft) return;
     input.readOnly = true;
+    $("capture-folder-trigger").disabled = true;
+    closeCaptureFolderMenu();
     $("capture-status").textContent = "Saving…";
     try {
-      await createNote(input.value, true, undefined, { draft });
+      const saved = draft.rich
+        ? await saveRichCapture(draft, input.value)
+        : await createNote(input.value, true, undefined, { draft });
+      if (saved && draft.desktop) showToast("Note saved");
     } catch (error) {
       if (draft === captureDraft) {
         const retained = persistCapture(draft);
@@ -8384,8 +8444,54 @@
       if (draft === captureDraft) {
         draft.busy = false;
         input.readOnly = false;
+        $("capture-folder-trigger").disabled = false;
       }
     }
+  }
+
+  async function saveRichCapture(draft, text) {
+    const session = state.accountSession;
+    const current = () => accountSessionCurrent(session) && draft === captureDraft && draft.owner === browserLibraryOwner();
+    if (browserOffline()) throw new Error("You’re offline. Press Enter to retry after reconnecting.");
+    if (!draft.owner) throw new Error("Sign in with Apple before creating notes.");
+    if (cloudCooldown() > 0) throw new Error("iCloud is temporarily limiting requests. Press Enter to retry.");
+    const [{ openPrivateRichNotes }, { encodeDocument }] = await Promise.all([
+      import("./private-rich-notes.mjs"), import("./rich-document/writer.mjs")
+    ]);
+    const store = await openPrivateRichNotes();
+    if (!current()) return false;
+    const id = draft.id.toLowerCase();
+    const blocks = text.split("\n").map((line, index) => ({
+      ...(index ? { type: "paragraph" } : { type: "heading", level: 1 }),
+      runs: line ? [{ text: line }] : []
+    }));
+    const bytes = encodeDocument({ format: "arbor.rich-text", version: 1, blocks });
+    const folder = draft.folder;
+    // The same ID is retained through failures. Create will only adopt an
+    // existing record if its canonical bytes match and never updates it.
+    if (folder && !state.folders.some(item => item.path === folder)) {
+      throw new Error("The selected folder is unavailable. Choose another folder to save this capture.");
+    }
+    draft.submitted = true;
+    if (draft.claim && !persistCapture(draft)) throw new Error("Arbor couldn’t store the capture for a safe retry.");
+    const saved = await store.create(id, bytes, folder);
+    if (!current()) return false;
+    if (saved.shared || saved.archived || saved.folder !== folder) {
+      throw new Error("iCloud returned a different destination for this capture. Check the library before retrying.");
+    }
+    const name = "rich-note-" + id;
+    clearCapture();
+    void prepareRichLibrary().then(async library => {
+      if (!library?.current() || !accountSessionCurrent(session)) return;
+      if (library.acceptCapture(saved) && !folder && config.autoFilingEnabled !== false && !filingWasTurnedOff()) {
+        void filingControlsReady().then(ui => {
+          if (accountSessionCurrent(session) && !filingWasTurnedOff()) ui.captured(id);
+        }).catch(() => {});
+      }
+      await library.discover(true);
+      if (saved.createdHere && folder) void rememberFilingRevision(name, null, saved.revision, folder, true, session);
+    }).catch(() => { /* The acknowledgement itself is already verified. */ });
+    return true;
   }
 
   async function loadFirstPass() {
@@ -9198,7 +9304,7 @@
   function fitTitle() {
     const title = $("note-title");
     title.style.height = "auto";
-    title.style.height = Math.max(44, title.scrollHeight) + "px";
+    title.style.height = Math.max(desktopWorkspace.matches ? 34 : 44, title.scrollHeight) + "px";
   }
 
   function editorBlockForNode(body, node) {
@@ -12394,7 +12500,65 @@
     $("rich-editor").replaceChildren(message);
   }
 
+  function workspaceFadeDuration() {
+    return parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--motion-fade-duration")) * 1000;
+  }
+
+  function startNoteTransition(next, incomingSurface = $("note-page")) {
+    noteTransition?.();
+    if (!desktopWorkspace.matches || reducedWorkspaceMotion.matches || next === historyNoteId()) return;
+    const page = $("note-page");
+    const scroller = page.parentElement;
+    let layer;
+    if (!$("note-workspace").hidden) {
+      const bounds = scroller.getBoundingClientRect();
+      const pageBounds = page.getBoundingClientRect();
+      const zoom = Number.parseFloat(getComputedStyle(document.body).zoom) || 1;
+      layer = document.createElement("div");
+      layer.className = "desktop-note-transition";
+      layer.inert = true;
+      layer.setAttribute("aria-hidden", "true");
+      Object.assign(layer.style, {
+        left: bounds.left / zoom + "px", top: bounds.top / zoom + "px",
+        width: bounds.width / zoom + "px", height: bounds.height / zoom + "px"
+      });
+      const contents = page.cloneNode(true);
+      contents.removeAttribute("id");
+      contents.querySelectorAll("[id], [autofocus], [contenteditable]").forEach(node => {
+        node.removeAttribute("id");
+        node.removeAttribute("autofocus");
+        node.removeAttribute("contenteditable");
+      });
+      contents.querySelectorAll("audio, video, iframe, object, embed").forEach(node => node.remove());
+      Object.assign(contents.style, {
+        position: "absolute", margin: "0",
+        left: (pageBounds.left - bounds.left) / zoom + "px", top: (pageBounds.top - bounds.top) / zoom + "px",
+        width: pageBounds.width / zoom + "px"
+      });
+      layer.appendChild(contents);
+    }
+    return () => {
+      const timing = { duration: workspaceFadeDuration(), easing: "ease-out" };
+      const blur = layer && next ? "blur(1px)" : "none";
+      const incoming = incomingSurface.animate([{ opacity: 0, filter: blur }, { opacity: 1, filter: "none" }], timing);
+      if (layer) {
+        document.body.appendChild(layer);
+        layer.firstChild.animate([{ opacity: 1, filter: "none" }, { opacity: 0, filter: blur }], timing);
+      }
+      function cleanup() {
+        incoming.cancel();
+        layer?.remove();
+        if (noteTransition === cleanup) noteTransition = null;
+      }
+      noteTransition = cleanup;
+      incoming.onfinish = cleanup;
+    };
+  }
+
   function selectNote(note, listUnchanged) {
+    const previous = historyNoteId();
+    let finishTransition;
+    if (note && note.recordName !== previous) finishTransition = startNoteTransition(note.recordName);
     if (activeRichNote) {
       if (richLibrary?.current() && richInputProblem && !persistRichInput()) return;
       filingUI?.leave();
@@ -12408,6 +12572,7 @@
       showToast("Finishing your edit…");
       return;
     }
+    if (!note) noteTransition?.();
     ++sharedPageGeneration;
     if (sharedPage) sharedNoteDialog?.close();
     sharedPage = null;
@@ -12468,7 +12633,7 @@
     empty.hidden = true; workspace.hidden = false;
     // Keep the class change free of a layout read. Forcing reflow here flushes
     // editor input and can save a list marker without its trailing space.
-    workspace.classList.add("note-entering");
+    if (!desktopWorkspace.matches) workspace.classList.add("note-entering");
     if (state.editor) { state.editor.destroy(); state.editor = null; }
     $("rich-editor").replaceChildren();
     $("rich-editor").classList.remove("toolbar-open");
@@ -12521,6 +12686,7 @@
       }
       if (!revealRecoveredDraft(note)) createEditor(note.editorBody);
     }
+    finishTransition?.();
     if (window.matchMedia("(max-width: 760px)").matches) frame.classList.add("mobile-note-open", "mobile-editor-open");
     if (listUnchanged && (previousTitle === note.title || noteSorting.dateFieldFor(state.preferences.noteSortOrder))) {
       renderOpenNoteTabs();
@@ -12603,6 +12769,7 @@
     }
     const wasActive = state.selectedRecordName === recordName || state.activeNoteTabName === recordName;
     const nextName = wasActive ? (state.openNoteTabs[index + 1] || state.openNoteTabs[index - 1] || "") : "";
+    const showEmpty = wasActive && !nextName ? startNoteTransition("", $("empty-state").firstElementChild) : null;
     const pendingNote = state.notes.find(function (note) { return note.recordName === recordName; });
     if (state.pendingNewNoteRecords.has(recordName) && !state.noteSaveFlights.has(recordName) && pendingNote && pendingNote.title === "Untitled" && !String(pendingNote.editorBody || "")) {
       state.pendingNewNoteRecords.delete(recordName);
@@ -12622,6 +12789,11 @@
       selectNote(null);
     }
     renderAll();
+    showEmpty?.();
+    if (desktopWorkspace.matches && wasActive && !nextName && !$("empty-new-note-button").hidden) {
+      delete document.documentElement.dataset.workspaceKeyboard;
+      $("empty-new-note-button").focus({ preventScroll: true });
+    }
     return wasActive ? nextName : "";
   }
 
@@ -16263,7 +16435,10 @@
         current.recordType !== expected.recordType || noteUUID(current) !== draft.id) return false;
     const native = expected.recordType === "CD_CapturedNote";
     return (!native || fieldValue(current, "userTitle") === fieldValue(expected, "userTitle")) &&
-      fieldValue(current, native ? "text" : "body") === fieldValue(expected, native ? "text" : "body");
+      fieldValue(current, native ? "text" : "body") === fieldValue(expected, native ? "text" : "body") &&
+      (native
+        ? (fieldValue(current, "folderID") || "") === (fieldValue(expected, "folderID") || "")
+        : recordPath(current).split("/").slice(0, -1).join("/") === draft.folder);
   }
 
   async function findSubmittedCapture(record, draft, session) {
@@ -16301,11 +16476,14 @@
       if (draft && browserOffline()) throw new Error("You’re offline. Press Enter to retry after reconnecting.");
       if (!state.database) throw new Error("Sign in with Apple before creating notes.");
       if (!state.demo && !state.nativeZoneExists) throw new Error("Arbor is still connecting to iCloud. Try again when the library has finished loading.");
+      if (draft && folderPath && !state.folders.some(item => item.path === folderPath)) {
+        throw new Error("The selected folder is unavailable. Choose another folder to save this capture.");
+      }
       if (importTarget && !manifestImportDestinationCurrent(importTarget)) {
         showToast("The selected import destination changed or no longer exists. Choose it again; nothing was imported.", true);
         return false;
       }
-      await flushSave();
+      if (!draft?.desktop) await flushSave();
       if (!accountSessionCurrent(session)) return false;
       if (importTarget && !manifestImportDestinationCurrent(importTarget)) {
         showToast("The selected import destination changed or no longer exists. Choose it again; nothing was imported.", true);
@@ -16439,6 +16617,7 @@
         }
         return true;
       }
+      if (draft?.desktop) return true;
       const opened = await openNote(saved.recordName, { tabIntent: "new" });
       if (!opened) return false;
       if (!accountSessionCurrent(session)) return false;
@@ -20367,7 +20546,14 @@
     if ($("folder-archive-dialog").open) { $("folder-archive-dialog").close(); return true; }
     if ($("shortcut-help").open) { closeShortcutHelp(); return true; }
     if (!$("settings-modal").hidden) { closeSettings(); return true; }
-    if ($("capture-dialog").open) { $("capture-dialog").close(); return true; }
+    if ($("capture-dialog").open) {
+      if ($("capture-folder-menu").hidden) closeCapture();
+      else {
+        closeCaptureFolderMenu();
+        focusCaptureInput();
+      }
+      return true;
+    }
     if ($("search-dialog").open) { closeSearchResults(); return true; }
     if (document.activeElement === $("global-search-input")) {
       collapseSearchField({ clear: true, restoreFocus: false });
@@ -20399,6 +20585,7 @@
   }
 
   function handleShortcut(event) {
+    if (event.defaultPrevented || (event.key === "Enter" && event.target?.closest?.(".note-tab-close"))) return;
     if ($("folder-create-dialog").open || $("shared-note-dialog").open) return;
     if (event.key === "Tab" && !$("settings-modal").hidden && !$("shortcut-help").open) trapFocus(event, $("settings-modal"));
     const api = window.ArborShortcuts;
@@ -20494,7 +20681,75 @@
     }
   }
 
+  function wireWorkspaceHover(group, rowSelector) {
+    const highlight = document.createElement("span");
+    highlight.className = "workspace-hover-highlight";
+    highlight.setAttribute("aria-hidden", "true");
+    let pointer;
+
+    function clear() {
+      pointer = null;
+      highlight.classList.remove("is-visible");
+    }
+
+    function update() {
+      if (!pointer) return;
+      const row = document.elementFromPoint(pointer.x, pointer.y)?.closest(rowSelector);
+      if (!desktopWorkspace.matches || !row || !group.contains(row) ||
+          row.closest("[hidden], .folder-branch.is-collapsed")) {
+        clear();
+        return;
+      }
+      const entering = !highlight.isConnected || !highlight.classList.contains("is-visible");
+      if (!highlight.isConnected) group.appendChild(highlight);
+      const bounds = row.getBoundingClientRect();
+      const host = group.getBoundingClientRect();
+      const zoom = Number.parseFloat(getComputedStyle(document.body).zoom) || 1;
+      highlight.classList.toggle("is-entering", entering);
+      highlight.style.width = bounds.width / zoom + "px";
+      highlight.style.height = bounds.height / zoom + "px";
+      highlight.style.transform = "translate(" +
+        ((bounds.left - host.left) / zoom + group.scrollLeft - group.clientLeft) + "px, " +
+        ((bounds.top - host.top) / zoom + group.scrollTop - group.clientTop) + "px)";
+      if (entering) {
+        // Commit the new anchor before enabling travel to subsequent rows.
+        void highlight.offsetWidth;
+        highlight.classList.remove("is-entering");
+        highlight.classList.add("is-visible");
+      }
+    }
+
+    group.addEventListener("pointermove", function (event) {
+      if (event.pointerType === "touch" || !desktopWorkspace.matches) { clear(); return; }
+      pointer = { x: event.clientX, y: event.clientY };
+      update();
+    });
+    group.addEventListener("pointerleave", clear);
+    group.addEventListener("pointercancel", clear);
+    group.addEventListener("pointerdown", event => { if (event.pointerType === "touch") clear(); });
+    document.addEventListener("scroll", update, { capture: true, passive: true });
+    window.addEventListener("resize", update);
+    new ResizeObserver(update).observe(group);
+    new MutationObserver(records => {
+      if (records.some(record => record.target !== highlight)) update();
+    }).observe(group, { childList: true, subtree: true, attributeFilter: ["hidden", "aria-expanded", "class"] });
+    desktopWorkspace.addEventListener("change", clear);
+  }
+
   function wireEvents() {
+    const root = document.documentElement;
+    document.addEventListener("pointerdown", () => { delete root.dataset.workspaceKeyboard; }, true);
+    document.addEventListener("input", () => { delete root.dataset.workspaceKeyboard; }, true);
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Tab" || (!isTypingTarget(event.target) && /^(Arrow(?:Up|Down|Left|Right)|Home|End)$/.test(event.key))) {
+        root.dataset.workspaceKeyboard = "true";
+      }
+    }, true);
+    wireWorkspaceHover($("folder-tree"), ".folder-row, .folder-note-row");
+    wireWorkspaceHover(document.querySelector(".settings-sections"), "button");
+    wireWorkspaceHover($("settings-search-results"), ".settings-search-result");
+    desktopWorkspace.addEventListener("change", () => noteTransition?.());
+    reducedWorkspaceMotion.addEventListener("change", () => noteTransition?.());
     wireShortcutTooltips();
     $("settings-reorganize").addEventListener("click", () => {
       void filingControlsReady().then(ui => ui.reorganize()).catch(() => showToast("Couldn’t open folder organization.", true));
@@ -21027,7 +21282,7 @@
       if (event.target === this) this.close();
     });
     $("folder-archive-dialog").addEventListener("close", function () { folderArchivePendingPath = ""; });
-    $("new-note-button").addEventListener("click", openCapture);
+    $("new-note-button").addEventListener("click", () => openCapture({ compose: true }));
     $("empty-new-note-button").addEventListener("click", openCapture);
     $("pin-note-button").addEventListener("click", function () { void togglePin(); });
     $("context-pin-note").addEventListener("click", function () {
@@ -21276,7 +21531,7 @@
         event.preventDefault();
         event.stopPropagation();
         closeCaptureFolderMenu();
-        $("capture-folder-trigger").focus();
+        focusCaptureInput();
         return;
       }
       if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
@@ -21294,19 +21549,35 @@
     });
     $("capture-input").addEventListener("keydown", function (event) {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); commitCapture(); }
-      if (event.key === "Escape") {
-        if (!$("capture-folder-menu").hidden) { closeCaptureFolderMenu(); return; }
-        $("capture-dialog").close();
+      if (event.key === "Escape" && !event.isComposing) {
+        event.preventDefault();
+        event.stopPropagation();
+        dismissTopSurface();
       }
     });
-    $("capture-dialog").addEventListener("click", function (event) { if (event.target === $("capture-dialog")) $("capture-dialog").close(); });
+    $("capture-dialog").addEventListener("cancel", function (event) {
+      event.preventDefault();
+      dismissTopSurface();
+    });
+    $("capture-dialog").addEventListener("click", function (event) {
+      if (event.target === $("capture-dialog")) {
+        dismissTopSurface();
+      } else if (!event.target.closest("#capture-folder-menu, #capture-folder-trigger") && !$("capture-folder-menu").hidden) {
+        closeCaptureFolderMenu();
+        if (event.target !== $("capture-input")) focusCaptureInput();
+      }
+    });
     $("capture-dialog").addEventListener("close", function () {
+      if ($("capture-dialog").open) return;
       closeCaptureFolderMenu();
-      if (!$("capture-dialog").open && (!captureDraft?.attempted || !$("capture-input").value.trim())) clearCapture();
+      if (!captureDraft?.attempted || !$("capture-input").value.trim()) clearCapture();
       if (captureResizeAnimation) {
         captureResizeAnimation.cancel();
         captureResizeAnimation = null;
       }
+    });
+    window.addEventListener("resize", function () {
+      if ($("capture-dialog").open && !$("capture-folder-menu").hidden) positionCaptureFolderMenu();
     });
     const searchForm = $("search-form");
     const searchInput = $("global-search-input");

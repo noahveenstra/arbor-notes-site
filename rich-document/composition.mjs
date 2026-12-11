@@ -801,6 +801,24 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
     }
   }
   return {
+    acceptCapture(saved) {
+      check();
+      if (readJournal(prefix + saved.id)) return false;
+      const text = decoder.decode(saved.body);
+      const row = { id: saved.id, shared: false, folder: saved.folder, created: saved.created, modified: saved.modified,
+        revision: saved.revision, draft: text, base: text, hasLocation: saved.path != null };
+      const receipt = newUnfiledReceipt({ accountId: owner, noteId: "rich-note-" + saved.id,
+        revision: saved.revision, origin: "capture", folder: saved.folder, created: saved.createdHere });
+      if (receipt) row.filingReceipt = receipt;
+      try { persist(row); }
+      catch { return false; }
+      const document = decodeDocument(saved.body);
+      remote.set("rich-note-" + saved.id, summary({ ...row, bodyFingerprint: saved.bodyFingerprint }, document));
+      remember(row, document);
+      changed();
+      if (saved.writtenHere) acknowledgedSave?.();
+      return Boolean(receipt);
+    },
     async open(id, folder, origin) {
       await replays.get(id);
       return open(id, folder, origin);

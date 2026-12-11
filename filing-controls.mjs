@@ -58,14 +58,14 @@ export function filingControls({ contextFor, enabled, verifyEnabled, active, coo
     panel.append(row);
   }
 
-  function edited(handle) {
-    if (finished.has(handle)) return;
+  function queue(id, handle) {
+    if (handle && finished.has(handle)) return;
     // Only edits made through the new-note entry points reach this queue.
     // Never scan the library for old receipts to resume automatically.
-    if (pending.size >= 12 && !pending.has(handle.id)) return;
+    if (pending.size >= 12 && !pending.has(id)) return;
     const now = Date.now();
-    pending.set(handle.id, {
-      handle, moveId: crypto.randomUUID(), due: now + 2500, expires: now + filingLifetimeMs,
+    pending.set(id, {
+      id, handle, moveId: crypto.randomUUID(), due: now + 2500, expires: now + filingLifetimeMs,
       readinessDelay: initialReadinessDelayMs
     });
     schedule();
@@ -81,8 +81,8 @@ export function filingControls({ contextFor, enabled, verifyEnabled, active, coo
   }
 
   async function run(job) {
-    const { handle, expires } = job;
-    const queued = () => pending.get(handle.id) === job;
+    const { id, handle, expires } = job;
+    const queued = () => pending.get(id) === job;
     const current = () => queued() && Date.now() < expires;
     let retryDelay = null;
     let stage = "preference", reason = "preference-unverified";
@@ -106,7 +106,7 @@ export function filingControls({ contextFor, enabled, verifyEnabled, active, coo
       // has a readable receipt, and a reused record must never create one.
       stage = "save";
       reason = "new-note-receipt-unavailable";
-      const receipt = await context.richLibrary.withFilingHandle(handle.id, async currentHandle => {
+      const receipt = await context.richLibrary.withFilingHandle(id, async currentHandle => {
         if (!current()) return null;
         await currentHandle.sync();
         return currentHandle.filingReceipt();
@@ -123,8 +123,8 @@ export function filingControls({ contextFor, enabled, verifyEnabled, active, coo
       if (!move && current() && cooldown() > 0) deferReadiness();
       if (move && context.current()) {
         reason = "placement-acknowledged";
-        finished.add(handle);
-        if (active() === handle) showMove(editor, move, true);
+        if (handle) finished.add(handle);
+        if (active()?.id === id) showMove(editor, move, true);
         else onBackgroundMove(move);
       }
     } catch (error) {
@@ -144,7 +144,7 @@ export function filingControls({ contextFor, enabled, verifyEnabled, active, coo
         const deferred = retryDelay !== null && now < expires;
         // Report only fixed stage and reason codes. Never log note text or IDs.
         console.debug("Arbor auto-filing", stage, reason, deferred ? "deferred" : "finished");
-        if (!deferred) pending.delete(handle.id);
+        if (!deferred) pending.delete(id);
         else job.due = Math.min(expires, now + Math.max(retryDelay, cooldown()));
       }
       running = false;
@@ -211,5 +211,6 @@ export function filingControls({ contextFor, enabled, verifyEnabled, active, coo
       preview.append(confirm, cancel);
     } catch { if (current()) preview.textContent = "Arbor couldn’t verify these notes in iCloud. Try again."; }
   }
-  return { leave, edited, stopPending, reset, closePreview, imported, reorganize };
+  return { leave, edited: handle => queue(handle.id, handle), captured: id => queue(id),
+    stopPending, reset, closePreview, imported, reorganize };
 }

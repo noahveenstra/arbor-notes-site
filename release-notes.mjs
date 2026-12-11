@@ -1,6 +1,13 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.62";
+export const WEB_VERSION = "0.1.63";
 export const releaseNotes = [
+  {
+    version: "0.1.63", date: "2026-12-11",
+    Improved: [
+      "Quick Capture saves the note in your chosen folder and returns you to the same note and reading position. Escape closes the folder picker and puts the caret back at the end of your draft.",
+      "Desktop tabs, folders, and Settings have smoother transitions. Reduce Motion keeps these interactions immediate.",
+    ],
+  },
   {
     version: "0.1.62", date: "2026-12-11",
     Improved: ["Compare legacy and Flagship conflicts side by side in Settings. Review changed lines and note details, then choose which copy to move to Archive."],
@@ -318,6 +325,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.63": { title: "Quick Capture stays in place" },
   "0.1.62": { title: "Review legacy note conflicts side by side" },
   "0.1.61": { title: "Compare the content of legacy duplicates" },
   "0.1.60": { title: "Archive legacy duplicates after conversion" },

@@ -238,9 +238,76 @@
     color: var(--label);
     font: 700 16px/21px var(--font-sans);
   }
+  .folders-heading .folder-sort-control { position: relative; margin-left: auto; }
+  .folder-sort-trigger {
+    display: grid;
+    width: 22px;
+    height: 21px;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    color: var(--secondary-label);
+    background: transparent;
+    cursor: pointer;
+  }
+  .folder-sort-trigger svg { width: 16px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .folder-sort-trigger:hover,
+  .folder-sort-trigger[aria-expanded="true"] { color: var(--label); }
+  .folder-sort-menu {
+    position: absolute;
+    z-index: 30;
+    top: calc(100% + 6px);
+    right: 0;
+    display: grid;
+    width: max-content;
+    min-width: 180px;
+    padding: 6px;
+    border: 1px solid var(--separator);
+    border-radius: 12px;
+    background: var(--surface-elevated);
+    box-shadow: 0 18px 48px #0008;
+  }
+  .folder-sort-menu[hidden] { display: none; }
+  .folder-sort-menu button {
+    display: flex;
+    min-height: 36px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 7px;
+    color: var(--secondary-label);
+    background: transparent;
+    font: 500 13px/1.2 var(--font-sans);
+    cursor: pointer;
+  }
+  .folder-sort-menu button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; visibility: hidden; }
+  .folder-sort-menu button[aria-checked="true"] { color: var(--label); }
+  .folder-sort-menu button[aria-checked="true"] svg { visibility: visible; }
+  .folder-sort-menu button:hover { background: var(--surface-control); }
   #folder-tree { position: relative; gap: 0; }
-  .folder-branch { position: relative; }
-  .folder-branch::before {
+  .folder-branch {
+    display: grid;
+    grid-template-rows: 1fr;
+    opacity: 1;
+    transition: grid-template-rows 220ms var(--ease-standard), opacity 180ms var(--ease-standard);
+  }
+  .folder-branch.is-collapsed {
+    grid-template-rows: 0fr;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .folder-branch-clip {
+    position: relative;
+    display: flex;
+    min-height: 0;
+    flex-direction: column;
+    gap: 16px;
+    overflow: hidden;
+  }
+  .folder-branch-clip::before {
     position: absolute;
     top: 2px;
     bottom: 8px;
@@ -256,9 +323,11 @@
     gap: 6px;
     padding-left: calc(4px + var(--folder-depth, 0) * 22px);
     border-radius: 4px;
-    color: var(--label);
-    font: 700 16px/21px var(--font-sans);
+    color: var(--secondary-label);
+    font: 500 15px/20px var(--font-sans);
   }
+  #folder-tree .folder-row.is-selected,
+  #folder-tree .folder-row.is-active { color: var(--label); font-weight: 600; }
   .folder-disclosure {
     width: 10px;
     height: 12px;
@@ -274,7 +343,7 @@
     display: block;
     width: 100%;
     height: 21px;
-    margin: 4px 0;
+    margin: 0;
     padding: 0 8px 0 calc(18px + var(--folder-depth, 1) * 22px);
     overflow: hidden;
     border: 0;
@@ -308,7 +377,7 @@
     overflow: hidden;
     opacity: 0;
   }
-  #new-folder-button { top: 0; right: 0; width: 28px; height: 21px; margin: 0; }
+  #new-folder-button { top: 0; right: 36px; width: 28px; height: 21px; margin: 0; }
   .list-heading-row { position: relative; }
   .list-heading-row .list-create-note-button { top: 2px; right: 30px; width: 22px; height: 22px; }
   #sidebar .sidebar-bottom { position: relative; }
@@ -321,6 +390,11 @@
     height: var(--account-control-size, 35px);
     margin: 0 0 8px;
     object-fit: contain;
+  }
+  #sidebar .settings-avatar,
+  #sidebar .settings-link {
+    width: var(--account-control-size, 35px);
+    height: var(--account-control-size, 35px);
   }
   .workspace-search:not(:focus-within) { opacity: 0; pointer-events: none; }
   #note-list .note-row-folder svg { fill: none; stroke: currentColor; stroke-width: 1.25; }
@@ -405,7 +479,7 @@
     flex-direction: column;
     justify-content: flex-start;
     gap: 2px;
-    margin: 0 0 10px;
+    margin: 0 0 48px;
     padding: 0 8px 0 0;
     border-radius: 8px;
     background: transparent;
@@ -567,6 +641,7 @@
   .note-workspace.note-entering { animation-name: arbor-fade; }
   .capture-folder-menu:not([hidden]) { animation: none; }
   .folder-disclosure,
+  .folder-branch,
   .capture-folder-trigger,
   .capture-submit,
   #note-tab-strip .note-tab-group { transition: none; }

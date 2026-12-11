@@ -1,6 +1,11 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.55";
+export const WEB_VERSION = "0.1.56";
 export const releaseNotes = [
+  {
+    version: "0.1.56", date: "2026-12-10",
+    Improved: ["Desktop folders start closed. Click a folder row to open it, with its notes spaced further apart. Sidebar notes replace the current tab, and folders can be sorted by name, created date, or modified date."],
+    action: "flagship-migration",
+  },
   {
     version: "0.1.55", date: "2026-12-10",
     Improved: ["Desktop folders use the supplied disclosure triangle and folder outline. The guide line stays beside an open folder’s contents."],
@@ -283,6 +288,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.56": { title: "Desktop folder spacing" },
   "0.1.55": { title: "Desktop folder icons" },
   "0.1.54": { title: "Desktop workspace" },
   "0.1.53": { title: "Convert legacy notes in one step" },

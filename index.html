@@ -38,7 +38,7 @@
   <link rel="stylesheet" href="./settings.css?v=account-profile-sync-20261207">
   <link rel="stylesheet" href="./pwa.css?v=reliable-update-banner">
   <link rel="stylesheet" href="./shortcuts.css?v=arb-305-recall-toolbar">
-  <link rel="stylesheet" href="./desktop-workspace.css?v=desktop-shell-0.1.55">
+  <link rel="stylesheet" href="./desktop-workspace.css?v=desktop-shell-0.1.56">
   <script src="./cloudkit-config.js?v=arb-215-popup-20261128-b" data-required-global="ARBOR_CLOUDKIT_CONFIG"></script>
   <script type="module" src="./shortcuts.js?v=arb-445-recall-20261204" data-required-global="ArborShortcuts"></script>
   <script src="./markdown.js?v=arb-264-list-spacing" data-required-global="ArborMarkdown" defer></script>
@@ -249,6 +249,16 @@
         </button>
         <div class="section-label-row folders-heading">
           <span>Folders</span>
+          <div class="folder-sort-control">
+            <button class="folder-sort-trigger" id="folder-sort-trigger" type="button" aria-haspopup="menu" aria-controls="folder-sort-menu" aria-expanded="false" aria-label="Sort folders: Name" title="Sort folders">
+              <svg viewBox="0 0 21 20" aria-hidden="true"><path d="M7 6V15M10 12L7 15L4 12M14 14L14 5M11 8.5L14 5L17 8.5"/></svg>
+            </button>
+            <div class="folder-sort-menu" id="folder-sort-menu" role="menu" aria-label="Sort folders" hidden>
+              <button type="button" role="menuitemradio" aria-checked="true" data-folder-sort="name"><span>Name</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4 10 4 4 8-8"/></svg></button>
+              <button type="button" role="menuitemradio" aria-checked="false" data-folder-sort="created"><span>Recently created</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4 10 4 4 8-8"/></svg></button>
+              <button type="button" role="menuitemradio" aria-checked="false" data-folder-sort="modified"><span>Recently modified</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4 10 4 4 8-8"/></svg></button>
+            </div>
+          </div>
           <button id="new-folder-button" type="button" aria-label="Create folder" data-shortcut-tooltip data-tooltip-label="Create folder" data-tooltip-shortcut-id="new-folder" aria-haspopup="dialog">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg><span>New</span>
           </button>

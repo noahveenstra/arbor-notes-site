@@ -320,7 +320,7 @@
     accountCacheSuspended: false,
     layout: loadPreference("arbor.web.layout.v1", defaultLayout),
     appearance: loadPreference("arbor.web.appearance.v1", { uiScale: "100", bodyWidth: 70, bodySize: 18, theme: "system", font: "sans", headerFont: "sans", bodyFont: "sans", textSize: "small", margins: "compact" }),
-    preferences: loadPreference("arbor.web.preferences.v1", { tabsEnabled: false, confirmFolderArchive: true, checkGrammarSuggestions: true, checkSentenceCapitalization: true, autoCorrectHighConfidence: true, showBreadcrumbs: true, noteSortOrder: "created-newest", manualSortFallbackOrder: "created-newest", weekStart: 0 }),
+    preferences: loadPreference("arbor.web.preferences.v1", { tabsEnabled: false, confirmFolderArchive: true, checkGrammarSuggestions: true, checkSentenceCapitalization: true, autoCorrectHighConfidence: true, showBreadcrumbs: true, noteSortOrder: "created-newest", manualSortFallbackOrder: "created-newest", folderSortOrder: "name", weekStart: 0 }),
     accountSettings: loadPreference("arbor.web.account.v1", { name: "" }),
     searchItems: [],
     searchVisits: new Map(),
@@ -580,6 +580,7 @@
     state.preferences.showBreadcrumbs = state.preferences.showBreadcrumbs !== false;
     state.preferences.weekStart = noteSorting.normalizeWeekStart(state.preferences.weekStart);
     state.preferences.noteSortOrder = noteSorting.normalizeOrder(state.preferences.noteSortOrder);
+    state.preferences.folderSortOrder = state.preferences.folderSortOrder === "created" || state.preferences.folderSortOrder === "modified" ? state.preferences.folderSortOrder : "name";
     state.preferences.manualSortFallbackOrder = noteSorting.normalizeFallbackOrder(state.preferences.manualSortFallbackOrder);
     state.accountSettings.name = String(state.accountSettings.name || "");
     if (!state.accountSettings.nameDictionary || typeof state.accountSettings.nameDictionary !== "object" || Array.isArray(state.accountSettings.nameDictionary)) {
@@ -4014,18 +4015,46 @@
       .sort((left, right) => left[0].localeCompare(right[0])));
   }
 
+  function folderRecordTime(folder, field) {
+    const record = folder && folder.record;
+    const names = field === "createdAt" ? ["createdAt", "CD_createdAt"] : ["modifiedAt", "CD_modifiedAt", "createdAt", "CD_createdAt"];
+    if (record) {
+      for (const name of names) {
+        const value = fieldValue(record, name);
+        const time = new Date(value).getTime();
+        if (Number.isFinite(time) && time > 0) return time;
+      }
+    }
+    let best = 0;
+    allLibraryNotes().forEach(function (note) {
+      if (noteIsArchived(note)) return;
+      if (note.folderPath !== folder.path && note.folderPath.indexOf(folder.path + "/") !== 0) return;
+      const raw = field === "createdAt" ? note.createdAt : (note.modifiedAt || note.createdAt);
+      const time = raw instanceof Date ? raw.getTime() : new Date(raw).getTime();
+      if (Number.isFinite(time) && time > best) best = time;
+    });
+    return best;
+  }
+
   function orderedFoldersForTree() {
     const groups = manualFolderOrderGroups();
     const ordered = [];
     const seen = new Set();
+    const sortMode = state.preferences.folderSortOrder === "created" || state.preferences.folderSortOrder === "modified" ? state.preferences.folderSortOrder : "name";
     function visit(parentId) {
       const children = (groups.get(parentId) || []).slice();
       const order = manualFolderOrders.get(parentId) || [];
       const rank = new Map(order.map((id, index) => [id, index]));
       children.sort((left, right) => {
-        const leftRank = rank.get(folderOrderIdentity(left)) ?? Number.MAX_SAFE_INTEGER;
-        const rightRank = rank.get(folderOrderIdentity(right)) ?? Number.MAX_SAFE_INTEGER;
-        return leftRank - rightRank || left.path.localeCompare(right.path, undefined, { sensitivity: "base" });
+        if (sortMode !== "name") {
+          const delta = folderRecordTime(right, sortMode === "created" ? "createdAt" : "modifiedAt") - folderRecordTime(left, sortMode === "created" ? "createdAt" : "modifiedAt");
+          if (delta) return delta;
+        } else {
+          const leftRank = rank.get(folderOrderIdentity(left)) ?? Number.MAX_SAFE_INTEGER;
+          const rightRank = rank.get(folderOrderIdentity(right)) ?? Number.MAX_SAFE_INTEGER;
+          if (leftRank !== rightRank) return leftRank - rightRank;
+        }
+        return left.path.localeCompare(right.path, undefined, { sensitivity: "base" });
       });
       children.forEach(folder => {
         if (seen.has(folder.path)) return;
@@ -4216,19 +4245,16 @@
     if (next.some((id, index) => id !== order[index])) void persistManualFolderOrder(parentId, next, movingId);
   }
 
-  const collapsedFolderPaths = new Set();
+  const expandedFolderPaths = new Set();
 
-  function folderBranchCollapsed(path) {
-    const parts = String(path || "").split("/");
-    for (let index = 1; index < parts.length; index += 1) {
-      if (collapsedFolderPaths.has(parts.slice(0, index).join("/"))) return true;
-    }
-    return false;
+  function revealFolderAncestors(path) {
+    const parts = String(path || "").split("/").filter(Boolean);
+    for (let index = 1; index < parts.length; index += 1) expandedFolderPaths.add(parts.slice(0, index).join("/"));
   }
 
   function toggleFolderBranch(path) {
-    if (collapsedFolderPaths.has(path)) collapsedFolderPaths.delete(path);
-    else collapsedFolderPaths.add(path);
+    if (expandedFolderPaths.has(path)) expandedFolderPaths.delete(path);
+    else expandedFolderPaths.add(path);
     renderFolderTree();
     const next = folderRowAt(path);
     if (next) next.focus({ preventScroll: true });
@@ -4240,6 +4266,7 @@
     void refreshManualFolderOrders();
     const selectedExists = state.selectedFolder === "" || state.folders.some(function (folder) { return folder.path === state.selectedFolder; });
     if (!selectedExists) state.selectedFolder = "";
+    revealFolderAncestors(state.selectedFolder);
 
     const branchHosts = new Map();
     const pendingFolderNotes = [];
@@ -4247,13 +4274,13 @@
       return branchHosts.get(path) || nav;
     }
     orderedFoldersForTree().forEach(function (folder) {
-      if (folderBranchCollapsed(folder.path)) return;
       const depth = folder.path.split("/").length - 1;
       const label = folder.path.split("/").pop();
-      const notesHere = allLibraryNotes().filter(function (note) {
+      const notesHere = noteSorting.sortNotes(allLibraryNotes().filter(function (note) {
         return !noteIsArchived(note) && note.folderPath === folder.path;
-      });
+      }), state.preferences.noteSortOrder, manualOrderSortState());
       const hasChildren = notesHere.length > 0 || state.folders.some(function (item) { return item.path.startsWith(folder.path + "/"); });
+      const expanded = expandedFolderPaths.has(folder.path);
       const row = document.createElement("button");
       row.type = "button";
       row.className = "folder-row" + (state.selectedFolder === folder.path ? " is-selected is-active" : "");
@@ -4261,9 +4288,9 @@
       row.dataset.folderPath = folder.path;
       if (hasChildren) {
         row.dataset.folderBranch = "true";
-        row.classList.toggle("is-branch-collapsed", collapsedFolderPaths.has(folder.path));
+        row.classList.toggle("is-branch-collapsed", !expanded);
         const disclosure = document.createElement("span");
-        disclosure.className = "folder-disclosure" + (collapsedFolderPaths.has(folder.path) ? " is-collapsed" : "");
+        disclosure.className = "folder-disclosure" + (expanded ? "" : " is-collapsed");
         disclosure.setAttribute("aria-hidden", "true");
         row.appendChild(disclosure);
       }
@@ -4350,16 +4377,24 @@
         event.preventDefault();
         event.stopImmediatePropagation();
       }, true);
-      row.addEventListener("click", function (event) {
-        if (event.target.closest(".folder-disclosure")) {
-          event.preventDefault();
-          event.stopPropagation();
-          toggleFolderBranch(folder.path);
-          return;
+      function showFolderContents() {
+        if (!hasChildren) return;
+        const open = !expandedFolderPaths.has(folder.path);
+        if (open) expandedFolderPaths.add(folder.path);
+        else expandedFolderPaths.delete(folder.path);
+        row.classList.toggle("is-branch-collapsed", !open);
+        const disclosure = row.querySelector(".folder-disclosure");
+        if (disclosure) disclosure.classList.toggle("is-collapsed", !open);
+        const branch = container.nextElementSibling;
+        if (branch && branch.classList.contains("folder-branch") && branch.dataset.folderPath === folder.path) {
+          branch.classList.toggle("is-collapsed", !open);
         }
+      }
+      row.addEventListener("click", function (event) {
         window.clearTimeout(folderLabelClickTimer);
-        if (!event.target.closest(".folder-row-label") || event.detail === 0 || lastPointerType === "touch") { openFolderRow(); return; }
         if (event.detail > 1) return;
+        showFolderContents();
+        if (!event.target.closest(".folder-row-label") || event.detail === 0 || lastPointerType === "touch") { openFolderRow(); return; }
         const session = state.accountSession;
         const navigation = state.noteSelectionNavigationRevision;
         // Sync and manual-order updates replace folder rows while the app waits
@@ -4386,8 +4421,8 @@
       row.addEventListener("keydown", function (event) {
         row.classList.remove("is-pointer-focus");
         if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && row.dataset.folderBranch === "true") {
-          const collapsed = collapsedFolderPaths.has(folder.path);
-          if ((event.key === "ArrowLeft" && !collapsed) || (event.key === "ArrowRight" && collapsed)) {
+          const open = expandedFolderPaths.has(folder.path);
+          if ((event.key === "ArrowLeft" && open) || (event.key === "ArrowRight" && !open)) {
             event.preventDefault();
             toggleFolderBranch(folder.path);
           }
@@ -4436,15 +4471,18 @@
       container.append(row, more);
       const parentPath = folder.path.includes("/") ? folder.path.slice(0, folder.path.lastIndexOf("/")) : "";
       treeHost(parentPath).appendChild(container);
-      if (collapsedFolderPaths.has(folder.path)) return;
       const childFolders = state.folders.some(function (item) { return item.path.startsWith(folder.path + "/"); });
       if (!notesHere.length && !childFolders) return;
       const branch = document.createElement("div");
-      branch.className = "folder-branch";
+      branch.className = "folder-branch" + (expanded ? "" : " is-collapsed");
+      branch.dataset.folderPath = folder.path;
       branch.style.setProperty("--branch-depth", String(depth));
+      const clip = document.createElement("div");
+      clip.className = "folder-branch-clip";
+      branch.appendChild(clip);
       treeHost(parentPath).appendChild(branch);
-      branchHosts.set(folder.path, branch);
-      if (notesHere.length) pendingFolderNotes.push({ branch: branch, notes: notesHere, depth: depth, folderPath: folder.path });
+      branchHosts.set(folder.path, clip);
+      if (notesHere.length) pendingFolderNotes.push({ branch: clip, notes: notesHere, depth: depth, folderPath: folder.path });
     });
     pendingFolderNotes.forEach(function (entry) {
       entry.notes.forEach(function (note) {
@@ -4455,9 +4493,13 @@
         noteRow.dataset.recordName = note.recordName;
         noteRow.textContent = note.title || "Untitled";
         noteRow.addEventListener("click", function () {
+          const live = allLibraryNotes().find(function (item) { return item.recordName === note.recordName; }) || note;
           state.showingArchive = false;
-          state.selectedFolder = entry.folderPath;
-          selectNote(note);
+          state.selectedFolder = live.folderPath || "";
+          revealFolderAncestors(state.selectedFolder);
+          if (state.selectedFolder) expandedFolderPaths.add(state.selectedFolder);
+          renderFolderTree();
+          void openNote(live.recordName, { tabIntent: "replace" });
         });
         entry.branch.appendChild(noteRow);
       });
@@ -4843,6 +4885,86 @@
     });
   }
   bindNoteSortMenuControls();
+
+  const folderSortLabels = { name: "Name", created: "Recently created", modified: "Recently modified" };
+
+  function updateFolderSortMenu() {
+    const menu = $("folder-sort-menu");
+    const trigger = $("folder-sort-trigger");
+    if (!menu || !trigger) return;
+    const current = state.preferences.folderSortOrder === "created" || state.preferences.folderSortOrder === "modified" ? state.preferences.folderSortOrder : "name";
+    menu.querySelectorAll("[data-folder-sort]").forEach(function (button) {
+      const active = button.dataset.folderSort === current;
+      button.setAttribute("aria-checked", String(active));
+      button.classList.toggle("is-active", active);
+    });
+    trigger.setAttribute("aria-label", "Sort folders: " + (folderSortLabels[current] || "Name"));
+  }
+
+  function closeFolderSortMenu(restoreFocus) {
+    const menu = $("folder-sort-menu");
+    const trigger = $("folder-sort-trigger");
+    if (!menu || !trigger) return;
+    menu.hidden = true;
+    trigger.setAttribute("aria-expanded", "false");
+    if (restoreFocus) trigger.focus();
+  }
+
+  function openFolderSortMenu() {
+    const menu = $("folder-sort-menu");
+    const trigger = $("folder-sort-trigger");
+    if (!menu || !trigger) return;
+    updateFolderSortMenu();
+    menu.hidden = false;
+    trigger.setAttribute("aria-expanded", "true");
+  }
+
+  function changeFolderSortOrder(value) {
+    const next = value === "created" || value === "modified" ? value : "name";
+    if (state.preferences.folderSortOrder === next) { closeFolderSortMenu(); return; }
+    const before = capturePreferences();
+    state.preferences.folderSortOrder = next;
+    persistSettingsPreferences();
+    renderFolderTree();
+    updateFolderSortMenu();
+    closeFolderSortMenu();
+    recordPreferenceChange(before, "Change folder sorting", "folder-sort");
+  }
+
+  function bindFolderSortMenuControls() {
+    const trigger = $("folder-sort-trigger");
+    const menu = $("folder-sort-menu");
+    if (!trigger || !menu) return;
+    trigger.addEventListener("click", function (event) {
+      event.stopPropagation();
+      if (menu.hidden) {
+        openFolderSortMenu();
+        menu.querySelector('[aria-checked="true"]')?.focus();
+      } else closeFolderSortMenu();
+    });
+    menu.addEventListener("click", function (event) {
+      const option = event.target.closest("[data-folder-sort]");
+      if (option) changeFolderSortOrder(option.dataset.folderSort);
+    });
+    menu.addEventListener("keydown", function (event) {
+      const items = Array.from(menu.querySelectorAll("[data-folder-sort]"));
+      const index = items.indexOf(event.target.closest("[data-folder-sort]"));
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeFolderSortMenu(true);
+      } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+        event.preventDefault();
+        const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
+          : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+        items[next]?.focus();
+      }
+    });
+    document.addEventListener("click", function (event) {
+      if (!event.target.closest("#folder-sort-menu") && !event.target.closest("#folder-sort-trigger")) closeFolderSortMenu();
+    });
+    updateFolderSortMenu();
+  }
+  bindFolderSortMenuControls();
 
   function allLibraryNotes() {
     const rich = richLibrary?.current() ? Array.from(richLibrary.notes.values()).map(note => {

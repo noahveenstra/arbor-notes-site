@@ -4385,10 +4385,8 @@
         row.classList.toggle("is-branch-collapsed", !open);
         const disclosure = row.querySelector(".folder-disclosure");
         if (disclosure) disclosure.classList.toggle("is-collapsed", !open);
-        const branch = container.nextElementSibling;
-        if (branch && branch.classList.contains("folder-branch") && branch.dataset.folderPath === folder.path) {
-          branch.classList.toggle("is-collapsed", !open);
-        }
+        const branch = container.querySelector(":scope > .folder-branch");
+        if (branch && branch.dataset.folderPath === folder.path) branch.classList.toggle("is-collapsed", !open);
       }
       row.addEventListener("click", function (event) {
         window.clearTimeout(folderLabelClickTimer);
@@ -4468,7 +4466,10 @@
       const container = document.createElement("div");
       container.className = "folder-row-container";
       container.dataset.folderPath = folder.path;
-      container.append(row, more);
+      const bar = document.createElement("div");
+      bar.className = "folder-row-bar";
+      bar.append(row, more);
+      container.append(bar);
       const parentPath = folder.path.includes("/") ? folder.path.slice(0, folder.path.lastIndexOf("/")) : "";
       treeHost(parentPath).appendChild(container);
       const childFolders = state.folders.some(function (item) { return item.path.startsWith(folder.path + "/"); });
@@ -4480,7 +4481,7 @@
       const clip = document.createElement("div");
       clip.className = "folder-branch-clip";
       branch.appendChild(clip);
-      treeHost(parentPath).appendChild(branch);
+      container.appendChild(branch);
       branchHosts.set(folder.path, clip);
       if (notesHere.length) pendingFolderNotes.push({ branch: clip, notes: notesHere, depth: depth, folderPath: folder.path });
     });

@@ -1,6 +1,11 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.56";
+export const WEB_VERSION = "0.1.57";
 export const releaseNotes = [
+  {
+    version: "0.1.57", date: "2026-12-10",
+    Improved: ["Folder rows and the notes inside them use one even spacing. A closed folder no longer leaves a gap."],
+    action: "flagship-migration",
+  },
   {
     version: "0.1.56", date: "2026-12-10",
     Improved: ["Desktop folders start closed. Click a folder row to open it, with its notes spaced further apart. Sidebar notes replace the current tab, and folders can be sorted by name, created date, or modified date."],
@@ -288,6 +293,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.57": { title: "Even folder spacing" },
   "0.1.56": { title: "Desktop folder spacing" },
   "0.1.55": { title: "Desktop folder icons" },
   "0.1.54": { title: "Desktop workspace" },

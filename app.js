@@ -20612,17 +20612,23 @@
       }
       const nextSection = sectionForRow?.(row);
       const reposition = section !== nextSection || !highlight.classList.contains("is-visible");
+      const bounds = row.getBoundingClientRect();
+      const host = layer.getBoundingClientRect();
+      const zoom = elementZoom(layer);
+      if (layer !== group) {
+        // Clip the animation to the branch, excluding its top-level row.
+        const clip = nextSection.getBoundingClientRect();
+        layer.style.clipPath = "inset(" + Math.max(0, (clip.top - host.top) / zoom) + "px 0 " +
+          Math.max(0, (host.bottom - clip.bottom) / zoom) + "px)";
+      }
       section = nextSection;
       if (!highlight.isConnected) layer.appendChild(highlight);
-      const bounds = row.getBoundingClientRect();
-      const host = group.getBoundingClientRect();
-      const zoom = elementZoom(group);
       highlight.classList.toggle("is-entering", reposition);
       highlight.style.width = bounds.width / zoom + "px";
       highlight.style.height = bounds.height / zoom + "px";
       highlight.style.transform = "translate(" +
-        ((bounds.left - host.left) / zoom + group.scrollLeft - group.clientLeft) + "px, " +
-        ((bounds.top - host.top) / zoom + group.scrollTop - group.clientTop) + "px)";
+        ((bounds.left - host.left) / zoom + layer.scrollLeft - layer.clientLeft) + "px, " +
+        ((bounds.top - host.top) / zoom + layer.scrollTop - layer.clientTop) + "px)";
       if (reposition) {
         // Place the highlight before enabling travel within the new section.
         void highlight.offsetWidth;
@@ -20659,7 +20665,7 @@
     }, true);
     wireWorkspaceHover($("folder-tree"), ".folder-row-bar, .folder-note-row", {
       layer: $("folder-hover-layer"),
-      sectionForRow: row => row.closest("#folder-tree > .folder-row-container")
+      sectionForRow: row => row.closest("#folder-tree > .folder-row-container > .folder-branch") || row
     });
     wireWorkspaceHover(document.querySelector(".settings-sections"), "button");
     wireWorkspaceHover($("settings-search-results"), ".settings-search-result");

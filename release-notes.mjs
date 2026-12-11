@@ -1,6 +1,10 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.68";
+export const WEB_VERSION = "0.1.69";
 export const releaseNotes = [
+  {
+    version: "0.1.69", date: "2026-12-11",
+    Fixed: ["The hover highlight stays inside the open branch as it glides between notes. Top-level folder rows stay steady."],
+  },
   {
     version: "0.1.68", date: "2026-12-11",
     Fixed: ["The hover highlight glides within a folder branch and goes straight to the hovered row when you cross into another branch."],
@@ -359,6 +363,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.69": { title: "Keep folder rows steady during hover" },
   "0.1.68": { title: "Steady folder hover" },
   "0.1.67": { title: "Folder hover and note preview text" },
   "0.1.66": { title: "Desktop rail and iPhone title fixes" },

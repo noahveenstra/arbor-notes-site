@@ -8030,24 +8030,53 @@
     }
   }
 
+  function isEmptyRichTitleBlock(block) {
+    return block?.matches("h1, p") && (!block.firstChild ||
+      (block.childNodes.length === 1 && block.firstChild.nodeName === "BR"));
+  }
+
   function updateRichGeneratedTitle() {
     if (!activeRichNote) return;
     const note = richLibrary?.notes.get("rich-note-" + activeRichNote.id);
     if (!note) return;
-    if ($("note-title").value !== note.title) { $("note-title").value = note.title; fitTitle(); }
-    const lead = $("note-body")?.firstElementChild;
-    const heading = lead?.tagName === "H1" && !lead.textContent.trim() ? lead : null;
-    const title = note.generatedTitle || "";
-    if (heading && title) {
-      heading.dataset.arborGeneratedTitle = title;
-      heading.setAttribute("aria-label", "Generated title: " + title);
-    } else if (lead?.hasAttribute("data-arbor-generated-title")) {
-      delete lead.dataset.arborGeneratedTitle;
-      lead.removeAttribute("aria-label");
+    const title = $("note-title");
+    const body = $("note-body");
+    const generated = note.generatedTitle || "";
+    const lead = body?.firstElementChild;
+    const placeholder = generated && isEmptyRichTitleBlock(lead) ? lead : null;
+    const previous = body?.querySelector("[data-arbor-generated-title-placeholder]");
+    if (previous !== placeholder) {
+      previous?.removeAttribute("data-arbor-generated-title-placeholder");
+      placeholder?.setAttribute("data-arbor-generated-title-placeholder", "");
     }
-    const display = $("generated-note-heading");
-    display.textContent = heading ? "" : title;
-    display.hidden = !display.textContent;
+    if (generated && document.activeElement === title && !title.hidden) return;
+    title.hidden = !generated;
+    title.readOnly = !generated;
+    title.value = note.title;
+    if (generated) fitTitle();
+  }
+
+  function authorRichGeneratedTitle(title) {
+    const body = $("note-body");
+    const lead = body.firstElementChild;
+    const value = title.value;
+    if (!value.trim()) return;
+    const note = richLibrary.notes.get("rich-note-" + activeRichNote.id);
+    if (!note?.generatedTitle || value === note.generatedTitle) return;
+    const start = title.selectionStart;
+    const end = title.selectionEnd;
+    const direction = title.selectionDirection;
+    const heading = document.createElement("h1");
+    heading.textContent = value.replace(/[\r\n]/g, " ");
+    if (isEmptyRichTitleBlock(lead)) lead.replaceWith(heading);
+    else body.prepend(heading);
+    title.hidden = true;
+    body.focus({ preventScroll: true });
+    const selection = window.getSelection();
+    selection.setBaseAndExtent(heading.firstChild, direction === "backward" ? end : start,
+      heading.firstChild, direction === "backward" ? start : end);
+    scheduleSave(true, { label: "Rename note", groupKey: null });
+    renderAboutPanel();
   }
 
   function persistRichInput(historyOptions) {
@@ -10052,7 +10081,6 @@
     document.querySelectorAll(".editor-heading-button").forEach(button => button.setAttribute("aria-pressed", "false"));
     if (state.editor) { state.editor.destroy(); state.editor = null; }
     const container = $("rich-editor"); container.replaceChildren();
-    $("generated-note-heading").hidden = true;
     const body = createNoteBody();
     const handle = activeRichNote;
     const owner = browserLibraryOwner();
@@ -10154,6 +10182,17 @@
     body.addEventListener("input", onInput);
     body.addEventListener("change", function (event) { if (event.target.matches('input[type="checkbox"]')) scheduleSave(); });
     body.addEventListener("beforeinput", function (event) {
+      const placeholder = body.firstElementChild;
+      if (event.inputType === "deleteContentBackward" && placeholder?.hasAttribute("data-arbor-generated-title-placeholder")) {
+        const caret = editorCaretContext(body);
+        const next = placeholder.nextElementSibling;
+        if (caret && next && next.contains(caret.block) && !caret.before) {
+          const fromStart = document.createRange();
+          fromStart.setStart(next, 0);
+          fromStart.setEnd(caret.selection.anchorNode, caret.selection.anchorOffset);
+          if (!fromStart.toString()) { event.preventDefault(); return; }
+        }
+      }
       preserveHeadingWhenEmpty = /^delete/.test(event.inputType) && body.firstElementChild?.tagName === "H1";
       if (!state.autoCorrectionReturnBoundary && !event.isComposing &&
           (event.inputType === "insertParagraph" || event.inputType === "insertLineBreak")) {
@@ -10217,7 +10256,6 @@
         }
         body.scrollTop = scrollTop;
         const note = richLibrary.notes.get("rich-note-" + activeRichNote.id);
-        $("note-title").value = note.title;
         renderNoteDate(note);
         scheduleProofreading(body, 120);
         scheduleCascadeProofreading(body, 1000);
@@ -12490,7 +12528,6 @@
     closeCorrectionPopover(false);
     const workspace = $("note-workspace");
     const empty = $("empty-state");
-    $("generated-note-heading").hidden = true;
     $("note-page").inert = Boolean(note && sharePreparingRecord === note.recordName);
     if (!note) {
       if (state.editor) { state.editor.destroy(); state.editor = null; }
@@ -21333,7 +21370,22 @@
       noteVersionConfirmation = null;
       $("note-version-restore-status").textContent = "";
     });
-    $("note-title").addEventListener("input", function () { fitTitle(); syncDuplicateTitleHeading($("note-body"), this.value); renderNoteLocation(); scheduleSave(false); });
+    $("note-title").addEventListener("input", function (event) {
+      fitTitle();
+      if (activeRichNote) {
+        if (!this.hidden && !event.isComposing) authorRichGeneratedTitle(this);
+        return;
+      }
+      syncDuplicateTitleHeading($("note-body"), this.value);
+      renderNoteLocation();
+      scheduleSave(false);
+    });
+    $("note-title").addEventListener("compositionend", function () {
+      if (activeRichNote && !this.hidden) authorRichGeneratedTitle(this);
+    });
+    $("note-title").addEventListener("blur", function () {
+      if (activeRichNote && !this.hidden) queueMicrotask(updateRichGeneratedTitle);
+    });
     $("draft-review").addEventListener("click", function () {
       openSettings();
       $("settings-tab-account").click();

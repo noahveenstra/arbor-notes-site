@@ -943,7 +943,6 @@
   #rich-editor > .note-body,
   .desktop-note-transition :is(.note-title, .rich-editor > .note-body) { width: 100%; }
   #note-title,
-  #generated-note-heading,
   .desktop-note-transition .note-title,
   .note-page:has(.note-title[hidden]) :is(#note-body, .note-body) > h1:first-child {
     margin: 0 0 18px;
@@ -999,10 +998,7 @@
     outline: 2px solid var(--focus-ring);
     outline-offset: -2px;
   }
-  #note-pane:has(#note-attach-button:not([hidden])):has(#note-move-folder-button:not([hidden])),
-  #note-pane:has(#note-attach-button:not([hidden])),
-  #note-pane:has(#note-move-folder-button:not([hidden])),
-  #note-pane { --about-drawer-width: min(21rem, var(--list-width, 274px)); }
+  #note-pane { --about-drawer-max-width: 300px; }
 }
 
 @media (min-width: 1920px) {

@@ -1,6 +1,13 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.69";
+export const WEB_VERSION = "0.1.70";
 export const releaseNotes = [
+  {
+    version: "0.1.70", date: "2026-12-11",
+    Fixed: [
+      "Click a title generated on iPhone to edit it on Web. The title opens without a spare blank line.",
+      "About this Note has more room and uses smaller text. Information and Formatting stay on one line."
+    ],
+  },
   {
     version: "0.1.69", date: "2026-12-11",
     Fixed: ["The hover highlight stays inside the open branch as it glides between notes. Top-level folder rows stay steady."],
@@ -363,6 +370,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.70": { title: "Edit synced titles and read note details" },
   "0.1.69": { title: "Keep folder rows steady during hover" },
   "0.1.68": { title: "Steady folder hover" },
   "0.1.67": { title: "Folder hover and note preview text" },

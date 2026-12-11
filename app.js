@@ -162,7 +162,7 @@
   let accountNameJob;
   let accountNameEdited = false;
 
-  const defaultLayout = { sidebarWidth: 267, listWidth: 252, sidebarCollapsed: false };
+  const defaultLayout = { sidebarWidth: 267, listWidth: 274, sidebarCollapsed: false };
   const overlayNavigation = window.matchMedia("(max-width: 899px)");
   const ARBORS_BETA_PREFIX = "arbor.web.arbors-beta.v1.";
   let arborsBeta;
@@ -534,9 +534,9 @@
 
   function loadWorkspaceLayout() {
     const layout = loadPreference("arbor.web.layout.v1", defaultLayout);
-    // Older builds saved the old default even when only the folder rail changed.
-    if (layout.version !== 2 && layout.listWidth === 274) layout.listWidth = defaultLayout.listWidth;
-    return { ...layout, version: 2 };
+    // Restore the preview rail width used before layout version 2.
+    if (layout.version === 2 && layout.listWidth === 252) layout.listWidth = defaultLayout.listWidth;
+    return { ...layout, version: 3 };
   }
 
   function loadStoredArray(key) {
@@ -4209,7 +4209,7 @@
       return container;
     };
     const children = folders.filter(folder => !folderPaths.has(parentPath(folder.path))).map(paintFolder);
-    reconcileNoteChildren(nav, children);
+    reconcileNoteChildren(nav, [$("folder-hover-layer"), ...children]);
     syncFolderNoteSelection();
   }
 
@@ -7015,8 +7015,11 @@
   // Menus and rails can inherit different magnification from application Settings.
   function elementZoom(element) {
     if (element.currentCSSZoom) return element.currentCSSZoom;
-    const style = getComputedStyle(element);
-    return Number.parseFloat(style.getPropertyValue("--app-scale")) || 1;
+    let zoom = 1;
+    for (let node = element; node; node = node.parentElement) {
+      zoom *= Number.parseFloat(getComputedStyle(node).zoom) || 1;
+    }
+    return zoom;
   }
 
   function beginPaneResize(event, name) {
@@ -20586,7 +20589,7 @@
     }
   }
 
-  function wireWorkspaceHover(group, rowSelector) {
+  function wireWorkspaceHover(group, rowSelector, layer = group) {
     const highlight = document.createElement("span");
     highlight.className = "workspace-hover-highlight";
     highlight.setAttribute("aria-hidden", "true");
@@ -20606,7 +20609,7 @@
         return;
       }
       const entering = !highlight.isConnected || !highlight.classList.contains("is-visible");
-      if (!highlight.isConnected) group.appendChild(highlight);
+      if (!highlight.isConnected) layer.appendChild(highlight);
       const bounds = row.getBoundingClientRect();
       const host = group.getBoundingClientRect();
       const zoom = elementZoom(group);
@@ -20650,6 +20653,7 @@
         root.dataset.workspaceKeyboard = "true";
       }
     }, true);
+    wireWorkspaceHover($("folder-tree"), ".folder-row-bar, .folder-note-row", $("folder-hover-layer"));
     wireWorkspaceHover(document.querySelector(".settings-sections"), "button");
     wireWorkspaceHover($("settings-search-results"), ".settings-search-result");
     desktopWorkspace.addEventListener("change", () => noteTransition?.());

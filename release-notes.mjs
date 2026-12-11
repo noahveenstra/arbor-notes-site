@@ -1,6 +1,13 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.66";
+export const WEB_VERSION = "0.1.67";
 export const releaseNotes = [
+  {
+    version: "0.1.67", date: "2026-12-11",
+    Fixed: [
+      "The folder highlight glides between folders and notes as you move the pointer.",
+      "Note previews use slightly smaller text at the restored rail width.",
+    ],
+  },
   {
     version: "0.1.66", date: "2026-12-11",
     Fixed: [
@@ -348,6 +355,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.67": { title: "Folder hover and note preview text" },
   "0.1.66": { title: "Desktop rail and iPhone title fixes" },
   "0.1.65": { title: "Responsive folder navigation" },
   "0.1.64": { title: "Tighter desktop spacing" },

@@ -38,7 +38,7 @@
   <link rel="stylesheet" href="./settings.css?v=arb-488-review">
   <link rel="stylesheet" href="./pwa.css?v=reliable-update-banner">
   <link rel="stylesheet" href="./shortcuts.css?v=arb-305-recall-toolbar">
-  <link rel="stylesheet" href="./desktop-workspace.css?v=rail-polish-066">
+  <link rel="stylesheet" href="./desktop-workspace.css?v=rail-hover-067">
   <script src="./cloudkit-config.js?v=arb-215-popup-20261128-b" data-required-global="ARBOR_CLOUDKIT_CONFIG"></script>
   <script type="module" src="./shortcuts.js?v=arb-445-recall-20261204" data-required-global="ArborShortcuts"></script>
   <script src="./markdown.js?v=arb-264-list-spacing" data-required-global="ArborMarkdown" defer></script>
@@ -59,7 +59,7 @@
   <script src="./launch-library.js?v=arb-14-edit-journal" data-required-global="ArborLaunchLibrary" defer></script>
   <script src="./auto-filing-preference.js" data-required-global="ArborAutoFilingPreference" defer></script>
   <script src="./home-greeting.js?v=rail-polish-066" data-required-global="ArborHomeGreeting" defer></script>
-  <script src="./app-bootstrap.js?v=rail-polish-066" defer></script>
+  <script src="./app-bootstrap.js?v=rail-hover-067" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -264,7 +264,9 @@
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg><span>New</span>
           </button>
         </div>
-        <nav class="folder-tree folder-list" id="folder-tree" aria-label="Folders"></nav>
+        <nav class="folder-tree folder-list" id="folder-tree" aria-label="Folders">
+          <span id="folder-hover-layer" aria-hidden="true"></span>
+        </nav>
       </div>
 
       <div class="sidebar-bottom">

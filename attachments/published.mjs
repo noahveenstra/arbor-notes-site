@@ -1,5 +1,5 @@
 import { viewingZoneName } from "../cloudkit-share-reader.mjs";
-import { attachmentAssetField, readVerifiedOriginal, recordType, uploadOriginal, uuid } from "./cloud.mjs";
+import { attachmentAssetField, readVerifiedOriginal, maxSharedAttachmentBytes, recordType, uploadOriginal, uuid } from "./cloud.mjs";
 import { originalDigest } from "./original.mjs";
 
 function copyName(snapshot, id) {
@@ -59,7 +59,7 @@ export function publishedAttachments({ database, share, current, verifyAccess, f
       if (record?.recordName !== name || record.recordType !== recordType || record.parent?.recordName !== checkpoint ||
           record.fields?.asset?.value?.size !== rows.get(id).data.size) throw new Error("Unexpected published file.");
       const asset = record.fields.asset.value;
-      return readVerifiedOriginal({ data: rows.get(id).data, asset }, signal, check, fetchOriginal);
+      return readVerifiedOriginal({ data: rows.get(id).data, asset }, signal, check, fetchOriginal, maxSharedAttachmentBytes);
     },
   };
 }

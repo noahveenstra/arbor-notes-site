@@ -1666,10 +1666,116 @@ function cloudKitAssetURL(input) {
   return url;
 }
 
+// ../../website/app/request-counter.mjs
+var families = Object.freeze([
+  "legacy-delta",
+  "rich-delta",
+  "open-note",
+  "storage-private",
+  "storage-shared",
+  "settings-identity",
+  "history-repair",
+  "attachments",
+  "save-filing",
+  "other"
+]);
+var knownZones = /* @__PURE__ */ new Set([
+  "ArborNotes",
+  "ArborRichDocuments-v1",
+  "ArborAttachmentOriginals-v1",
+  "ArborCollaborativeNotes-v1",
+  "ArborSharedPlacementsV1",
+  "ArborManualNoteOrderV1",
+  "ArborFilingPreferencesV1",
+  "ArborFilingProvenanceV1",
+  "ArborNoteVersionsV1",
+  "ArborMetadataV1",
+  "ArborNoteViews-v1",
+  "com.apple.coredata.cloudkit.zone"
+]);
+var settingsZones = /* @__PURE__ */ new Set([
+  "ArborSharedPlacementsV1",
+  "ArborManualNoteOrderV1",
+  "ArborFilingPreferencesV1",
+  "ArborMetadataV1"
+]);
+var attachmentZones = /* @__PURE__ */ new Set([
+  "ArborAttachmentOriginals-v1",
+  "ArborNoteViews-v1"
+]);
+function familyName(value) {
+  return families.includes(value) ? value : "other";
+}
+function operationOf(pathname) {
+  const parts = String(pathname || "").split("/").filter(Boolean);
+  const database = parts.indexOf("database");
+  if (database < 0 || parts.length < database + 5) return { scope: "", operation: "" };
+  const scope = parts[database + 4] || "";
+  const operation = parts.slice(database + 5).join("/");
+  return {
+    scope: scope === "private" || scope === "shared" || scope === "public" ? scope : "",
+    operation
+  };
+}
+function zoneName(body) {
+  const name = body?.zoneID?.zoneName || body?.zones?.[0]?.zoneID?.zoneName || body?.operations?.[0]?.record?.zoneID?.zoneName || body?.operations?.[0]?.zone?.zoneID?.zoneName || "";
+  return knownZones.has(name) ? name : "";
+}
+function storageScan(body) {
+  const keys = Array.isArray(body?.desiredKeys) ? body.desiredKeys : [];
+  return Array.isArray(body?.desiredRecordTypes) && keys.some((key) => key === "asset" || key === "body" || key === "bodyAsset");
+}
+function lookupCount(body) {
+  if (Array.isArray(body?.records)) return body.records.length;
+  if (Array.isArray(body?.names)) return body.names.length;
+  return 0;
+}
+function classifyCloudKitRequest({ pathname = "", body = null } = {}) {
+  const { scope, operation } = operationOf(pathname);
+  const zone = zoneName(body);
+  const storage = storageScan(body);
+  let family = "other";
+  if (operation === "changes/zone" && storage) family = scope === "shared" ? "storage-shared" : "storage-private";
+  else if (operation === "zones/list") family = scope === "shared" ? "storage-shared" : "storage-private";
+  else if (operation === "changes/zone" && (zone === "ArborNotes" || zone === "com.apple.coredata.cloudkit.zone")) family = "legacy-delta";
+  else if (operation === "changes/zone" && zone === "ArborRichDocuments-v1") family = "rich-delta";
+  else if (operation === "changes/zone" && zone === "ArborCollaborativeNotes-v1" && !storage) family = "attachments";
+  else if (operation === "changes/zone" && attachmentZones.has(zone)) family = "attachments";
+  else if (operation === "records/lookup" && zone === "ArborNoteVersionsV1") family = "history-repair";
+  else if (operation === "records/lookup" && (settingsZones.has(zone) || zone === "ArborFilingProvenanceV1")) family = "settings-identity";
+  else if (operation === "records/lookup" && attachmentZones.has(zone)) family = "attachments";
+  else if (operation === "records/lookup" && (zone === "ArborNotes" || zone === "ArborRichDocuments-v1" || zone === "com.apple.coredata.cloudkit.zone") && lookupCount(body) <= 1) family = "open-note";
+  else if (operation === "records/lookup") family = "settings-identity";
+  else if ((operation === "records/modify" || operation === "records/save") && zone === "ArborNoteVersionsV1") family = "history-repair";
+  else if ((operation === "records/modify" || operation === "records/save") && attachmentZones.has(zone)) family = "attachments";
+  else if (operation === "records/modify" || operation === "records/save" || operation === "assets/upload") {
+    family = attachmentZones.has(zone) || operation === "assets/upload" ? "attachments" : "save-filing";
+  } else if (operation.startsWith("users/") || operation === "zones/modify") family = "settings-identity";
+  return {
+    family: familyName(family),
+    scope: scope === "shared" ? "shared" : scope === "private" ? "private" : "other",
+    operation: operation || "unknown"
+  };
+}
+function httpCategory(status) {
+  if (!Number.isInteger(status)) return "network";
+  if (status === 429) return "429";
+  if (status === 503) return "503";
+  if (status >= 200 && status < 300) return "2xx";
+  if (status >= 500) return "5xx";
+  if (status >= 400) return "4xx";
+  return "other";
+}
+function traceNetwork(event, target = globalThis) {
+  target.__arborRequestTrace?.record?.(event);
+}
+
 // ../../website/app/cloudkit-encrypted-web-services.mjs
 var CLOUDKIT_WEB_SERVICES = "https://api.apple-cloudkit.com/database/1";
 var CLOUDKIT_API_HOST = "api.apple-cloudkit.com";
 var CLOUDKIT_ASSET_UPLOAD_RELAY_URL = "https://arbor-icloud-asset-relay.noahveenstra.workers.dev/upload";
+var ARBOR_NOTES_ORIGIN = "https://notes.usearbor.app";
+var ASSET_GRANT_LIFETIME = 12e4;
 var CLOUDKIT_SESSION_MAX_AGE_SECONDS = 14 * 24 * 60 * 60;
 var CLOUDKIT_SESSION_STORAGE_PREFIX = "arbor.cloudkit.session.v1.";
 function deferred() {
@@ -1744,7 +1850,29 @@ function createCloudKitAuthTransport({
   let lastConsumedToken = null;
   let queue = Promise.resolve();
   let rateLimitedUntil = 0;
+  let sharedRemaining = () => 0;
+  let onLimited = () => {
+  };
   const setToken = (value) => authTokenStore.putToken(containerIdentifier2, typeof value === "string" && value ? value : null);
+  function rememberLimit(delay, hinted) {
+    if (!(delay > 0)) return;
+    rateLimitedUntil = Math.max(rateLimitedUntil, Date.now() + delay);
+    try {
+      onLimited({ delay, hinted: Boolean(hinted) });
+    } catch {
+    }
+  }
+  function classifyInit(url, init) {
+    let body = null;
+    if (typeof init?.body === "string") {
+      try {
+        body = JSON.parse(init.body);
+      } catch {
+        body = null;
+      }
+    }
+    return classifyCloudKitRequest({ pathname: url?.pathname || "", body });
+  }
   function fetchSerialized(input, init, isCurrent) {
     const checkSession = () => {
       if (isCurrent && !isCurrent()) throw new Error("The Apple Account changed during the request.");
@@ -1759,7 +1887,7 @@ function createCloudKitAuthTransport({
     queue = release.promise;
     return previous.then(async () => {
       checkSession();
-      const cooldown = rateLimitedUntil - Date.now();
+      const cooldown = Math.max(rateLimitedUntil - Date.now(), sharedRemaining());
       if (cooldown > 0) throw Object.assign(new Error("iCloud is temporarily limiting requests."), {
         code: "THROTTLED",
         httpStatus: 429,
@@ -1776,11 +1904,27 @@ function createCloudKitAuthTransport({
       setToken(currentToken);
       lastConsumedToken = currentToken;
       requestURL.searchParams.set("ckWebAuthToken", currentToken);
+      const traced = classifyInit(requestURL, init);
+      traceNetwork({ kind: "network", family: traced.family, outcome: "start", operation: traced.operation, http: "none", ck: "none" });
       let response;
       try {
         const requestInput = typeof Request !== "undefined" && input instanceof Request ? new Request(requestURL.toString(), input, init) : requestURL.toString();
-        response = await fetchImpl(requestInput, init);
+        if (init?.arborAssetAuthorization && requestURL.pathname.endsWith("/assets/upload")) {
+          const relayURL = new URL("/v2/authorize", CLOUDKIT_ASSET_UPLOAD_RELAY_URL);
+          const scope = requestURL.pathname.split("/").at(-3);
+          response = await fetchImpl(relayURL.href, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: "CloudKit " + currentToken },
+            body: JSON.stringify({ ...JSON.parse(init.body), scope }),
+            credentials: "omit",
+            redirect: "error",
+            referrerPolicy: "no-referrer"
+          });
+        } else {
+          response = await fetchImpl(requestInput, init);
+        }
       } catch {
+        traceNetwork({ kind: "network", family: traced.family, outcome: "error", operation: traced.operation, http: "network", ck: "none" });
         release.resolve();
         throw new Error("CloudKit did not return a usable response.");
       }
@@ -1790,7 +1934,15 @@ function createCloudKitAuthTransport({
       const hasHeaderToken = typeof headerToken === "string" && Boolean(headerToken);
       if (hasHeaderToken) setToken(headerToken);
       if (!response || !response.body || typeof ReadableStream === "undefined" || typeof Response === "undefined") {
-        if (headerDelay !== null) rateLimitedUntil = Math.max(rateLimitedUntil, Date.now() + headerDelay);
+        if (headerDelay !== null) rememberLimit(headerDelay, true);
+        traceNetwork({
+          kind: "network",
+          family: traced.family,
+          outcome: response && (response.status === 429 || response.status === 503) ? "throttle" : response && response.ok ? "success" : "error",
+          operation: traced.operation,
+          http: httpCategory(response?.status),
+          ck: headerDelay !== null ? "throttled" : "none"
+        });
         release.resolve();
         return response;
       }
@@ -1801,10 +1953,19 @@ function createCloudKitAuthTransport({
       let responseSample = "";
       let foundReplacement = hasHeaderToken;
       let released = false;
-      const finish = (clearUnrotatedToken = true, retryDelay = headerDelay) => {
+      const finish = (clearUnrotatedToken = true, retryDelay = headerDelay, hinted = Number.isFinite(retryAfterHeader(response))) => {
         if (released) return;
         released = true;
-        if (retryDelay !== null) rateLimitedUntil = Math.max(rateLimitedUntil, Date.now() + retryDelay);
+        if (retryDelay !== null) rememberLimit(retryDelay, hinted);
+        const throttled = retryDelay !== null || response.status === 429 || response.status === 503;
+        traceNetwork({
+          kind: "network",
+          family: traced.family,
+          outcome: throttled ? "throttle" : response.ok ? "success" : "error",
+          operation: traced.operation,
+          http: httpCategory(response.status),
+          ck: throttled ? "throttled" : "none"
+        });
         if (clearUnrotatedToken && !foundReplacement && retryDelay === null) setToken(null);
         release.resolve();
       };
@@ -1843,7 +2004,15 @@ function createCloudKitAuthTransport({
                 }
               }
               controller.close();
-              finish(true, retryDelay);
+              let hinted = Number.isFinite(retryAfterHeader(response));
+              if (responseSample) {
+                try {
+                  const parsed = JSON.parse(responseSample);
+                  hinted = hinted || [parsed, ...Array.isArray(parsed?.zones) ? parsed.zones : [], ...Array.isArray(parsed?.records) ? parsed.records : []].some((entry) => Number.isFinite(entry?.retryAfter));
+                } catch {
+                }
+              }
+              finish(true, retryDelay, hinted);
               return;
             }
             inspect(value, false);
@@ -1874,7 +2043,14 @@ function createCloudKitAuthTransport({
   }
   return Object.freeze({
     authTokenStore,
-    retryDelay: () => Math.max(0, rateLimitedUntil - Date.now()),
+    retryDelay: () => Math.max(0, rateLimitedUntil - Date.now(), sharedRemaining()),
+    holdUntil(until) {
+      rateLimitedUntil = Math.max(rateLimitedUntil, Number(until) || 0);
+    },
+    bindSharedRetry({ remaining, limited } = {}) {
+      if (typeof remaining === "function") sharedRemaining = remaining;
+      if (typeof limited === "function") onLimited = limited;
+    },
     fetch: (input, init) => fetchSerialized(input, init),
     fetchForSession(input, init, isCurrent) {
       if (typeof isCurrent !== "function") throw new TypeError("A current Apple Account session is required.");
@@ -2013,7 +2189,16 @@ function cloudKitError(message, payload, { operation = null, httpStatus = null }
   return error;
 }
 var CloudKitEncryptedWebServices = class {
-  constructor({ containerIdentifier: containerIdentifier2, environment, apiToken, authTokenStore, databaseScope = "private", fetchImpl = globalThis.fetch, assetUploadRelayURL = CLOUDKIT_ASSET_UPLOAD_RELAY_URL }) {
+  constructor({
+    containerIdentifier: containerIdentifier2,
+    environment,
+    apiToken,
+    authTokenStore,
+    databaseScope = "private",
+    fetchImpl = globalThis.fetch,
+    assetUploadRelayURL = CLOUDKIT_ASSET_UPLOAD_RELAY_URL,
+    authorizeAssetRelay = environment === "production" && globalThis.location?.origin === ARBOR_NOTES_ORIGIN
+  }) {
     if (!containerIdentifier2 || !environment || !apiToken) throw new TypeError("CloudKit configuration is incomplete.");
     if (!authTokenStore || typeof authTokenStore.getToken !== "function" || typeof authTokenStore.putToken !== "function") {
       throw new TypeError("An authentication token store is required.");
@@ -2027,6 +2212,8 @@ var CloudKitEncryptedWebServices = class {
     this.authTokenStore = authTokenStore;
     this.fetchImpl = fetchImpl;
     this.assetUploadRelayURL = assetUploadRelayURL;
+    this.authorizeAssetRelay = authorizeAssetRelay;
+    this.assetUploadGrants = /* @__PURE__ */ new Map();
     this.pending = Promise.resolve();
   }
   createEncryptedStringRecord(recordType, recordName2, fieldName, value, zoneID) {
@@ -2132,7 +2319,19 @@ var CloudKitEncryptedWebServices = class {
   requestAssetUploads(tokens, zoneID) {
     if (!Array.isArray(tokens) || !tokens.length) throw new TypeError("Asset upload fields are required.");
     if (tokens.length > 200) throw new RangeError("CloudKit accepts at most 200 asset upload fields per request.");
-    return this.#request("assets/upload", { tokens, ...zoneID ? { zoneID } : {} });
+    return this.#request("assets/upload", { tokens, ...zoneID ? { zoneID } : {} }).then((result) => {
+      if (this.authorizeAssetRelay) {
+        const now = Date.now();
+        for (const [url, grant] of this.assetUploadGrants) {
+          if (grant.expires <= now) this.assetUploadGrants.delete(url);
+        }
+        for (const row of result.tokens || []) {
+          if (typeof row?.arborUploadGrant !== "string") continue;
+          this.assetUploadGrants.set(cloudKitAssetURL(row.url).href, { value: row.arborUploadGrant, expires: now + ASSET_GRANT_LIFETIME });
+        }
+      }
+      return result;
+    });
   }
   async uploadAssetData(uploadURL, data) {
     if (typeof uploadURL !== "string" || !uploadURL || !(data instanceof Blob || data instanceof ArrayBuffer || ArrayBuffer.isView(data))) {
@@ -2142,15 +2341,27 @@ var CloudKitEncryptedWebServices = class {
     const bytes = data instanceof Blob ? data.slice() : data;
     const uploadHost = appleUploadURL.hostname;
     const relayURL = new URL(this.assetUploadRelayURL);
+    let targetHeader = { "X-Arbor-Upload-URL": appleUploadURL.href };
+    if (this.authorizeAssetRelay) {
+      if (relayURL.origin !== new URL(CLOUDKIT_ASSET_UPLOAD_RELAY_URL).origin) throw new TypeError("Unexpected asset relay origin.");
+      const grant = this.assetUploadGrants.get(appleUploadURL.href);
+      this.assetUploadGrants.delete(appleUploadURL.href);
+      if (!grant || grant.expires <= Date.now()) throw cloudKitError("The upload authorization expired", {
+        serverErrorCode: "TRY_AGAIN_LATER"
+      }, { operation: "assets/transfer" });
+      relayURL.pathname = "/v2/upload";
+      targetHeader = { "X-Arbor-Upload-Grant": grant.value };
+    }
     if (relayURL.protocol !== "https:") throw new TypeError("The CloudKit asset upload relay must use HTTPS.");
     const request = {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
-        "X-Arbor-Upload-URL": appleUploadURL.href
+        ...targetHeader
       },
       body: bytes,
       credentials: "omit",
+      redirect: "error",
       referrerPolicy: "no-referrer"
     };
     let response;
@@ -2195,11 +2406,12 @@ var CloudKitEncryptedWebServices = class {
   }
   deleteRecord(recordName2, zoneID) {
     if (typeof recordName2 !== "string" || !recordName2) throw new TypeError("Record name is required.");
-    const gone = new Set(["NOT_FOUND", "RECORD_NOT_FOUND", "UNKNOWN_ITEM"]);
-    const stale = new Set(["SERVER_RECORD_CHANGED", "CONFLICT", "RECORD_CHANGED"]);
+    const gone = /* @__PURE__ */ new Set(["NOT_FOUND", "RECORD_NOT_FOUND", "UNKNOWN_ITEM"]);
+    const stale = /* @__PURE__ */ new Set(["SERVER_RECORD_CHANGED", "CONFLICT", "RECORD_CHANGED"]);
     const remove = (recordChangeTag) => this.#request("records/modify", {
       operations: [{ operationType: recordChangeTag ? "delete" : "forceDelete", record: {
-        recordName: recordName2, ...recordChangeTag ? { recordChangeTag } : {}
+        recordName: recordName2,
+        ...recordChangeTag ? { recordChangeTag } : {}
       } }],
       ...zoneID ? { zoneID } : {}
     }).then((payload) => {
@@ -2238,7 +2450,8 @@ var CloudKitEncryptedWebServices = class {
       response = await this.fetchImpl(url.toString(), method === "GET" ? { method: "GET" } : {
         method: "POST",
         headers: { "Content-Type": "text/plain; charset=UTF-8" },
-        body: JSON.stringify(body)
+        body: JSON.stringify(body),
+        ...this.authorizeAssetRelay && operation === "assets/upload" ? { arborAssetAuthorization: true } : {}
       });
     } catch (error) {
       if (cloudKitRetryDelay(error) !== null) throw error;
@@ -2280,6 +2493,27 @@ var CloudKitEncryptedWebServices = class {
     return payload;
   }
 };
+
+// ../../website/app/attachments/cloud.mjs
+var maxSharedAttachmentBytes = 300 * 1024 * 1024;
+var attachmentZone = Object.freeze({ zoneName: "ArborAttachmentOriginals-v1" });
+function attachmentAssetField(value) {
+  return { type: "ASSETID", value };
+}
+var writableAssetKeys = ["wrappingKey", "fileChecksum", "receipt", "referenceChecksum"];
+function attachmentAssetValue(upload, byteCount) {
+  if (!upload || typeof upload !== "object" || Array.isArray(upload) || !Number.isSafeInteger(byteCount) || byteCount < 0 || upload.size !== byteCount) {
+    throw new Error("The attachment upload is incomplete.");
+  }
+  const value = {};
+  for (const key of writableAssetKeys) {
+    const part = upload[key];
+    if (typeof part !== "string" || !part) throw new Error("The attachment upload is incomplete.");
+    value[key] = part;
+  }
+  value.size = byteCount;
+  return value;
+}
 
 // codec.mjs
 var import_validate_document = __toESM(require_validate_document(), 1);
@@ -2350,23 +2584,6 @@ var uuid2 = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u;
 var text = new TextDecoder("utf-8", { fatal: true });
 var utf82 = new TextEncoder();
 var field = (type2, value) => ({ type: type2, value });
-var writableAssetKeys = ["wrappingKey", "fileChecksum", "receipt", "referenceChecksum"];
-function attachmentAssetValue(upload, byteCount) {
-  if (!upload || typeof upload !== "object" || Array.isArray(upload) || !Number.isSafeInteger(byteCount) || byteCount < 0 || upload.size !== byteCount) {
-    throw new Error("The attachment upload is incomplete.");
-  }
-  const value = {};
-  for (const key of writableAssetKeys) {
-    const part = upload[key];
-    if (typeof part !== "string" || !part) throw new Error("The attachment upload is incomplete.");
-    value[key] = part;
-  }
-  value.size = byteCount;
-  return value;
-}
-function attachmentAssetField(value) {
-  return { type: "ASSETID", value };
-}
 var InvalidRichRecord = class extends Error {
 };
 function changedError(current, writeRejected = false) {

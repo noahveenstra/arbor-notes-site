@@ -1,7 +1,12 @@
+import { maxSharedAttachmentBytes } from "./cloud.mjs";
 import { attachmentCard, updateTransfer } from "./card.mjs";
 import { attachmentStaging } from "./staging.mjs";
 import { displayName, family, previewType, transferProblem, retryDelay } from "./original.mjs";
 import { readEditorDocument } from "../shared-note-document.mjs";
+
+const autoPreviewFileBytes = 4 * 1024 * 1024;
+const autoPreviewTotalBytes = 15 * 1024 * 1024;
+const autoPreviewFileCount = 16;
 
 export function bindSharedAttachments({ body, share, account, store, live, current, notice }) {
   const shelf = document.getElementById("shared-attachment-files");
@@ -17,6 +22,7 @@ export function bindSharedAttachments({ body, share, account, store, live, curre
   const pending = new Map();
   const uploads = new Set();
   let cursor, refreshing, placement, lastRemoved, removalIsLatest = false, layoutGeneration = 0, writingLocal = 0;
+  let autoPreviewBytes = 0, autoPreviewCount = 0, manualDownload = false;
   function listen(target, name, callback, capture = false) {
     target.addEventListener(name, callback, { signal, capture });
   }
@@ -104,7 +110,35 @@ export function bindSharedAttachments({ body, share, account, store, live, curre
         title.setAttribute("aria-label", "Open " + label);
         listen(title, "click", event => open(event, true));
       }
-    } else if (entry.failed) actions.append(button("Retry download", () => load(entry)));
+    } else if (row.data.size > maxSharedAttachmentBytes) {
+      const message = document.createElement("span");
+      message.textContent = "Attachment exceeds the Web download limit.";
+      actions.append(message);
+    } else if (!entry.loading) {
+      actions.append(button(entry.failed ? "Retry download" : "Download", async () => {
+        if (manualDownload || !active()) return;
+        manualDownload = true;
+        let url;
+        try {
+          await store.canOpen(row.id, row.tag);
+          const file = await store.read(row.id, signal);
+          if (!active() || entries.get(row.id) !== entry) return;
+          url = URL.createObjectURL(file.slice(0, file.size, "application/octet-stream"));
+          const download = document.createElement("a");
+          download.href = url;
+          download.download = label;
+          document.body.append(download);
+          download.click();
+          download.remove();
+        } finally {
+          if (url) {
+            // The browser takes ownership of the download after the click.
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+          }
+          manualDownload = false;
+        }
+      }));
+    }
     if (editable) actions.append(button("Remove", async () => {
       const changed = await store.setRemoved(row.id, row.tag, true);
       if (!active()) return;
@@ -116,7 +150,13 @@ export function bindSharedAttachments({ body, share, account, store, live, curre
   function drain() {
     for (const entry of entries.values()) {
       if (!active() || loading >= 3) return;
-      if (!entry.url && !entry.loading && !entry.failed) void load(entry);
+      const size = entry.row.data.size;
+      if (!entry.url && !entry.loading && !entry.failed && size <= autoPreviewFileBytes &&
+          autoPreviewBytes + size <= autoPreviewTotalBytes && autoPreviewCount < autoPreviewFileCount) {
+        autoPreviewBytes += size;
+        autoPreviewCount++;
+        void load(entry);
+      }
     }
   }
   async function load(entry) {

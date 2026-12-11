@@ -4,6 +4,8 @@ import { classifyCloudKitRequest, httpCategory, traceNetwork } from "./request-c
 const CLOUDKIT_WEB_SERVICES = "https://api.apple-cloudkit.com/database/1";
 const CLOUDKIT_API_HOST = "api.apple-cloudkit.com";
 export const CLOUDKIT_ASSET_UPLOAD_RELAY_URL = "https://arbor-icloud-asset-relay.noahveenstra.workers.dev/upload";
+const ARBOR_NOTES_ORIGIN = "https://notes.usearbor.app";
+const ASSET_GRANT_LIFETIME = 120_000;
 const CLOUDKIT_SESSION_MAX_AGE_SECONDS = 14 * 24 * 60 * 60;
 const CLOUDKIT_SESSION_STORAGE_PREFIX = "arbor.cloudkit.session.v1.";
 
@@ -147,7 +149,20 @@ export function createCloudKitAuthTransport({
         const requestInput = typeof Request !== "undefined" && input instanceof Request
           ? new Request(requestURL.toString(), input, init)
           : requestURL.toString();
-        response = await fetchImpl(requestInput, init);
+        if (init?.arborAssetAuthorization && requestURL.pathname.endsWith("/assets/upload")) {
+          const relayURL = new URL("/v2/authorize", CLOUDKIT_ASSET_UPLOAD_RELAY_URL);
+          const scope = requestURL.pathname.split("/").at(-3);
+          response = await fetchImpl(relayURL.href, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: "CloudKit " + currentToken },
+            body: JSON.stringify({ ...JSON.parse(init.body), scope }),
+            credentials: "omit",
+            redirect: "error",
+            referrerPolicy: "no-referrer",
+          });
+        } else {
+          response = await fetchImpl(requestInput, init);
+        }
       } catch {
         // A network failure does not tell us whether Apple consumed the token.
         // Keep the last token so a request that never reached Apple does not
@@ -434,7 +449,8 @@ function cloudKitError(message, payload, { operation = null, httpStatus = null }
  * replacement token is retained only by the supplied in-memory token store.
  */
 export class CloudKitEncryptedWebServices {
-  constructor({ containerIdentifier, environment, apiToken, authTokenStore, databaseScope = "private", fetchImpl = globalThis.fetch, assetUploadRelayURL = CLOUDKIT_ASSET_UPLOAD_RELAY_URL }) {
+  constructor({ containerIdentifier, environment, apiToken, authTokenStore, databaseScope = "private", fetchImpl = globalThis.fetch, assetUploadRelayURL = CLOUDKIT_ASSET_UPLOAD_RELAY_URL,
+    authorizeAssetRelay = environment === "production" && globalThis.location?.origin === ARBOR_NOTES_ORIGIN }) {
     if (!containerIdentifier || !environment || !apiToken) throw new TypeError("CloudKit configuration is incomplete.");
     if (!authTokenStore || typeof authTokenStore.getToken !== "function" || typeof authTokenStore.putToken !== "function") {
       throw new TypeError("An authentication token store is required.");
@@ -449,6 +465,8 @@ export class CloudKitEncryptedWebServices {
     this.authTokenStore = authTokenStore;
     this.fetchImpl = fetchImpl;
     this.assetUploadRelayURL = assetUploadRelayURL;
+    this.authorizeAssetRelay = authorizeAssetRelay;
+    this.assetUploadGrants = new Map();
     this.pending = Promise.resolve();
   }
 
@@ -568,7 +586,19 @@ export class CloudKitEncryptedWebServices {
   requestAssetUploads(tokens, zoneID) {
     if (!Array.isArray(tokens) || !tokens.length) throw new TypeError("Asset upload fields are required.");
     if (tokens.length > 200) throw new RangeError("CloudKit accepts at most 200 asset upload fields per request.");
-    return this.#request("assets/upload", { tokens, ...(zoneID ? { zoneID } : {}) });
+    return this.#request("assets/upload", { tokens, ...(zoneID ? { zoneID } : {}) }).then(result => {
+      if (this.authorizeAssetRelay) {
+        const now = Date.now();
+        for (const [url, grant] of this.assetUploadGrants) {
+          if (grant.expires <= now) this.assetUploadGrants.delete(url);
+        }
+        for (const row of result.tokens || []) {
+          if (typeof row?.arborUploadGrant !== "string") continue;
+          this.assetUploadGrants.set(cloudKitAssetURL(row.url).href, { value: row.arborUploadGrant, expires: now + ASSET_GRANT_LIFETIME });
+        }
+      }
+      return result;
+    });
   }
 
   async uploadAssetData(uploadURL, data) {
@@ -582,15 +612,27 @@ export class CloudKitEncryptedWebServices {
     const bytes = data instanceof Blob ? data.slice() : data;
     const uploadHost = appleUploadURL.hostname;
     const relayURL = new URL(this.assetUploadRelayURL);
+    let targetHeader = { "X-Arbor-Upload-URL": appleUploadURL.href };
+    if (this.authorizeAssetRelay) {
+      if (relayURL.origin !== new URL(CLOUDKIT_ASSET_UPLOAD_RELAY_URL).origin) throw new TypeError("Unexpected asset relay origin.");
+      const grant = this.assetUploadGrants.get(appleUploadURL.href);
+      this.assetUploadGrants.delete(appleUploadURL.href);
+      if (!grant || grant.expires <= Date.now()) throw cloudKitError("The upload authorization expired", {
+        serverErrorCode: "TRY_AGAIN_LATER"
+      }, { operation: "assets/transfer" });
+      relayURL.pathname = "/v2/upload";
+      targetHeader = { "X-Arbor-Upload-Grant": grant.value };
+    }
     if (relayURL.protocol !== "https:") throw new TypeError("The CloudKit asset upload relay must use HTTPS.");
     const request = {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
-        "X-Arbor-Upload-URL": appleUploadURL.href,
+        ...targetHeader,
       },
       body: bytes,
       credentials: "omit",
+      redirect: "error",
       referrerPolicy: "no-referrer"
     };
     let response;
@@ -687,6 +729,7 @@ export class CloudKitEncryptedWebServices {
         method: "POST",
         headers: { "Content-Type": "text/plain; charset=UTF-8" },
         body: JSON.stringify(body),
+        ...(this.authorizeAssetRelay && operation === "assets/upload" ? { arborAssetAuthorization: true } : {}),
       });
     } catch (error) {
       // The server may have consumed the one-use token even if the response

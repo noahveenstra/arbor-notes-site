@@ -1,7 +1,7 @@
 import { withCloudKitReason } from "../cloudkit-encrypted-web-services.mjs";
 import { ArborShareAccessError, collaborationZoneName, containerIdentifier } from "../cloudkit-share-reader.mjs";
 import { displayName, originalDigest } from "./original.mjs";
-import { attachmentAssetField, attachmentMetadataField, metadataField, readVerifiedOriginal, uploadOriginal, recordType, uuid } from "./cloud.mjs";
+import { attachmentAssetField, attachmentMetadataField, metadataField, readVerifiedOriginal, maxSharedAttachmentBytes, uploadOriginal, recordType, uuid } from "./cloud.mjs";
 
 // Each file is a direct child of its invitation's root. The original and its
 // encrypted presentation metadata travel together, independently of text edits.
@@ -48,7 +48,7 @@ export function sharedAttachments({ client, share, account, current, verifyAcces
   }
   async function original(row, signal) {
     if (row.data.removed || row.asset?.size !== row.data.size) throw new Error("This attachment is unavailable.");
-    const file = await readVerifiedOriginal(row, signal, check, fetchOriginal);
+    const file = await readVerifiedOriginal(row, signal, check, fetchOriginal, maxSharedAttachmentBytes);
     await authorize();
     return file;
   }

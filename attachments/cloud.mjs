@@ -3,6 +3,7 @@ import { originalDigest } from "./original.mjs";
 
 // Private Web candidate. Release verification owns the signed schema and zone
 // check. Shared notes must establish their own participant-authorized transport.
+export const maxSharedAttachmentBytes = 300 * 1024 * 1024;
 export const attachmentZone = Object.freeze({ zoneName: "ArborAttachmentOriginals-v1" });
 export const recordType = "ArborAttachmentAssetV1";
 // Production already has a plain String named metadata. That type cannot be
@@ -98,14 +99,37 @@ export function privateOriginals(client, account, note, current, fetchOriginal =
   return { read, save, confirmAvailable };
 }
 
-export async function readVerifiedOriginal({ data, asset }, signal, check, fetchOriginal = fetch) {
+export async function readVerifiedOriginal({ data, asset }, signal, check, fetchOriginal = fetch, maxBytes = Infinity) {
   check();
+  if (!Number.isSafeInteger(data.size) || data.size < 0 || data.size > maxBytes) {
+    throw new RangeError("This attachment exceeds the download size limit.");
+  }
   const response = await fetchOriginal(cloudKitAssetURL(asset.downloadURL), { signal, cache: "no-store", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer" });
-  if (!response.ok) throw new Error("The original could not be downloaded.");
-  const blob = await response.blob();
-  check();
-  if (blob.size !== data.size || await originalDigest(blob, check) !== data.digest) throw new Error("The original failed its integrity check.");
-  return new File([blob], data.name, { type: data.type });
+  if (!response.ok || !response.body) throw new Error("The original could not be downloaded.");
+  const length = response.headers.get("Content-Length");
+  if (length !== null && (!/^\d+$/u.test(length) || Number(length) > maxBytes)) {
+    void response.body.cancel().catch(() => {});
+    throw new Error("The original failed its size check.");
+  }
+  const reader = response.body.getReader();
+  const chunks = [];
+  let size = 0, complete = false;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      check();
+      if (done) { complete = true; break; }
+      size += value.byteLength;
+      if (size > data.size) throw new Error("The original failed its size check.");
+      chunks.push(value);
+    }
+  } finally {
+    if (!complete) void reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+  const file = new File(chunks, data.name, { type: data.type });
+  if (size !== data.size || await originalDigest(file, check) !== data.digest) throw new Error("The original failed its integrity check.");
+  return file;
 }
 
 // CloudKit Web Services records/modify accepts only this asset dictionary.

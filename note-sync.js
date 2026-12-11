@@ -158,6 +158,7 @@
   }
 
   return Object.freeze({
+    diffHunks: diffHunks,
     mergeText: mergeText,
     mergeDocument: mergeDocument,
     remoteEditsContained: remoteEditsContained,

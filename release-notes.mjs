@@ -1,6 +1,11 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.61";
+export const WEB_VERSION = "0.1.62";
 export const releaseNotes = [
+  {
+    version: "0.1.62", date: "2026-12-11",
+    Improved: ["Compare legacy and Flagship conflicts side by side in Settings. Review changed lines and note details, then choose which copy to move to Archive."],
+    action: "flagship-migration",
+  },
   {
     version: "0.1.61", date: "2026-12-11",
     Fixed: ["The Flagship converter recognizes copies with the same text and note ID even when formatting differs. It flags differences in text, links, code, or checklists for review."],
@@ -313,6 +318,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.62": { title: "Review legacy note conflicts side by side" },
   "0.1.61": { title: "Compare the content of legacy duplicates" },
   "0.1.60": { title: "Archive legacy duplicates after conversion" },
   "0.1.59": { title: "Convert the current version of legacy notes" },

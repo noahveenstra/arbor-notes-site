@@ -1,4 +1,4 @@
-import { continuesArchivedMigration, flagshipDigest, migrateFlagshipNote, restoreFlagshipLegacy, scanFlagshipMigration } from "./flagship-migration.mjs";
+import { continuesArchivedMigration, flagshipDigest, FlagshipMigrationError, migrateFlagshipNote, restoreFlagshipLegacy, scanFlagshipMigration } from "./flagship-migration.mjs";
 
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
 
@@ -81,7 +81,42 @@ function comparableContent(document) {
     const text = normalizeSpacing(segment.text);
     return text ? [{ ...segment, text }] : [];
   });
-  return JSON.stringify({ words, details });
+  return { words, details };
+}
+
+function reviewLines(document) {
+  if (!document) return null;
+  const lines = [];
+  function walk(blocks, indent = "", prefix = "") {
+    for (const block of blocks) {
+      if (block.type === "quote") walk(block.blocks, indent + "> ", prefix);
+      else if (block.type === "list") {
+        block.items.forEach((item, index) => {
+          const marker = block.kind === "task" ? (item.checked ? "[x] " : "[ ] ") :
+            block.kind === "ordered" ? ((block.start ?? 1) + index) + ". " : "- ";
+          walk(item.blocks, indent + "  ", marker);
+        });
+      } else if (block.type === "codeBlock") {
+        lines.push(indent + "```" + (block.language || ""), ...block.text.split("\n"), indent + "```");
+      } else if (block.type === "attachment") {
+        lines.push(indent + "Attachment: " + block.label);
+      } else {
+        let line = prefix;
+        let link = "";
+        for (const run of block.runs) {
+          const target = run.marks?.link || "";
+          if (link && target !== link) line += " ⟨" + link + "⟩";
+          line += run.marks?.code ? "`" + run.text + "`" : run.text;
+          link = target;
+        }
+        if (link) line += " ⟨" + link + "⟩";
+        lines.push(...line.split("\n").map(part => indent + part));
+      }
+      prefix = "";
+    }
+  }
+  walk(document.blocks);
+  return lines;
 }
 
 function markdownTitle(markdown, titleFromMarkdown) {
@@ -93,7 +128,7 @@ function markdownTitle(markdown, titleFromMarkdown) {
 export function createFlagshipMigrationWeb({
   accountID, ownerVerified, enabled, compatibilityVerified, demo = false,
   current, isOnline, withLock, listLegacyRecords, readLegacyRecord, readLegacyBody,
-  archiveLegacy, restoreLegacy, hasPendingDraft, hasRichDraft, titleFromMarkdown,
+  archiveLegacy, restoreLegacy, archiveRich, hasPendingDraft, hasRichDraft, titleFromMarkdown,
   richStore, listRichNotes, receipts
 }) {
   if (!accountID || typeof current !== "function" || typeof isOnline !== "function" ||
@@ -165,7 +200,7 @@ export function createFlagshipMigrationWeb({
       if (convertedBody) {
         const document = decodeDocument(convertedBody);
         title = richTitle(richSourceText(document).body);
-        comparableDigest = await flagshipDigest(comparableContent(document));
+        comparableDigest = await flagshipDigest(JSON.stringify(comparableContent(document)));
       }
     }
     const folder = noteFolder(path);
@@ -190,7 +225,7 @@ export function createFlagshipMigrationWeb({
     };
   }
 
-  async function richSnapshot(entry) {
+  async function richSnapshot(entry, review = false) {
     const noteName = typeof entry === "string" ? entry : entry?.recordName;
     if (typeof noteName !== "string" || !noteName.startsWith("rich-note-")) return null;
     const id = noteName.slice("rich-note-".length).toLowerCase();
@@ -206,14 +241,14 @@ export function createFlagshipMigrationWeb({
         deleted: false, bodyAvailable: false, bodySupported: false, attachmentsVerified: false,
         hasPendingDraft: summary?.filingEligible === false, ancestryKnown: true };
     }
-    let text = "", attachmentRefs = [], comparableDigest = "";
+    let text = "", attachmentRefs = [], comparableDigest = "", document;
     try {
       const { decodeDocument, richSourceText } = await loadCodec();
-      const document = decodeDocument(note.body);
+      document = decodeDocument(note.body);
       const view = richSourceText(document);
       text = view.body;
       attachmentRefs = view.attachments || [];
-      comparableDigest = await flagshipDigest(comparableContent(document));
+      comparableDigest = await flagshipDigest(JSON.stringify(comparableContent(document)));
     } catch (_) {
       return { recordName: noteName, recordType: "ArborNote", logicalID: id, noteUUID: id,
         title: summary?.title || "Untitled", revision: note.revision, shared: note.shared,
@@ -236,8 +271,79 @@ export function createFlagshipMigrationWeb({
       placementDigest: folder ? await flagshipDigest(folder) : await flagshipDigest(""),
       archived: Boolean(note.archived), archivedAt: timestamp(note.archivedAt), shared: note.shared,
       deleted: false, bodyAvailable: true, bodySupported: true, attachmentsVerified: attachmentRefs.length === 0,
-      hasPendingDraft: summary?.filingEligible === false, ancestryKnown: true
+      hasPendingDraft: summary?.filingEligible === false, ancestryKnown: true,
+      ...(review ? { document, createdAt, modifiedAt, folder, starred: note.starred === true, attachmentValues } : {})
     };
+  }
+
+  function reviewable(source, destination, row) {
+    return source?.shared === false && source.bodyAvailable && !source.deleted &&
+      source.logicalID === row.source.logicalID && source.recordName === row.source.recordName &&
+      destination?.shared === false && destination.bodyAvailable && !destination.deleted &&
+      destination.logicalID === source.logicalID && destination.recordName === row.destination.recordName;
+  }
+
+  async function readPair(row) {
+    check();
+    if (row?.reasonCode !== "FLAGSHIP_COPY_MISMATCH" || !uuidPattern.test(row.source?.logicalID || "") ||
+        row.destination?.recordName !== "rich-note-" + row.source.logicalID) {
+      throw new FlagshipMigrationError("NEEDS_REVIEW", "This conflict does not have two copies to compare.");
+    }
+    const [source, destination] = await Promise.all([
+      readSource(row.source.recordName), richSnapshot(row.destination.recordName, true)
+    ]);
+    check();
+    if (!reviewable(source, destination, row)) {
+      throw new FlagshipMigrationError("REVIEW_UNAVAILABLE", "Both private copies must be readable to compare them.");
+    }
+    return { source, destination };
+  }
+
+  async function compare(row) {
+    const { source, destination } = await readPair(row);
+    const { decodeDocument } = await loadCodec();
+    check();
+    const decoder = new TextDecoder();
+    const original = decoder.decode(source.bodyBytes);
+    const summarize = note => ({ title: note.title, folder: note.folder, createdAt: note.createdAt,
+      modifiedAt: note.modifiedAt, starred: note.starred, archived: note.archived, revision: note.revision,
+      bodyDigest: note.bodyDigest, attachmentsDigest: note.attachmentsDigest });
+    return {
+      row, source: summarize(source), destination: summarize(destination), original,
+      legacyLines: reviewLines(source.convertedBody && decodeDocument(source.convertedBody)) || original.split(/\r\n?|\n/u),
+      flagshipLines: reviewLines(destination.document),
+      flagshipDocument: destination.document,
+      legacyFiles: Object.keys(source.rawRecord.fields || {}).filter(name => /attachment|file/iu.test(name) && value(source.rawRecord, name) != null),
+      flagshipFiles: destination.attachmentValues.map(file => file.label || "Unnamed attachment"),
+      canArchive: !source.archived && !destination.archived && !source.hasPendingDraft &&
+        !hasRichDraft?.(source.logicalID) && Boolean(source.revision && destination.revision)
+    };
+  }
+
+  async function archiveReviewed(review, side) {
+    if (!review?.canArchive || !["legacy", "flagship"].includes(side)) throw new FlagshipMigrationError("NEEDS_REVIEW", "Review both active copies first.");
+    const { row } = review;
+    return withLock("arbor.flagship-migration.v1\u001f" + accountID + "\u001f" + row.source.recordName, async () => {
+      const { source, destination } = await readPair(row);
+      const unchanged = (latest, previous) => latest.revision === previous.revision && latest.bodyDigest === previous.bodyDigest &&
+        latest.attachmentsDigest === previous.attachmentsDigest && !latest.archived;
+      const ready = () => current() && isOnline() && !hasPendingDraft?.(source.recordName) && !hasRichDraft?.(source.logicalID);
+      if (!ready() || !unchanged(source, review.source) || !unchanged(destination, review.destination)) {
+        throw new FlagshipMigrationError("REVIEW_CHANGED", "A copy changed. Compare the latest versions before archiving.");
+      }
+      const now = Date.now();
+      if (side === "legacy") {
+        if (!ready()) throw new FlagshipMigrationError("REVIEW_CHANGED", "The reviewed versions are no longer current.");
+        await archiveLegacy(source.recordName, source.revision, null, now, ready);
+      } else {
+        const validate = async () => unchanged(await readSource(source.recordName), review.source) && ready();
+        const saved = archiveRich
+          ? await archiveRich(source.logicalID, destination.revision, now, ready, validate)
+          : await richStore.setArchived(source.logicalID, destination.revision, true, now, ready, validate);
+        if (!saved?.archived) throw new FlagshipMigrationError("REVIEW_CHANGED", "iCloud did not confirm the archive.");
+      }
+      check();
+    });
   }
 
   async function scan() {
@@ -324,6 +430,8 @@ export function createFlagshipMigrationWeb({
   };
   return {
     scan,
+    compare,
+    archiveReviewed,
     migrate(candidate) { return migrateFlagshipNote(candidate, deps); },
     recover(candidate, options) { return restoreFlagshipLegacy(candidate, deps, options); }
   };

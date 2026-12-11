@@ -19409,6 +19409,7 @@
     }
     if (!visible && tab?.getAttribute("aria-selected") === "true") $("settings-tab-general")?.click();
     if (!ready) {
+      flagshipMigrationController?.clearReview();
       flagshipMigrationAdapter = null;
       flagshipMigrationBindingKey = "";
     }
@@ -19433,7 +19434,7 @@
     return (response.records || []).find(record => record.recordName === recordName) || null;
   }
 
-  async function changeFlagshipLegacyArchive(recordName, expectedRevision, _marker, archivedAt) {
+  async function changeFlagshipLegacyArchive(recordName, expectedRevision, _marker, archivedAt, canWrite = () => true) {
     const context = captureNoteMetadataContext();
     if (!noteMetadataContextCurrent(context) || state.nativeSchema || !flagshipMigrationAccountReady()) {
       throw Object.assign(new Error("The signed-in account cannot archive this legacy note."), { code: "ACCOUNT_CHANGED" });
@@ -19443,7 +19444,7 @@
     }
     const record = await fetchFlagshipLegacyRecord(recordName, context);
     if (!record || record.recordType !== "ArborNote" || record.recordChangeTag !== expectedRevision || record.share || record.parent || record.shareInfo ||
-        noteMetadata.isPermanentlyDeletedNote(record)) {
+        noteMetadata.isPermanentlyDeletedNote(record) || !canWrite()) {
       throw Object.assign(new Error("The legacy note changed after the scan."), { code: "SOURCE_CHANGED" });
     }
     const changes = noteMetadata.noteArchiveChanges("ArborNote", String(fieldValue(record, "relativePath") || "Untitled.md"), archivedAt);
@@ -19531,6 +19532,8 @@
       },
       archiveLegacy: changeFlagshipLegacyArchive,
       restoreLegacy: (recordName, revision) => changeFlagshipLegacyArchive(recordName, revision, null, null),
+      archiveRich: (id, revision, archivedAt, allowed, validate) =>
+        library.withFilingHandle(id, handle => handle.setArchived({ revision, archived: true, archivedAt, allowed, validate })),
       hasPendingDraft: name => Boolean(noteEditInProgress(name) || state.noteSaveFlights.has(name) || pendingEditFor(name) ||
         state.recoveredEditNames.has(name) || state.pendingNewNoteRecords.has(name) ||
         name === state.selectedRecordName && (state.dirty || state.saveFlightCount > 0)),
@@ -19557,6 +19560,8 @@
       sessionKey: bindingKey,
       scan: (...args) => flagshipMigrationAdapter?.scan(...args),
       migrate: (...args) => flagshipMigrationAdapter?.migrate(...args),
+      compare: (...args) => adapter.compare(...args),
+      archiveReviewed: (...args) => adapter.archiveReviewed(...args),
       recover: (...args) => flagshipMigrationAdapter?.recover(...args),
       async onRefresh() {
         if (!current()) return;

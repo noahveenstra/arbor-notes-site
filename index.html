@@ -35,7 +35,7 @@
   <link rel="stylesheet" href="./styles.css?v=arb-276-formatting">
   <link rel="stylesheet" href="./ui.css?v=arbor-0.1.33">
   <link rel="stylesheet" href="./arbor-view.css">
-  <link rel="stylesheet" href="./settings.css?v=arb-488-diagnostics">
+  <link rel="stylesheet" href="./settings.css?v=arb-488-review">
   <link rel="stylesheet" href="./pwa.css?v=reliable-update-banner">
   <link rel="stylesheet" href="./shortcuts.css?v=arb-305-recall-toolbar">
   <link rel="stylesheet" href="./desktop-workspace.css?v=desktop-shell-0.1.57">
@@ -55,7 +55,7 @@
   <script src="./note-revisions.js?v=arb-display-name-20261125-a" defer></script>
   <script src="./cloudkit-fields.js?v=arb-22-logic-1" data-required-global="ArborCloudKitFields" defer></script>
   <script src="./search-logic.js?v=arb-related-margin-20261125-a" data-required-global="ArborSearchLogic" defer></script>
-  <script src="./note-sync.js?v=arb-287-newest-edit" data-required-global="ArborNoteSync" defer></script>
+  <script src="./note-sync.js?v=arb-488-review" data-required-global="ArborNoteSync" defer></script>
   <script src="./launch-library.js?v=arb-14-edit-journal" data-required-global="ArborLaunchLibrary" defer></script>
   <script src="./auto-filing-preference.js" data-required-global="ArborAutoFilingPreference" defer></script>
   <script src="./app-bootstrap.js?v=auto-filing-capture-20261207" defer></script>
@@ -1218,6 +1218,24 @@
       <div class="settings-actions">
         <button type="button" id="flagship-migration-confirm-cancel">Cancel</button>
         <button type="button" class="settings-primary-action" id="flagship-migration-confirm-continue">Continue</button>
+      </div>
+    </div>
+  </dialog>
+  <dialog class="shortcut-sheet flagship-comparison" id="flagship-comparison" aria-labelledby="flagship-comparison-title">
+    <div class="shortcut-sheet-card">
+      <header class="shortcut-sheet-header">
+        <h2 id="flagship-comparison-title">Compare copies</h2>
+        <button type="button" id="flagship-comparison-close" aria-label="Close comparison" autofocus>×</button>
+      </header>
+      <p id="flagship-comparison-status" role="status"></p>
+      <div id="flagship-comparison-content" class="flagship-comparison-content"></div>
+      <div class="settings-actions" id="flagship-comparison-actions" hidden>
+        <button type="button" data-archive-copy="legacy">Archive Legacy…</button>
+        <button type="button" data-archive-copy="flagship">Archive Flagship…</button>
+      </div>
+      <div class="settings-actions" id="flagship-comparison-confirm" hidden>
+        <button type="button" id="flagship-comparison-cancel">Cancel</button>
+        <button type="button" class="settings-primary-action" id="flagship-comparison-archive">Archive copy</button>
       </div>
     </div>
   </dialog>

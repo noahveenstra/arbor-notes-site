@@ -65,7 +65,85 @@ function diagnosticText(row) {
   return details ? "Legacy note could not be verified. " + details + "." : "";
 }
 
-export function bindFlagshipMigrationSettings({ root, scan, migrate, recover, onRefresh, sessionKey = "" }) {
+function element(tag, text) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function renderComparison(root, review) {
+  root.replaceChildren();
+  function table(title, labels) {
+    root.append(element("h3", title));
+    const table = element("table");
+    table.setAttribute("aria-label", title);
+    const header = table.createTHead().insertRow();
+    for (const label of labels) {
+      const heading = element("th", label);
+      heading.scope = "col";
+      if (label === "Field") heading.className = "flagship-comparison-field";
+      header.append(heading);
+    }
+    root.append(table);
+    return table.createTBody();
+  }
+  const left = review.legacyLines, right = review.flagshipLines;
+  const hunks = globalThis.ArborNoteSync?.diffHunks(left, right);
+  const content = table("Content differences", ["Legacy", "Flagship"]);
+  function pair(body, a, b) {
+    const row = body.insertRow();
+    row.dataset.changed = "";
+    row.insertCell().append(element("pre", a));
+    row.insertCell().append(element("pre", b));
+  }
+  if (!hunks) pair(content, left.join("\n"), right.join("\n"));
+  else if (!hunks.length) {
+    const row = content.insertRow();
+    const cell = row.insertCell();
+    cell.colSpan = 2;
+    cell.textContent = "No differences in this text comparison. Expand the full copies to inspect the source and rich formatting.";
+  } else {
+    let offset = 0;
+    for (const hunk of hunks) {
+      const label = content.insertRow().insertCell();
+      label.colSpan = 2;
+      label.textContent = "Legacy line " + (hunk.start + 1) + " · Flagship line " + (hunk.start + offset + 1);
+      pair(content, left.slice(hunk.start, hunk.end).join("\n"), hunk.lines.join("\n"));
+      offset += hunk.lines.length - (hunk.end - hunk.start);
+    }
+  }
+  const date = value => value == null ? "Unavailable" : new Date(value).toISOString();
+  const fields = [
+    ["Title", "title", String], ["Folder", "folder", value => value || "All Notes"],
+    ["Created (UTC)", "createdAt", date], ["Last edited (UTC)", "modifiedAt", date],
+    ["Starred", "starred", value => value ? "Yes" : "No"],
+    ["Location", "archived", value => value ? "Archive" : "Active library"]
+  ];
+  const metadata = table("Note details", ["Field", "Legacy", "Flagship"]);
+  function detail(label, a, b, changed) {
+    const row = metadata.insertRow();
+    if (changed) row.dataset.changed = "";
+    const heading = element("th", label);
+    heading.scope = "row";
+    row.append(heading);
+    row.insertCell().textContent = a;
+    row.insertCell().textContent = b;
+  }
+  for (const [label, key, format] of fields) {
+    detail(label, format(review.source[key]), format(review.destination[key]), review.source[key] !== review.destination[key]);
+  }
+  detail("Attachment references", review.legacyFiles.join(", ") || "None listed",
+    review.flagshipFiles.join(", ") || "None listed", review.source.attachmentsDigest !== review.destination.attachmentsDigest);
+  const full = element("details");
+  full.append(element("summary", "Full copies"), element("h3", "Legacy Markdown"), element("pre", review.original),
+    element("h3", "Flagship text"), element("pre", right.join("\n")));
+  const raw = element("details");
+  raw.append(element("summary", "Flagship source and formatting"), element("pre", JSON.stringify(review.flagshipDocument, null, 2)));
+  full.append(raw);
+  root.append(full);
+}
+
+export function bindFlagshipMigrationSettings({ root, scan, migrate, recover, compare, archiveReviewed, onRefresh, sessionKey = "" }) {
   if (!root) throw new TypeError("A Settings Library panel is required.");
   const previousBinding = bound.get(root);
   if (previousBinding?.sessionKey === sessionKey) return previousBinding.controller;
@@ -82,6 +160,12 @@ export function bindFlagshipMigrationSettings({ root, scan, migrate, recover, on
   const dialogCopy = document.getElementById("flagship-migration-confirm-copy");
   const dialogContinue = document.getElementById("flagship-migration-confirm-continue");
   const dialogCancel = document.getElementById("flagship-migration-confirm-cancel");
+  const reviewDialog = document.getElementById("flagship-comparison");
+  const reviewContent = document.getElementById("flagship-comparison-content");
+  const reviewStatus = document.getElementById("flagship-comparison-status");
+  const reviewActions = document.getElementById("flagship-comparison-actions");
+  const reviewConfirm = document.getElementById("flagship-comparison-confirm");
+  const reviewArchive = document.getElementById("flagship-comparison-archive");
   if (![startButton, pauseButton, status, results, dialog, dialogTitle, dialogCopy, dialogContinue, dialogCancel].every(Boolean)) {
     throw new Error("The Settings Library controls are incomplete.");
   }
@@ -90,6 +174,98 @@ export function bindFlagshipMigrationSettings({ root, scan, migrate, recover, on
   let running = false;
   let paused = false;
   let recoveryCandidate = null;
+  let currentReview = null;
+  let reviewRequest = 0;
+  let sideToArchive = "";
+  let archiveInFlight = false;
+
+  function clearReview() {
+    ++reviewRequest;
+    currentReview = null;
+    sideToArchive = "";
+    reviewContent?.replaceChildren();
+    if (reviewStatus) reviewStatus.textContent = "";
+    if (reviewDialog?.open) reviewDialog.close();
+  }
+
+  async function openReview(row) {
+    if (running || archiveInFlight) return;
+    const request = ++reviewRequest;
+    currentReview = null;
+    reviewContent.replaceChildren();
+    reviewActions.hidden = true;
+    reviewConfirm.hidden = true;
+    document.getElementById("flagship-comparison-title").textContent = "Compare copies · " + labelFor(row);
+    reviewStatus.textContent = "Reading both saved copies…";
+    reviewDialog.showModal();
+    try {
+      const review = await compare(row);
+      if (events.signal.aborted || request !== reviewRequest || !reviewDialog.open) return;
+      renderComparison(reviewContent, review);
+      currentReview = review;
+      reviewActions.hidden = !review.canArchive || !archiveReviewed;
+      reviewStatus.textContent = review.canArchive ? "" : "Both copies must be active and synced before you can archive one here.";
+    } catch (error) {
+      if (request === reviewRequest && reviewDialog.open) reviewStatus.textContent = reviewError(error);
+    }
+  }
+
+  function reviewError(error) {
+    if (error?.code === "REVIEW_CHANGED" || error?.code === "SERVER_RECORD_CHANGED") return "A copy changed. Close and reopen the comparison before archiving.";
+    if (error?.code === "REVIEW_UNAVAILABLE") return "Arbor couldn’t read both private copies.";
+    return safeMessage(error);
+  }
+
+  if (reviewDialog && compare) {
+    events.signal.addEventListener("abort", clearReview, { once: true });
+    listen(reviewDialog, "close", () => {
+      if (!reviewDialog.open) clearReview();
+    });
+    listen(reviewDialog, "cancel", event => { if (archiveInFlight) event.preventDefault(); });
+    listen(document.getElementById("flagship-comparison-close"), "click", () => { if (!archiveInFlight) clearReview(); });
+    listen(reviewActions, "click", event => {
+      const choice = event.target.closest("button[data-archive-copy]")?.dataset.archiveCopy;
+      if (!currentReview?.canArchive || !choice) return;
+      sideToArchive = choice;
+      const name = choice === "legacy" ? "Legacy" : "Flagship";
+      reviewStatus.textContent = "Move the " + name + " copy to Archive? The other copy stays in your library.";
+      reviewArchive.textContent = "Archive " + name;
+      reviewActions.hidden = true;
+      reviewConfirm.hidden = false;
+      document.getElementById("flagship-comparison-cancel").focus();
+    });
+    listen(document.getElementById("flagship-comparison-cancel"), "click", () => {
+      if (archiveInFlight) return;
+      sideToArchive = "";
+      reviewConfirm.hidden = true;
+      reviewActions.hidden = false;
+      reviewStatus.textContent = "";
+      reviewActions.querySelector("button")?.focus();
+    });
+    listen(reviewArchive, "click", async () => {
+      if (archiveInFlight || !currentReview || !sideToArchive || !archiveReviewed) return;
+      const review = currentReview, side = sideToArchive;
+      archiveInFlight = true;
+      reviewArchive.disabled = true;
+      reviewStatus.textContent = "Moving the selected copy to Archive…";
+      try {
+        await archiveReviewed(review, side);
+        if (events.signal.aborted) return;
+        clearReview();
+        render({ ...latest, conflicts: latest.conflicts.filter(row => row !== review.row) });
+        status.textContent = (side === "legacy" ? "Legacy" : "Flagship") + " copy moved to Archive.";
+        await refreshLibrary();
+      } catch (error) {
+        if (!events.signal.aborted && reviewDialog.open) {
+          reviewConfirm.hidden = true;
+          reviewStatus.textContent = reviewError(error);
+        }
+      } finally {
+        archiveInFlight = false;
+        reviewArchive.disabled = false;
+      }
+    });
+  }
 
   function setRunning(value) {
     running = value;
@@ -133,6 +309,15 @@ export function bindFlagshipMigrationSettings({ root, scan, migrate, recover, on
             copy.append(diagnostic);
           }
           item.append(copy);
+          if (key === "conflicts" && row.reasonCode === "FLAGSHIP_COPY_MISMATCH" && row.destination?.shared === false &&
+              reviewDialog && compare) {
+            const action = element("button", "Compare copies");
+            action.type = "button";
+            action.className = "settings-row-action";
+            action.setAttribute("aria-label", "Compare copies of " + labelFor(row));
+            listen(action, "click", () => { void openReview(row); });
+            item.append(action);
+          }
           if (key === "conflicts" && row.receipt?.phase === "complete" && row.source.archived && recover) {
             const action = document.createElement("button");
             action.type = "button";
@@ -245,7 +430,7 @@ export function bindFlagshipMigrationSettings({ root, scan, migrate, recover, on
 
   startButton.disabled = false;
   pauseButton.hidden = true;
-  const controller = { run: runAll };
+  const controller = { run: runAll, clearReview };
   bound.set(root, { controller, events, sessionKey });
   return controller;
 }

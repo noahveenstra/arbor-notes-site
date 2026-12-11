@@ -216,6 +216,19 @@ body.settings-open { overflow: hidden; }
 .flagship-migration-confirm .shortcut-sheet-card { display: grid; gap: var(--space-3); }
 .flagship-migration-confirm .shortcut-sheet-header { border: 0; padding: 0; }
 .flagship-migration-confirm .settings-actions { justify-content: flex-end; }
+dialog.flagship-comparison { width: min(960px, calc(100vw - 32px)); color: var(--label); }
+.flagship-comparison .shortcut-sheet-card { font-family: var(--font-sans); background: var(--surface-elevated); border-color: var(--separator); gap: var(--space-2); }
+.flagship-comparison-content { min-height: 0; overflow: auto; }
+.flagship-comparison h3, .flagship-comparison p { margin: 0; }
+.flagship-comparison table { width: 100%; table-layout: fixed; border-collapse: collapse; margin-block-end: var(--space-3); }
+.flagship-comparison th, .flagship-comparison td { padding: var(--space-2); text-align: start; vertical-align: top; overflow-wrap: anywhere; border-bottom: 1px solid var(--separator); }
+.flagship-comparison .flagship-comparison-field { width: 24%; }
+.flagship-comparison pre { margin: 0; font: inherit; white-space: pre-wrap; tab-size: 4; }
+.flagship-comparison tr[data-changed] td { background: var(--fill-secondary, rgba(127,127,127,.12)); }
+.flagship-comparison details { margin-block: var(--space-3); }
+.flagship-comparison details pre { overflow: auto; max-height: 16rem; padding: var(--space-2); }
+.flagship-comparison [role="status"] { color: var(--secondary-label); }
+.flagship-comparison .settings-actions { flex-wrap: wrap; justify-content: flex-end; }
 
 .settings-group > h3 {
   margin: 0 0 var(--space-2);

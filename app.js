@@ -19466,7 +19466,8 @@
         fieldValue(saved, "contentFingerprint") !== fieldValue(record, "contentFingerprint")) {
       throw Object.assign(new Error("iCloud did not independently confirm the legacy archive state."), { code: "SOURCE_CHANGED" });
     }
-    state.records.set(recordName, saved);
+    applyLibraryRecord(saved);
+    if (state.selectedRecordName === recordName && !noteEditInProgress(recordName)) state.selectedRecord = saved;
     return saved;
   }
 
@@ -19514,7 +19515,14 @@
       },
       async readLegacyRecord(name) {
         const context = migrationContext();
-        return fetchFlagshipLegacyRecord(name, context);
+        const record = await fetchFlagshipLegacyRecord(name, context);
+        const cached = state.records.get(name);
+        if (current() && record?.recordType === "ArborNote" && isArchived(record) &&
+            cached && !isArchived(cached) && !noteEditInProgress(name)) {
+          applyLibraryRecord(record);
+          if (state.selectedRecordName === name) state.selectedRecord = record;
+        }
+        return record;
       },
       async readLegacyBody(record) {
         if (fieldValue(record, "bodyStorageRaw") === "asset") return loadAssetBody(record);
@@ -19526,6 +19534,7 @@
       hasPendingDraft: name => Boolean(noteEditInProgress(name) || state.noteSaveFlights.has(name) || pendingEditFor(name) ||
         state.recoveredEditNames.has(name) || state.pendingNewNoteRecords.has(name) ||
         name === state.selectedRecordName && (state.dirty || state.saveFlightCount > 0)),
+      hasRichDraft: id => library.notes.get("rich-note-" + id)?.filingEligible === false,
       titleFromMarkdown: body => splitDocument(body).title,
       richStore,
       async listRichNotes() {
@@ -19549,7 +19558,22 @@
       scan: (...args) => flagshipMigrationAdapter?.scan(...args),
       migrate: (...args) => flagshipMigrationAdapter?.migrate(...args),
       recover: (...args) => flagshipMigrationAdapter?.recover(...args),
-      onRefresh: () => requestNotePoll("flagship-migration", session),
+      async onRefresh() {
+        if (!current()) return;
+        syncDerivedCollections();
+        state.skipNextListTransition = true;
+        renderAll();
+        scheduleLibraryCacheWrite();
+        try {
+          await library.discover(true, current);
+          if (current()) renderAll();
+        } finally {
+          if (current()) {
+            state.syncLead?.publishInvalidate(["library"]);
+            requestNotePoll("flagship-migration", session);
+          }
+        }
+      },
     });
     return flagshipMigrationController;
   }

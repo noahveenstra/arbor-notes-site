@@ -73,16 +73,31 @@ function sameContentAndMetadata(left, right) {
     left.attachmentsDigest === right.attachmentsDigest && left.placementDigest === right.placementDigest);
 }
 
-function sameExistingCounterpart(source, destination) {
-  return Boolean(source?.conversionVerified === true && /^[a-f0-9]{64}$/iu.test(source.convertedBodyDigest || "") &&
-    destination && identityOf(source) === identityOf(destination) &&
-    source.convertedBodyDigest === destination.bodyDigest && source.metadataDigest === destination.metadataDigest &&
-    source.attachmentsDigest === destination.attachmentsDigest && source.placementDigest === destination.placementDigest &&
-    source.archived === Boolean(destination.archived));
+function activeCounterpart(source, destination) {
+  // The original remains available in Archive. A later folder move, star
+  // change, or timestamp change on the active copy should not block cleanup.
+  return Boolean(source && hasCurrentEvidence(destination) && !destination.archived &&
+    destination.shared === false && !destination.deleted && !destination.hasPendingDraft &&
+    destination.recordName === "rich-note-" + identityOf(source) &&
+    identityOf(source) === identityOf(destination) &&
+    source.conversionVerified === true && /^[a-f0-9]{64}$/iu.test(source.convertedBodyDigest || "") &&
+    source.convertedBodyDigest === destination.bodyDigest && source.attachmentsDigest === destination.attachmentsDigest);
+}
+
+function completedArchiveRepair(receipt, source, destination) {
+  return Boolean(receipt?.format === RECEIPT_FORMAT && receipt.phase === "complete" &&
+    receipt.source?.archived === true && !source?.archived &&
+    receipt.source.recordName === source?.recordName && receipt.source.recordType === source?.recordType &&
+    sameContentAndMetadata(receipt.source, source) &&
+    destination && !destination.archived && !destination.deleted && destination.shared === false &&
+    !destination.hasPendingDraft && receipt.destination?.archived === false &&
+    receipt.destination.recordName === destination.recordName &&
+    destination.recordName === "rich-note-" + identityOf(source) &&
+    identityOf(receipt.destination) === identityOf(destination));
 }
 
 function sameReceipt(receipt, source, destination) {
-  return Boolean(receipt && receipt.format === RECEIPT_FORMAT && receipt.phase === "complete" &&
+  return Boolean(receipt && source && destination && receipt.format === RECEIPT_FORMAT && receipt.phase === "complete" &&
     receipt.source?.recordName === source.recordName && receipt.source?.recordType === source.recordType &&
     receipt.source?.logicalID === identityOf(source) && receipt.source?.revision === source.revision &&
     receipt.source?.bodyDigest === source.bodyDigest && receipt.source?.metadataDigest === source.metadataDigest &&
@@ -139,6 +154,9 @@ function counterpartDifferences(source, destination) {
   if (source.attachmentsDigest !== destination.attachmentsDigest) details.push("ATTACHMENTS_MISMATCH");
   if (source.placementDigest !== destination.placementDigest) details.push("FOLDER_MISMATCH");
   if (source.archived !== destination.archived) details.push("ARCHIVE_STATE_MISMATCH");
+  if (destination.shared !== false || destination.deleted) details.push("FLAGSHIP_NOT_PRIVATE");
+  if (destination.hasPendingDraft) details.push("FLAGSHIP_PENDING_DRAFT");
+  if (!details.length) details.push("RECEIPT_MISMATCH");
   return details;
 }
 
@@ -199,8 +217,8 @@ export function scanFlagshipMigration({ legacy = [], flagship = [], receipts = [
         result.conflicts.push({ source, destination, reasonCode: "FLAGSHIP_COPY_UNVERIFIABLE", details: missingEvidence(destination) });
       } else if (sameReceipt(receipt, source, destination)) {
         result.complete.push({ source, destination, receipt });
-      } else if (sameExistingCounterpart(raw, matches[0])) {
-        result.verified.push({ status: "verified", source, destination, receipt: null });
+      } else if (receipt ? completedArchiveRepair(receipt, source, destination) : activeCounterpart(source, destination)) {
+        result.verified.push({ status: receipt ? "repair-archive" : "verified", logicalID: id, source, destination });
       } else {
         result.conflicts.push({ source, destination, receipt: receipt || null, reasonCode: "FLAGSHIP_COPY_MISMATCH",
           details: counterpartDifferences(source, destination) });
@@ -356,15 +374,16 @@ function resumableCandidate(raw, source, receipt, matches) {
     ? { status: "resume", source, logicalID: source.logicalID, receipt } : null;
   if (!hasCurrentEvidence(destination) || destination.recordName !== "rich-note-" + source.logicalID ||
       identityOf(destination) !== source.logicalID || destination.shared !== false || destination.deleted ||
-      destination.bodyDigest !== source.convertedBodyDigest || destination.metadataDigest !== source.metadataDigest ||
-      destination.attachmentsDigest !== source.attachmentsDigest || destination.placementDigest !== source.placementDigest) return null;
+      (destination.archived ? destination.bodyDigest !== source.convertedBodyDigest || destination.metadataDigest !== source.metadataDigest ||
+        destination.attachmentsDigest !== source.attachmentsDigest || destination.placementDigest !== source.placementDigest
+        : !activeCounterpart(source, destination))) return null;
   if (receipt.destination && (receipt.destination.recordName !== destination.recordName ||
       receipt.destination.logicalID !== source.logicalID || receipt.destination.bodyDigest !== destination.bodyDigest ||
       receipt.destination.metadataDigest !== destination.metadataDigest ||
       receipt.destination.attachmentsDigest !== destination.attachmentsDigest ||
       receipt.destination.placementDigest !== destination.placementDigest)) return null;
   const activatedAfterSourceArchive = receipt.phase === "source-archived" && !originallyArchived && !destination.archived;
-  if (!destination.archived && !activatedAfterSourceArchive) return null;
+  if (!destination.archived && !activatedAfterSourceArchive && (originallyArchived || receipt.destination?.archived)) return null;
   if (receipt.destination && destination.revision !== receipt.destination.revision && !activatedAfterSourceArchive) return null;
   return { status: "resume", source, logicalID: source.logicalID, receipt };
 }
@@ -372,7 +391,7 @@ function resumableCandidate(raw, source, receipt, matches) {
 /** Copy, independently read back, conditionally archive, and verify one note. */
 export async function migrateFlagshipNote(candidate, deps) {
   checkGate(deps);
-  if (!candidate?.source || !["eligible", "verified", "resume"].includes(candidate.status) || !deps.accountID ||
+  if (!candidate?.source || !["eligible", "verified", "resume", "repair-archive"].includes(candidate.status) || !deps.accountID ||
       typeof deps.withLock !== "function" || !deps.sources?.read || !deps.sources?.archive ||
       !deps.flagship?.read || !deps.flagship?.create || !deps.flagship?.setArchived ||
       !deps.convert || !deps.checkpoints?.read || !deps.checkpoints?.write) {
@@ -384,14 +403,13 @@ export async function migrateFlagshipNote(candidate, deps) {
     throw new FlagshipMigrationError("NEEDS_REVIEW", "The scan evidence is incomplete. Run a new read-only scan.");
   }
   if (candidate.status === "verified" && (!candidate.destination ||
-      !sameExistingCounterpart(expected, candidate.destination))) {
+      !activeCounterpart(expected, candidate.destination))) {
     throw new FlagshipMigrationError("NEEDS_REVIEW", "The existing counterpart no longer matches the verified scan.");
   }
   const sourceKey = expected.recordName;
   return deps.withLock("arbor.flagship-migration.v1\u001f" + deps.accountID + "\u001f" + sourceKey, async () => {
     checkGate(deps);
     let prior = await deps.checkpoints.read(deps.accountID, sourceKey);
-    const hadPriorCheckpoint = Boolean(prior);
     checkGate(deps);
     let source = await deps.sources.read(sourceKey);
     checkGate(deps);
@@ -404,8 +422,25 @@ export async function migrateFlagshipNote(candidate, deps) {
       ]);
       checkGate(deps);
       if (sameReceipt(prior, latestSource, latestDestination)) return { status: "complete", reused: true, copiesCreated: 0, archiveWrites: 0 };
+      if (candidate.status === "repair-archive" && sourceMatchesExpected(expected, latestSource) &&
+          latestDestination?.revision === candidate.destination?.revision && hasCurrentEvidence(latestDestination) &&
+          completedArchiveRepair(prior, latestSource, latestDestination)) {
+        const archiveAt = Date.now();
+        let writeError;
+        try { await deps.sources.archive(sourceKey, latestSource.revision, prior.marker, archiveAt); }
+        catch (error) { writeError = error; }
+        checkGate(deps);
+        const saved = await deps.sources.read(sourceKey);
+        checkGate(deps);
+        if (saved?.archived && saved.archivedAt === archiveAt && sameContentAndMetadata(latestSource, saved)) {
+          return { status: "complete", reused: true, copiesCreated: 0, archiveWrites: 1 };
+        }
+        if (writeError) throw writeError;
+        throw new FlagshipMigrationError("SOURCE_CHANGED", "iCloud did not confirm the legacy archive.");
+      }
       throw new FlagshipMigrationError("NEEDS_REVIEW", "A completed migration changed later. Both versions remain available for review.");
     }
+    if (candidate.status === "repair-archive") throw new FlagshipMigrationError("NEEDS_REVIEW", "The completed migration receipt could not be verified.");
     if (prior && (prior.source?.recordName !== sourceKey || prior.source?.recordType !== expected.recordType ||
         prior.source?.logicalID !== expected.logicalID || prior.source?.bodyDigest !== expected.bodyDigest ||
         prior.source?.metadataDigest !== expected.metadataDigest || prior.source?.attachmentsDigest !== expected.attachmentsDigest ||
@@ -444,8 +479,10 @@ export async function migrateFlagshipNote(candidate, deps) {
     let destination = await deps.flagship.read(expected.logicalID);
     checkGate(deps);
     let copiesCreated = 0;
+    const reusingActive = Boolean(destination && !destination.archived && !originallyArchived &&
+      (candidate.status === "verified" || prior && !prior.destination?.archived));
     if (destination) {
-      if (!destinationMatches(destination, {
+      if (reusingActive ? !activeCounterpart(expected, destination) : !destinationMatches(destination, {
         ...expected,
         recordName: "rich-note-" + expected.logicalID,
         metadataDigest: converted.metadataDigest,
@@ -455,18 +492,21 @@ export async function migrateFlagshipNote(candidate, deps) {
         throw new FlagshipMigrationError("COUNTERPART_CONFLICT", "A different Flagship note already uses this identity. No version was overwritten.");
       }
       const activatedAfterInterruptedWrite = prior?.phase === "source-archived" && !originallyArchived && !destination.archived;
-      if ((source.archived && !destination.archived && !activatedAfterInterruptedWrite) ||
-          prior?.phase === "prepared" && !destination.archived) {
+      if (source.archived && !destination.archived && !activatedAfterInterruptedWrite &&
+          !(reusingActive && receiptAllowsArchiveRecovery(prior, source))) {
         throw new FlagshipMigrationError("COUNTERPART_CONFLICT", "The existing Flagship note has a different archive state. Review both copies.");
       }
-      if (candidate.status === "eligible" && !hadPriorCheckpoint) {
+      if (candidate.status === "eligible" && !prior) {
         throw new FlagshipMigrationError("COUNTERPART_CONFLICT", "A Flagship note appeared after the scan. Run a fresh scan before continuing.");
       }
       if (candidate.status === "verified" && (candidate.destination.revision !== destination.revision ||
-          !sameExistingCounterpart(expected, destination))) {
+          !activeCounterpart(expected, destination))) {
         throw new FlagshipMigrationError("COUNTERPART_CONFLICT", "The verified Flagship note changed after the scan. Review both copies.");
       }
     } else {
+      if (candidate.status === "verified" || prior?.destination) {
+        throw new FlagshipMigrationError("COUNTERPART_CONFLICT", "The verified Flagship note is no longer available.");
+      }
       const beforeCreate = await deps.sources.read(sourceKey);
       checkGate(deps);
       if (!sourceMatchesExpected(expected, beforeCreate)) throw new FlagshipMigrationError("SOURCE_CHANGED", "The original changed before the copy was created.");
@@ -533,6 +573,13 @@ export async function migrateFlagshipNote(candidate, deps) {
 
     source = latestBeforeArchive;
     if (!source.archived) {
+      if (reusingActive) {
+        const currentDestination = await deps.flagship.read(expected.logicalID);
+        checkGate(deps);
+        if (!activeCounterpart(expected, currentDestination) || currentDestination.revision !== destination.revision) {
+          throw new FlagshipMigrationError("COUNTERPART_CONFLICT", "The Flagship copy changed before the legacy archive.");
+        }
+      }
       try {
         await deps.sources.archive(sourceKey, source.revision, marker, archiveAt);
       } catch (error) {
@@ -571,14 +618,17 @@ export async function migrateFlagshipNote(candidate, deps) {
       deps.sources.read(sourceKey), deps.flagship.read(expected.logicalID)
     ]);
     checkGate(deps);
-    if (!verifiedSource?.archived || verifiedSource.archivedAt !== archiveAt || !sameContentAndMetadata(expected, verifiedSource) ||
-        !destinationMatches(verifiedDestination, {
+    const destinationVerified = reusingActive
+      ? activeCounterpart(expected, verifiedDestination) && verifiedDestination.revision === destination.revision
+      : destinationMatches(verifiedDestination, {
           ...expected,
           recordName: "rich-note-" + expected.logicalID,
           metadataDigest: converted.metadataDigest,
           attachmentsDigest: converted.attachmentsDigest,
           placementDigest: converted.placementDigest
-        }, convertedDigest) || verifiedDestination.archived !== originallyArchived) {
+        }, convertedDigest) && verifiedDestination.archived === originallyArchived;
+    if (!verifiedSource?.archived || verifiedSource.archivedAt !== archiveAt || !sameContentAndMetadata(expected, verifiedSource) ||
+        !destinationVerified) {
       receipt = makeReceipt(deps.accountID, expected, verifiedDestination || destination, "needs-review", marker,
         { archiveAt, originallyArchived, reason: "final-readback-mismatch", observedRevision: verifiedSource?.revision || null });
       await persistReceipt(deps, receipt);

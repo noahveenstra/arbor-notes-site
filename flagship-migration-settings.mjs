@@ -1,6 +1,6 @@
 const bound = new WeakMap();
 const categories = [
-  ["eligible", "Ready to convert"], ["verified", "Verified existing copies"], ["complete", "Already complete"],
+  ["eligible", "Ready to convert"], ["verified", "Legacy originals ready to archive"], ["complete", "Already complete"],
   ["possible", "Possible matches · review"], ["conflicts", "Conflicts · review"],
   ["unsupported", "Unsupported · review"], ["skipped", "Skipped"], ["incomplete", "Interrupted · resume"]
 ];
@@ -46,7 +46,10 @@ const detailLabels = {
   METADATA_MISMATCH: "saved note details differ",
   ATTACHMENTS_MISMATCH: "attachments differ",
   FOLDER_MISMATCH: "folder differs",
-  ARCHIVE_STATE_MISMATCH: "one copy is in Archive"
+  ARCHIVE_STATE_MISMATCH: "one copy is in Archive",
+  FLAGSHIP_NOT_PRIVATE: "the Flagship copy is not available as a private note",
+  FLAGSHIP_PENDING_DRAFT: "the Flagship copy has unsynced edits",
+  RECEIPT_MISMATCH: "the prior migration receipt does not match the current original"
 };
 
 function diagnosticText(row) {
@@ -160,16 +163,23 @@ export function bindFlagshipMigrationSettings({ root, scan, migrate, recover, on
     dialogContinue.focus();
   }
 
+  async function refreshLibrary() {
+    try { await onRefresh?.(); } catch (_) {}
+  }
+
   async function runCandidates(candidates) {
     paused = false;
     setRunning(true);
     let completed = 0;
+    let archivedExisting = 0;
     let failure = null;
     for (const candidate of candidates) {
       if (paused) break;
-      status.textContent = "Converting " + (completed + 1) + " of " + candidates.length + ": " + labelFor(candidate);
+      const archiveOnly = candidate.status === "verified" || candidate.status === "repair-archive";
+      status.textContent = (archiveOnly ? "Archiving " : "Converting ") + (completed + 1) + " of " + candidates.length + ": " + labelFor(candidate);
       try {
-        await migrate(candidate);
+        const result = await migrate(candidate);
+        if (archiveOnly && result?.archiveWrites) archivedExisting += 1;
         completed += 1;
       } catch (error) {
         failure = { error, title: labelFor(candidate) };
@@ -179,10 +189,10 @@ export function bindFlagshipMigrationSettings({ root, scan, migrate, recover, on
     setRunning(false);
     if (paused) status.textContent = "Paused after " + completed + " of " + candidates.length + ". Progress is saved; press the button again to continue.";
     else if (failure) status.textContent = "Stopped at “" + failure.title + "” after " + completed + " of " + candidates.length + ". " + safeMessage(failure.error);
-    else status.textContent = "Finished " + completed + (completed === 1 ? " note. " : " notes. ") + "Verified originals are in Archive. Conflicts and unsupported notes were left unchanged.";
-    if (onRefresh) {
-      try { await onRefresh(); } catch (_) {}
-    }
+    else status.textContent = "Finished " + completed + (completed === 1 ? " note. " : " notes. ") +
+      (archivedExisting ? "Archived " + archivedExisting + (archivedExisting === 1 ? " legacy duplicate. " : " legacy duplicates. ") : "Verified originals are in Archive. ") +
+      "Conflicts and unsupported notes were left unchanged.";
+    await refreshLibrary();
   }
 
   async function runAll() {
@@ -207,6 +217,7 @@ export function bindFlagshipMigrationSettings({ root, scan, migrate, recover, on
       status.textContent = latest.total
         ? "No legacy notes could be converted safely. Conflicts, unsupported notes, and incomplete evidence are listed below; no notes were changed."
         : "No active legacy notes were found.";
+      await refreshLibrary();
       return;
     }
     await runCandidates(candidates);

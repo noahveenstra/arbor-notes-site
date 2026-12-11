@@ -1,6 +1,11 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.59";
+export const WEB_VERSION = "0.1.60";
 export const releaseNotes = [
+  {
+    version: "0.1.60", date: "2026-12-11",
+    Fixed: ["The Flagship conversion button archives active legacy originals when a verified Flagship copy already exists. The sidebar reflects the archive as soon as iCloud confirms it."],
+    action: "flagship-migration",
+  },
   {
     version: "0.1.59", date: "2026-12-11",
     Fixed: ["Legacy notes can convert to Flagship even if they have version history or use a different Markdown spelling. Conversion keeps supported formatting and carries unsupported markup over as editable text."],
@@ -303,6 +308,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.60": { title: "Archive legacy duplicates after conversion" },
   "0.1.59": { title: "Convert the current version of legacy notes" },
   "0.1.58": { title: "Legacy conversion conflict details" },
   "0.1.57": { title: "Even folder spacing" },

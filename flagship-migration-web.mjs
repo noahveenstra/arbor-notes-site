@@ -46,7 +46,7 @@ function markdownTitle(markdown, titleFromMarkdown) {
 export function createFlagshipMigrationWeb({
   accountID, ownerVerified, enabled, compatibilityVerified, demo = false,
   current, isOnline, withLock, listLegacyRecords, readLegacyRecord, readLegacyBody,
-  archiveLegacy, restoreLegacy, hasPendingDraft, titleFromMarkdown,
+  archiveLegacy, restoreLegacy, hasPendingDraft, hasRichDraft, titleFromMarkdown,
   richStore, listRichNotes, receipts
 }) {
   if (!accountID || typeof current !== "function" || typeof isOnline !== "function" ||
@@ -236,6 +236,7 @@ export function createFlagshipMigrationWeb({
     };
   }
 
+  // Keep the draft state from the live library on the final direct read.
   const deps = {
     accountID, ownerVerified, enabled, compatibilityVerified, demo,
     isCurrent: current, isOnline, withLock,
@@ -245,7 +246,10 @@ export function createFlagshipMigrationWeb({
       restore(recordName, revision, marker) { return restoreLegacy(recordName, revision, marker); }
     },
     flagship: {
-      async read(id) { return richSnapshot("rich-note-" + id); },
+      async read(id) {
+        const note = await richSnapshot("rich-note-" + id);
+        return note && { ...note, hasPendingDraft: Boolean(hasRichDraft?.(id)) };
+      },
       async create(plan) { return richStore.create(plan.logicalID, plan.body, plan.path, {
         createdAt: plan.createdAt, modifiedAt: plan.modifiedAt,
         starred: plan.starred,

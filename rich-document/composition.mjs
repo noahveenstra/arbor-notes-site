@@ -178,24 +178,29 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
   }
   loadIndex();
 
-  const indexCacheReady = (async () => {
-    try {
-      const cached = await readIndexSnapshot?.();
-      if (!current() || cached?.format !== 1 || !Array.isArray(cached.entries) ||
-          !Array.isArray(cached.generatedTitles) || cached.cursor != null && typeof cached.cursor !== "string") return;
-      const validEntry = ([name, note]) => typeof name === "string" && name.startsWith("rich-note-") &&
-        (note === null || note?.recordName === name && note.rich === true && typeof note.revision === "string" && typeof note.editorBody === "string");
-      const validTitle = ([name, title]) => typeof name === "string" && name.startsWith("rich-note-") &&
-        (title === null || typeof title === "string");
-      if (!cached.entries.every(validEntry) || !cached.generatedTitles.every(validTitle)) return;
-      remote = new Map(cached.entries);
-      generatedTitles = new Map(cached.generatedTitles.filter(([, title]) => typeof title === "string"));
-      cursor = cached.cursor || undefined;
-      loadIndex();
-      discoveryReady = true;
-      changed();
-    } catch { /* The first CloudKit change feed remains the recovery path. */ }
-  })();
+  async function restoreIndexSnapshot() {
+    const cached = await readIndexSnapshot?.();
+    if (!current() || cached?.format !== 1 || !Array.isArray(cached.entries) ||
+        !Array.isArray(cached.generatedTitles) || (cached.cursor != null && typeof cached.cursor !== "string")) return false;
+    const validEntry = ([name, note]) => typeof name === "string" && name.startsWith("rich-note-") &&
+      (note === null || note?.recordName === name && note.rich === true && typeof note.revision === "string" && typeof note.editorBody === "string");
+    if (!cached.entries.every(validEntry)) return false;
+
+    const titles = new Map();
+    for (const [name, title] of cached.generatedTitles) {
+      if (typeof title?.title === "string" && title.title.trim() && /^[0-9a-f]{64}$/u.test(title.bodyFingerprint) &&
+          title.version === 1 && name === "rich-note-" + title.noteID) titles.set(name, title);
+    }
+    remote = new Map(cached.entries);
+    generatedTitles = titles;
+    cursor = cached.cursor || undefined;
+    loadIndex();
+    discoveryReady = true;
+    changed();
+    return true;
+  }
+
+  const indexCacheReady = restoreIndexSnapshot().catch(() => false);
 
   async function persistIndexSnapshot() {
     if (!writeIndexSnapshot || !current()) return;
@@ -336,23 +341,8 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
   }
 
   async function adoptIndex() {
-    try {
-      const cached = await readIndexSnapshot?.();
-      if (!current() || cached?.format !== 1 || !Array.isArray(cached.entries) ||
-          !Array.isArray(cached.generatedTitles) || cached.cursor != null && typeof cached.cursor !== "string") return false;
-      const validEntry = ([name, note]) => typeof name === "string" && name.startsWith("rich-note-") &&
-        (note === null || note?.recordName === name && note.rich === true && typeof note.revision === "string" && typeof note.editorBody === "string");
-      const validTitle = ([name, title]) => typeof name === "string" && name.startsWith("rich-note-") &&
-        (title === null || typeof title === "string");
-      if (!cached.entries.every(validEntry) || !cached.generatedTitles.every(validTitle)) return false;
-      remote = new Map(cached.entries);
-      generatedTitles = new Map(cached.generatedTitles.filter(([, title]) => typeof title === "string"));
-      cursor = cached.cursor || undefined;
-      loadIndex();
-      discoveryReady = true;
-      changed();
-      return true;
-    } catch { return false; }
+    try { return await restoreIndexSnapshot(); }
+    catch { return false; }
   }
 
   function discover(quiet = false, canContinue) {

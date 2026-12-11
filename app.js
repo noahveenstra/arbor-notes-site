@@ -162,7 +162,7 @@
   let accountNameJob;
   let accountNameEdited = false;
 
-  const defaultLayout = { sidebarWidth: 267, listWidth: 274, sidebarCollapsed: false };
+  const defaultLayout = { sidebarWidth: 267, listWidth: 252, sidebarCollapsed: false };
   const overlayNavigation = window.matchMedia("(max-width: 899px)");
   const ARBORS_BETA_PREFIX = "arbor.web.arbors-beta.v1.";
   let arborsBeta;
@@ -317,7 +317,7 @@
     startupFinished: false,
     accountSession: 0,
     accountCacheSuspended: false,
-    layout: loadPreference("arbor.web.layout.v1", defaultLayout),
+    layout: loadWorkspaceLayout(),
     appearance: loadPreference("arbor.web.appearance.v1", { uiScale: "100", bodyWidth: 70, bodySize: 18, theme: "system", font: "sans", headerFont: "sans", bodyFont: "sans", textSize: "small", margins: "compact" }),
     preferences: loadPreference("arbor.web.preferences.v1", { tabsEnabled: false, confirmFolderArchive: true, checkGrammarSuggestions: true, checkSentenceCapitalization: true, autoCorrectHighConfidence: true, showBreadcrumbs: true, noteSortOrder: "created-newest", manualSortFallbackOrder: "created-newest", folderSortOrder: "name", weekStart: 0 }),
     accountSettings: loadPreference("arbor.web.account.v1", { name: "" }),
@@ -532,6 +532,13 @@
     } catch (_) { return Object.assign({}, fallback); }
   }
 
+  function loadWorkspaceLayout() {
+    const layout = loadPreference("arbor.web.layout.v1", defaultLayout);
+    // Older builds saved the old default even when only the folder rail changed.
+    if (layout.version !== 2 && layout.listWidth === 274) layout.listWidth = defaultLayout.listWidth;
+    return { ...layout, version: 2 };
+  }
+
   function loadStoredArray(key) {
     try {
       const value = JSON.parse(window.localStorage.getItem(key) || "null");
@@ -630,14 +637,15 @@
     return opening;
   }
 
-  async function readRichIndexSnapshot(cacheKey, session) {
-    if (!cacheKey || state.cacheKey !== cacheKey || !accountSessionCurrent(session)) return null;
+  async function readRichIndexSnapshot(cacheKey, owner) {
+    const current = () => cacheKey && state.cacheKey === cacheKey && browserLibraryOwner() === owner;
+    if (!current()) return null;
     const db = await openLibraryCacheDB();
-    if (!db || state.cacheKey !== cacheKey || !accountSessionCurrent(session) || !db.objectStoreNames.contains("richIndexes")) return null;
+    if (!db || !current() || !db.objectStoreNames.contains("richIndexes")) return null;
     return await new Promise(resolve => {
       try {
         const request = db.transaction(["richIndexes"], "readonly").objectStore("richIndexes").get(cacheKey);
-        request.onsuccess = () => resolve(state.cacheKey === cacheKey && accountSessionCurrent(session) ? request.result || null : null);
+        request.onsuccess = () => resolve(current() ? request.result || null : null);
         request.onerror = () => resolve(null);
       } catch { resolve(null); }
     });
@@ -3522,178 +3530,26 @@
     return syncedAccountName() ?? (state.accountSettings.name.trim() || accountAppleName());
   }
 
-  const welcomeQuips = Object.freeze([
-    "What’s taking up space in your head?",
-    "Catch the thought before it wanders off.",
-    "What would feel good to get down on paper?",
-    "Give that loose idea somewhere to land.",
-    "What are you figuring out lately?",
-    "Start with one thought. The rest can follow.",
-    "What do you want to remember from today?",
-    "Leave yourself a note for later.",
-    "What’s the next small thing to untangle?",
-    "Make a little room for a new idea.",
-    "What’s one thing you don’t want to forget?",
-    "Write the rough version. You can shape it later.",
-    "What would be useful to have in front of you?",
-    "Capture the detail while it’s still fresh.",
-    "What’s been circling back around?",
-    "Turn that passing thought into something you can find.",
-    "What do you want to work through?",
-    "A sentence is enough to get started.",
-    "What’s one idea worth keeping?",
-    "Make a note of what’s on your mind.",
-    "What’s changed around the {topic} since your last note?",
-    "Add the next piece to that {topic} thread.",
-    "Want to keep following the thread on the {topic}?",
-    "What else have you noticed about the {topic}?",
-    "Put today’s note about the {topic} beside the others.",
-    "What’s the part of the {topic} you want to remember?",
-    "You’ve been writing about the {topic} in the {writingPeriod}. What’s next?",
-    "Give that {topic} thread a quick check-in.",
-    "What’s a new angle on the {topic}?",
-    "Keep the {topic} thread going, if it’s still on your mind.",
-    "What belongs in {folder} today?",
-    "Add a fresh thought to {folder}.",
-    "What would make {folder} more useful to future you?",
-    "Pick up where you left off in {folder}.",
-    "A quick note in {folder} could help later.",
-    "What do you want to keep close in {folder}?",
-    "You often add to {folder} in the {folderPeriod}. Anything to capture?",
-    "What’s one detail to add to {folder}?",
-    "Let’s make your next thought easy to find.",
-    "What’s something you learned that you want to keep?",
-    "What are you planning, even loosely?",
-    "What question would be useful to come back to?",
-    "What’s one thing you can take off your mental stack?",
-    "Save the half-formed idea. It may grow later.",
-    "What’s worth a second look?",
-    "Write down the thing you keep meaning to write down.",
-    "What’s a small win or useful detail from today?",
-    "Make a note for the version of you who comes back later.",
-    "What do you want to explore next?",
-    "Start anywhere. A thought can find its shape here."
-  ]);
-  const welcomeStopWords = new Set(("about after again against all also and any are around back because been before being between both but can could day did do does doing down each few for from further get got had has have having here how into its just keep like long made make many may more most much must near need never not now off once only other our out over own same say see she should since some such than that the their them then there these they thing things this those through time too under until use very was way we were what when where which while who why will with would you your note notes idea ideas think thinking today yesterday tomorrow arbor meeting created modified" ).split(/\s+/));
-  const welcomeTimeEmoji = Object.freeze({ morning: "☕", afternoon: "⛅️", night: "🌙" });
   let welcomeRefreshTimer = 0;
-  let lastWelcomeSignature = "";
-  let lastWelcomeIndex = -1;
-
-  function welcomeDate(value) {
-    if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
-    if (typeof value === "number") {
-      const parsed = new Date(value);
-      return Number.isNaN(parsed.getTime()) ? null : parsed;
-    }
-    if (typeof value === "string" && value.trim()) {
-      const parsed = new Date(value);
-      return Number.isNaN(parsed.getTime()) ? null : parsed;
-    }
-    return null;
-  }
-
-  function welcomeDaypart(date) {
-    const hour = date.getHours();
-    return hour >= 5 && hour < 12 ? "morning" : hour >= 12 && hour < 17 ? "afternoon" : "night";
-  }
-
-  function welcomePeriodLabel(period) {
-    return period === "morning" ? "mornings" : period === "afternoon" ? "afternoons" : "evenings";
-  }
-
-  function dominantWelcomePeriod(notes, field) {
-    const counts = new Map();
-    for (const note of notes) {
-      const date = welcomeDate(note[field]);
-      if (!date) continue;
-      const period = welcomeDaypart(date);
-      counts.set(period, (counts.get(period) || 0) + 1);
-    }
-    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] || "";
-  }
-
-  function welcomeContext(now) {
-    const cutoff = now.getTime() - 7 * 24 * 60 * 60 * 1000;
-    const recent = allLibraryNotes().filter(function (note) {
-      if (noteIsArchived(note)) return false;
-      const activity = welcomeDate(note.modifiedAt) || welcomeDate(note.createdAt);
-      return activity && activity.getTime() >= cutoff && activity.getTime() <= now.getTime() + 5 * 60 * 1000;
-    });
-    const topicNotes = new Map();
-    const accountTerms = new Set((accountDisplayName().toLocaleLowerCase().match(/[a-z0-9]{3,}/g) || []));
-    for (const note of recent) {
-      const words = new Set((String(note.title || "") + " " + String(note.preview || ""))
-        .toLocaleLowerCase().match(/[a-z0-9]{3,}/g) || []);
-      for (const word of words) {
-        if (welcomeStopWords.has(word) || accountTerms.has(word)) continue;
-        if (!topicNotes.has(word)) topicNotes.set(word, []);
-        topicNotes.get(word).push(note);
-      }
-    }
-    const topicEntry = [...topicNotes.entries()]
-      .filter(entry => entry[1].length >= 3)
-      .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))[0];
-    const topicNotesList = topicEntry ? topicEntry[1] : [];
-    const topic = topicEntry ? topicEntry[0].replace(/\b[a-z]/g, letter => letter.toUpperCase()) : "";
-    const topicWritingPeriod = dominantWelcomePeriod(topicNotesList, "modifiedAt") ||
-      dominantWelcomePeriod(topicNotesList, "createdAt");
-
-    const recentCreations = recent.filter(note => welcomeDate(note.createdAt));
-    const folderNotes = new Map();
-    for (const note of recentCreations) {
-      const folder = String(note.folderPath || "").trim();
-      if (!folder) continue;
-      if (!folderNotes.has(folder)) folderNotes.set(folder, []);
-      folderNotes.get(folder).push(note);
-    }
-    const folderEntry = [...folderNotes.entries()]
-      .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))[0];
-    const folderPath = folderEntry?.[0] || "";
-    const folder = folderPath ? folderPath.split("/").pop() : "";
-    const folderCreationPeriod = folderEntry ? dominantWelcomePeriod(folderEntry[1], "createdAt") : "";
-    const daypart = welcomeDaypart(now);
-    return {
-      daypart: daypart,
-      topic: topic,
-      writingPeriod: welcomePeriodLabel(topicWritingPeriod || daypart),
-      folder: folder,
-      folderPeriod: welcomePeriodLabel(folderCreationPeriod || daypart),
-      signature: [daypart, topic.toLocaleLowerCase(), topicWritingPeriod, folderPath, folderCreationPeriod, accountDisplayName()].join("\u001f")
-    };
-  }
-
-  function welcomeHash(value) {
-    let hash = 2166136261;
-    for (let index = 0; index < value.length; index += 1) {
-      hash ^= value.charCodeAt(index);
-      hash = Math.imul(hash, 16777619);
-    }
-    return hash >>> 0;
-  }
 
   function currentWelcomeQuip(now) {
-    const context = welcomeContext(now);
-    let index = welcomeHash(context.signature) % welcomeQuips.length;
-    if (lastWelcomeSignature && lastWelcomeSignature !== context.signature && index === lastWelcomeIndex) {
-      index = (index + 1) % welcomeQuips.length;
-    }
-    lastWelcomeSignature = context.signature;
-    lastWelcomeIndex = index;
-    const name = accountDisplayName().trim();
-    const firstName = name.split(/\s+/)[0] || "";
-    const greeting = (firstName ? "Hey, " + firstName + "." : "Hey.") + " ⛅️";
-    return { greeting: greeting, prompt: "What’s taking up space in your head?" };
+    const cutoff = new Date(now);
+    cutoff.setDate(cutoff.getDate() - 90);
+    const meetingDates = allLibraryNotes()
+      .filter(note => !noteIsArchived(note) && note.createdAt >= cutoff)
+      .sort((left, right) => right.createdAt - left.createdAt)
+      .slice(0, 128)
+      .filter(note => /^(meetings|meeting notes)$/i.test(note.folderPath?.split("/").pop()?.trim()))
+      .map(note => note.createdAt);
+    return window.ArborHomeGreeting.select(now, accountDisplayName(), meetingDates);
   }
 
   function scheduleWelcomeQuipRefresh(now) {
-    if (welcomeRefreshTimer) window.clearTimeout(welcomeRefreshTimer);
-    const next = new Date(now.getTime());
-    const hour = now.getHours();
-    const boundary = hour < 5 ? 5 : hour < 12 ? 12 : hour < 17 ? 17 : 29;
-    next.setHours(boundary % 24, 0, 0, 1000);
-    if (boundary === 29) next.setDate(next.getDate() + 1);
-    welcomeRefreshTimer = window.setTimeout(renderAccountGreeting, Math.max(1000, next.getTime() - now.getTime()));
+    window.clearTimeout(welcomeRefreshTimer);
+    const next = new Date(now);
+    next.setSeconds(0, 0);
+    next.setMinutes(next.getMinutes() + 1);
+    welcomeRefreshTimer = window.setTimeout(renderAccountGreeting, next - now);
   }
 
   function renderAccountGreeting() {
@@ -4328,7 +4184,7 @@
       if (selected) row.setAttribute("aria-current", "page");
       else row.removeAttribute("aria-current");
       const count = String(counts.get(path) || 0);
-      const countLabel = row.querySelector(".folder-row-count");
+      const countLabel = container.querySelector(":scope > .folder-row-bar > .folder-row-count");
       if (countLabel.textContent !== count) countLabel.textContent = count;
       const foldersHere = byParent.get(path) || [];
       const notesHere = notesByFolder.get(path) || [];
@@ -4353,8 +4209,6 @@
       return container;
     };
     const children = folders.filter(folder => !folderPaths.has(parentPath(folder.path))).map(paintFolder);
-    const highlight = nav.querySelector(":scope > .workspace-hover-highlight");
-    if (highlight) children.push(highlight);
     reconcileNoteChildren(nav, children);
     syncFolderNoteSelection();
   }
@@ -4398,7 +4252,7 @@
     row.appendChild(name);
     const count = document.createElement("span");
     count.className = "folder-row-count";
-    row.appendChild(count);
+    count.setAttribute("aria-hidden", "true");
     const more = document.createElement("button");
     more.type = "button";
     more.className = "folder-row-more-actions";
@@ -4519,7 +4373,7 @@
     container.dataset.folderPath = path;
     const bar = document.createElement("div");
     bar.className = "folder-row-bar";
-    bar.append(row, more);
+    bar.append(row, more, count);
     container.append(bar);
     const branch = document.createElement("div");
     branch.className = "folder-branch is-collapsed";
@@ -5863,7 +5717,7 @@
         emptyStateCopy.textContent = state.libraryLoadSlow
           ? (state.libraryLoadSlowMessage || (state.notes.length ? "Still checking iCloud for updates…" : "Still loading your notes from iCloud…"))
           : (state.notes.length ? "Refreshing your notes…" : "Loading your notes…");
-      } else emptyStateCopy.textContent = currentWelcomeQuip(new Date()).prompt;
+      }
     }
     const showingAllNotes = !frame.classList.contains("is-arbors-open") && !state.showingArchive && state.selectedFolder === "";
     $("all-notes-button").classList.toggle("is-selected", showingAllNotes);
@@ -8000,14 +7854,14 @@
     richOwner = owner;
     const cacheKey = state.cacheKey, cacheSession = state.accountSession;
     const current = () => richReady === ready && browserLibraryOwner() === owner;
-    const ready = import("./rich-document/composition.mjs").then(adapter => {
+    const ready = import("./rich-document/composition.mjs?v=rail-polish-066").then(adapter => {
       if (!current()) return;
       richLibrary = adapter.compositionLibrary({ owner, current,
         acknowledgedSave: () => confirmedNoteWrite(cacheSession),
         requestDiscovery: () => requestNotePoll("notification", cacheSession),
         sharedCooldown: () => cloudCooldown(),
-        readIndexSnapshot: () => readRichIndexSnapshot(cacheKey, cacheSession),
-        writeIndexSnapshot: snapshot => writeRichIndexSnapshot(cacheKey, cacheSession, snapshot),
+        readIndexSnapshot: () => readRichIndexSnapshot(cacheKey, owner),
+        writeIndexSnapshot: snapshot => writeRichIndexSnapshot(cacheKey, state.accountSession, snapshot),
         async readSharedPlacements(noteIds) {
           const context = await filingContext();
           if (!context?.current()) throw new Error("Reconnect to read your shared note folders.");
@@ -8175,18 +8029,22 @@
 
   function updateRichGeneratedTitle() {
     if (!activeRichNote) return;
-    const note = richLibrary.notes.get("rich-note-" + activeRichNote.id);
+    const note = richLibrary?.notes.get("rich-note-" + activeRichNote.id);
     if (!note) return;
     if ($("note-title").value !== note.title) { $("note-title").value = note.title; fitTitle(); }
-    const heading = $("note-body")?.firstElementChild;
-    if (heading?.tagName !== "H1") return;
-    if (note.generatedTitle && !heading.textContent.trim()) {
-      heading.dataset.arborGeneratedTitle = note.generatedTitle;
-      heading.setAttribute("aria-label", "Generated title: " + note.generatedTitle);
-    } else if (heading.hasAttribute("data-arbor-generated-title")) {
-      delete heading.dataset.arborGeneratedTitle;
-      heading.removeAttribute("aria-label");
+    const lead = $("note-body")?.firstElementChild;
+    const heading = lead?.tagName === "H1" && !lead.textContent.trim() ? lead : null;
+    const title = note.generatedTitle || "";
+    if (heading && title) {
+      heading.dataset.arborGeneratedTitle = title;
+      heading.setAttribute("aria-label", "Generated title: " + title);
+    } else if (lead?.hasAttribute("data-arbor-generated-title")) {
+      delete lead.dataset.arborGeneratedTitle;
+      lead.removeAttribute("aria-label");
     }
+    const display = $("generated-note-heading");
+    display.textContent = heading ? "" : title;
+    display.hidden = !display.textContent;
   }
 
   function persistRichInput(historyOptions) {
@@ -10191,6 +10049,7 @@
     document.querySelectorAll(".editor-heading-button").forEach(button => button.setAttribute("aria-pressed", "false"));
     if (state.editor) { state.editor.destroy(); state.editor = null; }
     const container = $("rich-editor"); container.replaceChildren();
+    $("generated-note-heading").hidden = true;
     const body = createNoteBody();
     const handle = activeRichNote;
     const owner = browserLibraryOwner();
@@ -10348,6 +10207,7 @@
         closeCorrectionPopover(false);
         cancelAutomaticSpellingContextRequests();
         readRichDocument = bindDocument(document, restoredFiles);
+        updateRichGeneratedTitle();
         if (selection) {
           if (before === body.textContent) restoreEditorSelection(body, selection);
           else restoreEditorTextSelection(body, richLibrary.remapTextSelection(selection, before, body.textContent));
@@ -12627,6 +12487,7 @@
     closeCorrectionPopover(false);
     const workspace = $("note-workspace");
     const empty = $("empty-state");
+    $("generated-note-heading").hidden = true;
     $("note-page").inert = Boolean(note && sharePreparingRecord === note.recordName);
     if (!note) {
       if (state.editor) { state.editor.destroy(); state.editor = null; }
@@ -20789,7 +20650,6 @@
         root.dataset.workspaceKeyboard = "true";
       }
     }, true);
-    wireWorkspaceHover($("folder-tree"), ".folder-row, .folder-note-row");
     wireWorkspaceHover(document.querySelector(".settings-sections"), "button");
     wireWorkspaceHover($("settings-search-results"), ".settings-search-result");
     desktopWorkspace.addEventListener("change", () => noteTransition?.());

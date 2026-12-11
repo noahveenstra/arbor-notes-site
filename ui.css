@@ -1468,14 +1468,15 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 [data-note-body-font^="averia"] #note-body :is(h1, h2, h3, h4, h5, h6) { font-family: var(--font-averia); }
 #note-body :is(h1, h2, h3, h4, h5, h6),
 #note-body :is(h1, h2, h3, h4, h5, h6) span[data-arbor-font] { font-weight: 700; font-synthesis: weight; }
-#note-body > h1[data-arbor-generated-title] { position: relative; }
+#generated-note-heading {
+  margin: 0 0 18px;
+  color: var(--label);
+  font: 700 var(--note-title-size)/1.2 var(--note-header-font-current, var(--font-sans));
+  overflow-wrap: anywhere;
+}
 #note-body > h1[data-arbor-generated-title]::before {
   content: attr(data-arbor-generated-title);
-  position: absolute;
-  inset-inline: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
   pointer-events: none;
 }
 :root[data-note-header-font="pixel"] #note-title,

@@ -1,6 +1,14 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.65";
+export const WEB_VERSION = "0.1.66";
 export const releaseNotes = [
+  {
+    version: "0.1.66", date: "2026-12-11",
+    Fixed: [
+      "Folder hover stays in place. The active folder fills its row, with More before the count.",
+      "Desktop tabs have room at the top, the default note list is narrower, and the footer icons are smaller.",
+      "iPhone generated titles stay visible when opening notes and reopening the cached library. Web uses the iPhone’s greeting rotation for time of day and recurring meetings.",
+    ],
+  },
   {
     version: "0.1.65", date: "2026-12-11",
     Fixed: [
@@ -340,6 +348,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.66": { title: "Desktop rail and iPhone title fixes" },
   "0.1.65": { title: "Responsive folder navigation" },
   "0.1.64": { title: "Tighter desktop spacing" },
   "0.1.63": { title: "Quick Capture stays in place" },

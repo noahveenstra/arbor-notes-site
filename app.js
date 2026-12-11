@@ -20589,14 +20589,16 @@
     }
   }
 
-  function wireWorkspaceHover(group, rowSelector, layer = group) {
+  function wireWorkspaceHover(group, rowSelector, { layer = group, sectionForRow } = {}) {
     const highlight = document.createElement("span");
     highlight.className = "workspace-hover-highlight";
     highlight.setAttribute("aria-hidden", "true");
     let pointer;
+    let section;
 
     function clear() {
       pointer = null;
+      section = null;
       highlight.classList.remove("is-visible");
     }
 
@@ -20608,19 +20610,21 @@
         clear();
         return;
       }
-      const entering = !highlight.isConnected || !highlight.classList.contains("is-visible");
+      const nextSection = sectionForRow?.(row);
+      const reposition = section !== nextSection || !highlight.classList.contains("is-visible");
+      section = nextSection;
       if (!highlight.isConnected) layer.appendChild(highlight);
       const bounds = row.getBoundingClientRect();
       const host = group.getBoundingClientRect();
       const zoom = elementZoom(group);
-      highlight.classList.toggle("is-entering", entering);
+      highlight.classList.toggle("is-entering", reposition);
       highlight.style.width = bounds.width / zoom + "px";
       highlight.style.height = bounds.height / zoom + "px";
       highlight.style.transform = "translate(" +
         ((bounds.left - host.left) / zoom + group.scrollLeft - group.clientLeft) + "px, " +
         ((bounds.top - host.top) / zoom + group.scrollTop - group.clientTop) + "px)";
-      if (entering) {
-        // Commit the new anchor before enabling travel to subsequent rows.
+      if (reposition) {
+        // Place the highlight before enabling travel within the new section.
         void highlight.offsetWidth;
         highlight.classList.remove("is-entering");
         highlight.classList.add("is-visible");
@@ -20653,7 +20657,10 @@
         root.dataset.workspaceKeyboard = "true";
       }
     }, true);
-    wireWorkspaceHover($("folder-tree"), ".folder-row-bar, .folder-note-row", $("folder-hover-layer"));
+    wireWorkspaceHover($("folder-tree"), ".folder-row-bar, .folder-note-row", {
+      layer: $("folder-hover-layer"),
+      sectionForRow: row => row.closest("#folder-tree > .folder-row-container")
+    });
     wireWorkspaceHover(document.querySelector(".settings-sections"), "button");
     wireWorkspaceHover($("settings-search-results"), ".settings-search-result");
     desktopWorkspace.addEventListener("change", () => noteTransition?.());

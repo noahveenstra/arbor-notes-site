@@ -342,6 +342,7 @@
     position: absolute;
     z-index: -1;
     inset: 0;
+    contain: strict;
     overflow: clip;
     pointer-events: none;
   }
@@ -527,9 +528,12 @@
     outline-offset: -2px;
   }
   @media (hover: hover) and (pointer: fine) {
-    #folder-tree .folder-row-container .folder-row-more-actions { opacity: 0; pointer-events: none; }
-    #folder-tree .folder-row-bar:hover .folder-row-more-actions,
-    #folder-tree .folder-row-bar .folder-row-more-actions:is(:focus-visible, [aria-expanded="true"]) {
+    #folder-tree .folder-row-bar > .folder-row-more-actions {
+      opacity: 0;
+      pointer-events: none;
+    }
+    #folder-tree .folder-row-bar:hover > .folder-row-more-actions,
+    #folder-tree .folder-row-bar > .folder-row-more-actions:is(:focus-visible, [aria-expanded="true"]) {
       opacity: 1;
       pointer-events: auto;
     }

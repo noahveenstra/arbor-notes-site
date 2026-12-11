@@ -41,7 +41,6 @@ const detailLabels = {
   FORMAT_UNVERIFIED: "the current format or note settings could not be preserved",
   ATTACHMENTS_UNVERIFIED: "attachments could not be verified",
   PENDING_DRAFT: "an unsynced draft exists",
-  HISTORY_PRESENT: "existing version history needs to be preserved",
   SOURCE_CONVERSION_UNVERIFIED: "legacy content conversion could not be verified",
   CONTENT_MISMATCH: "content or formatting differs",
   METADATA_MISMATCH: "saved note details differ",

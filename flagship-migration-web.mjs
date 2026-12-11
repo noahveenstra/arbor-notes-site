@@ -1,7 +1,6 @@
 import { continuesArchivedMigration, flagshipDigest, migrateFlagshipNote, restoreFlagshipLegacy, scanFlagshipMigration } from "./flagship-migration.mjs";
 
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
-const textDecoder = new TextDecoder("utf-8", { fatal: true });
 
 function value(record, name) {
   return record?.fields?.[name]?.value;
@@ -32,9 +31,11 @@ function canonicalID(record) {
   return uuidPattern.test(raw) ? raw : null;
 }
 
-function canonicalMetadata({ title, createdAt, modifiedAt, folder }) {
-  return JSON.stringify({ title, createdAt, modifiedAt, folder, starred: false });
+function canonicalMetadata({ title, createdAt, modifiedAt, folder, starred = false }) {
+  return JSON.stringify({ title, createdAt, modifiedAt, folder, starred });
 }
+
+const richTitle = text => text.split(/\r\n?|\n/u, 1)[0]?.trim() || "Untitled";
 
 function markdownTitle(markdown, titleFromMarkdown) {
   if (typeof titleFromMarkdown === "function") return titleFromMarkdown(markdown) || "Untitled";
@@ -45,8 +46,8 @@ function markdownTitle(markdown, titleFromMarkdown) {
 export function createFlagshipMigrationWeb({
   accountID, ownerVerified, enabled, compatibilityVerified, demo = false,
   current, isOnline, withLock, listLegacyRecords, readLegacyRecord, readLegacyBody,
-  archiveLegacy, restoreLegacy, hasPendingDraft, hasUnresolvedHistory, titleFromMarkdown,
-  listUnresolvedHistory, richStore, listRichNotes, receipts
+  archiveLegacy, restoreLegacy, hasPendingDraft, titleFromMarkdown,
+  richStore, listRichNotes, receipts
 }) {
   if (!accountID || typeof current !== "function" || typeof isOnline !== "function" ||
       typeof withLock !== "function" || typeof listLegacyRecords !== "function" ||
@@ -64,9 +65,8 @@ export function createFlagshipMigrationWeb({
       import("./rich-document/writer.mjs"),
       import("./filing-text.mjs")
     ]).then(([markdown, writer, filing]) => ({
-      importLegacyBody: markdown.importLegacyBody,
+      importLegacyForCutover: markdown.importLegacyForCutover,
       decodeDocument: writer.decodeDocument,
-      portableMarkdown: writer.portableMarkdown,
       richSourceText: filing.richSourceText
     }));
     return codec;
@@ -87,7 +87,7 @@ export function createFlagshipMigrationWeb({
         conversionVerified: false, metadataDigest: "", attachmentsDigest: "", placementDigest: "",
         archived: false, archivedAt: null, shared: null, deleted: true, bodyAvailable: false,
         bodySupported: false, attachmentsVerified: false, hasPendingDraft: false,
-        hasUnresolvedHistory: true, ancestryKnown: false
+        ancestryKnown: false
       };
     }
     const logicalID = canonicalID(record);
@@ -97,52 +97,42 @@ export function createFlagshipMigrationWeb({
     const modifiedAt = timestamp(value(record, "modifiedAt"));
     const archivedAt = timestamp(value(record, "archivedAt"));
     const starred = Number(value(record, "isStarred") || 0) !== 0;
-    const attachmentFields = Object.keys(record.fields || {}).filter(name => /attachment|file/iu.test(name));
+    const attachmentFields = Object.keys(record.fields || {}).filter(name => /attachment|file/iu.test(name) && value(record, name) != null);
     const isShared = Boolean(record.share || record.parent || record.shareInfo);
     let bodyBytes = null;
-    let body = "";
-    let supported = false;
+    let body = null;
     let convertedBody = null;
-    let roundTripMatches = false;
     try {
-      body = isShared ? "" : await readLegacyBody(record);
-      if (typeof body === "string") {
-        bodyBytes = new TextEncoder().encode(body);
-        const { importLegacyBody, portableMarkdown } = await loadCodec();
-        convertedBody = importLegacyBody(bodyBytes);
-        if (convertedBody) {
-          const exported = portableMarkdown(convertedBody);
-          const normalized = body.replaceAll("\r\n", "\n");
-          roundTripMatches = exported.omissions.length === 0 &&
-            (exported.markdown === normalized || exported.markdown === normalized + "\n");
-          supported = roundTripMatches && !starred && attachmentFields.length === 0 &&
-            !/(?:attachment:\/\/|web-asset-v1:)/iu.test(body);
-        }
-      }
-    } catch (_) {
-      bodyBytes = null;
-      body = "";
+      if (!isShared) body = await readLegacyBody(record);
+    } catch (error) {
+      check();
+      if (error?.code) throw error;
     }
-    const title = markdownTitle(body, titleFromMarkdown);
+    if (typeof body === "string") bodyBytes = new TextEncoder().encode(body);
+    const attachmentsVerified = attachmentFields.length === 0 && !/(?:attachment:\/\/|web-asset-v1:)/iu.test(body);
+    let title = markdownTitle(body ?? "", titleFromMarkdown);
+    if (bodyBytes && !isShared && attachmentsVerified) {
+      const { importLegacyForCutover, decodeDocument, richSourceText } = await loadCodec();
+      convertedBody = importLegacyForCutover(bodyBytes);
+      if (convertedBody) title = richTitle(richSourceText(decodeDocument(convertedBody)).body);
+    }
     const folder = noteFolder(path);
     const bodyDigest = bodyBytes ? await flagshipDigest(bodyBytes) : "";
     const metadataDigest = createdAt !== null && modifiedAt !== null
-      ? await flagshipDigest(canonicalMetadata({ title, createdAt, modifiedAt, folder })) : "";
+      ? await flagshipDigest(canonicalMetadata({ title, createdAt, modifiedAt, folder, starred })) : "";
     const attachmentValues = attachmentFields.map(name => ({ name, present: value(record, name) != null }));
     const attachmentsDigest = await flagshipDigest(JSON.stringify(attachmentValues));
     return {
       recordName, recordType: "ArborNote", noteUUID: logicalID || String(value(record, "noteUUID") || ""), logicalID,
-      revision: record.recordChangeTag, title, bodyBytes, bodyDigest,
+      revision: record.recordChangeTag, title, bodyBytes, bodyDigest, convertedBody,
       convertedBodyDigest: convertedBody ? await flagshipDigest(convertedBody) : "",
-      conversionVerified: Boolean(convertedBody && roundTripMatches), metadataDigest, attachmentsDigest,
+      conversionVerified: Boolean(convertedBody), metadataDigest, attachmentsDigest,
       placementDigest: folder ? await flagshipDigest(folder) : await flagshipDigest(""),
       archived, archivedAt, shared: isShared, deleted: false,
       bodyAvailable: bodyBytes instanceof Uint8Array,
-      bodySupported: supported,
-      attachmentsVerified: attachmentFields.length === 0 &&
-        !/(?:attachment:\/\/|web-asset-v1:)/iu.test(body),
+      bodySupported: Boolean(convertedBody),
+      attachmentsVerified,
       hasPendingDraft: Boolean(hasPendingDraft?.(recordName)),
-      hasUnresolvedHistory: hasUnresolvedHistory ? Boolean(await hasUnresolvedHistory(recordName)) : true,
       ancestryKnown: Boolean(logicalID),
       createdAt, modifiedAt, starred, folder, path, rawRecord: record
     };
@@ -162,7 +152,7 @@ export function createFlagshipMigrationWeb({
         title: summary?.title || "Untitled", revision: summary?.revision || "", shared: note?.shared ?? summary?.shared,
         archived: note?.archived ?? summary?.archived,
         deleted: false, bodyAvailable: false, bodySupported: false, attachmentsVerified: false,
-        hasPendingDraft: summary?.filingEligible === false, hasUnresolvedHistory: false, ancestryKnown: true };
+        hasPendingDraft: summary?.filingEligible === false, ancestryKnown: true };
     }
     let text = "", attachmentRefs = [];
     try {
@@ -175,9 +165,9 @@ export function createFlagshipMigrationWeb({
         title: summary?.title || "Untitled", revision: note.revision, shared: note.shared,
         archived: note.archived,
         deleted: false, bodyAvailable: false, bodySupported: false, attachmentsVerified: false,
-        hasPendingDraft: summary?.filingEligible === false, hasUnresolvedHistory: false, ancestryKnown: true };
+        hasPendingDraft: summary?.filingEligible === false, ancestryKnown: true };
     }
-    const title = text.split(/\r\n?|\n/u, 1)[0]?.trim() || "Untitled";
+    const title = richTitle(text);
     const createdAt = timestamp(note.created);
     const modifiedAt = timestamp(note.modified);
     const folder = String(note.folder || "").replace(/^Archive\//iu, "");
@@ -185,14 +175,14 @@ export function createFlagshipMigrationWeb({
     const attachmentValues = attachmentRefs.map(item => ({ id: String(item.id || ""), label: String(item.label || "") }));
     const attachmentsDigest = await flagshipDigest(JSON.stringify(attachmentValues));
     const metadataDigest = createdAt !== null && modifiedAt !== null
-      ? await flagshipDigest(canonicalMetadata({ title, createdAt, modifiedAt, folder })) : "";
+      ? await flagshipDigest(canonicalMetadata({ title, createdAt, modifiedAt, folder, starred: note.starred === true })) : "";
     return {
       recordName: noteName, recordType: "ArborNote", logicalID: id, noteUUID: id, title,
       revision: note.revision, bodyDigest, metadataDigest, attachmentsDigest,
       placementDigest: folder ? await flagshipDigest(folder) : await flagshipDigest(""),
       archived: Boolean(note.archived), archivedAt: timestamp(note.archivedAt), shared: note.shared,
       deleted: false, bodyAvailable: true, bodySupported: true, attachmentsVerified: attachmentRefs.length === 0,
-      hasPendingDraft: summary?.filingEligible === false, hasUnresolvedHistory: false, ancestryKnown: true
+      hasPendingDraft: summary?.filingEligible === false, ancestryKnown: true
     };
   }
 
@@ -205,7 +195,6 @@ export function createFlagshipMigrationWeb({
     check();
     const interrupted = new Set(receiptRows.filter(continuesArchivedMigration).map(receipt => receipt.source.recordName));
     const inScope = records.filter(record => !isArchived(record) || interrupted.has(record.recordName));
-    if (listUnresolvedHistory && inScope.length) await listUnresolvedHistory(inScope.map(record => record.recordName));
     check();
     const legacy = [];
     for (const record of inScope) {
@@ -229,18 +218,11 @@ export function createFlagshipMigrationWeb({
 
   async function convert(source) {
     check();
-    if (!(source.bodyBytes instanceof Uint8Array)) return null;
-    const { importLegacyBody, portableMarkdown } = await loadCodec();
-    const body = importLegacyBody(source.bodyBytes);
-    if (!body) return null;
-    const exported = portableMarkdown(body);
-    const sourceText = textDecoder.decode(source.bodyBytes).replaceAll("\r\n", "\n");
-    const roundTrip = exported.omissions.length === 0 &&
-      (exported.markdown === sourceText || exported.markdown === sourceText + "\n");
+    if (!source.convertedBody) return null;
     return {
-      supported: roundTrip,
-      roundTripDigest: roundTrip ? source.bodyDigest : "",
-      body,
+      supported: true,
+      roundTripDigest: source.bodyDigest,
+      body: source.convertedBody,
       metadata: { title: source.title, createdAt: source.createdAt, modifiedAt: source.modifiedAt, folder: source.folder },
       metadataDigest: source.metadataDigest,
       attachments: [], attachmentsVerified: source.attachmentsVerified,
@@ -266,6 +248,7 @@ export function createFlagshipMigrationWeb({
       async read(id) { return richSnapshot("rich-note-" + id); },
       async create(plan) { return richStore.create(plan.logicalID, plan.body, plan.path, {
         createdAt: plan.createdAt, modifiedAt: plan.modifiedAt,
+        starred: plan.starred,
         // Always stage the deterministic copy in Archive until the legacy
         // source has been independently read back as archived.
         archivedAt: plan.archivedAt

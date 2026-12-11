@@ -55,7 +55,6 @@ function snapshot(note) {
     bodySupported: note.bodySupported === true,
     attachmentsVerified: note.attachmentsVerified === true,
     hasPendingDraft: note.hasPendingDraft === true,
-    hasUnresolvedHistory: note.hasUnresolvedHistory === true,
     ancestryKnown: note.ancestryKnown === true,
     provenance: typeof note.provenance === "string" ? note.provenance : ""
   });
@@ -103,7 +102,7 @@ function sameLegacySource(expected, current, { allowArchived = false } = {}) {
     expected.revision === current.revision && expected.bodyDigest === current.bodyDigest &&
     expected.metadataDigest === current.metadataDigest && expected.attachmentsDigest === current.attachmentsDigest &&
     expected.placementDigest === current.placementDigest && current.shared === false &&
-    !current.deleted && !current.hasPendingDraft && !current.hasUnresolvedHistory &&
+    !current.deleted && !current.hasPendingDraft &&
     (allowArchived || Boolean(expected.archived) === Boolean(current.archived)));
 }
 
@@ -180,14 +179,13 @@ export function scanFlagshipMigration({ legacy = [], flagship = [], receipts = [
       continue;
     }
     if (!id || !hasCurrentEvidence(raw) || !source.bodyAvailable || !source.bodySupported ||
-        !source.attachmentsVerified || source.hasPendingDraft || source.hasUnresolvedHistory || !source.ancestryKnown) {
+        !source.attachmentsVerified || source.hasPendingDraft || !source.ancestryKnown) {
       const details = missingEvidence(source);
       if (!id || !source.ancestryKnown) details.push("IDENTITY_UNVERIFIED");
       if (!source.bodyAvailable) details.push("BODY_UNAVAILABLE");
       else if (!source.bodySupported && source.attachmentsVerified) details.push("FORMAT_UNVERIFIED");
       if (!source.attachmentsVerified) details.push("ATTACHMENTS_UNVERIFIED");
       if (source.hasPendingDraft) details.push("PENDING_DRAFT");
-      if (source.hasUnresolvedHistory) details.push("HISTORY_PRESENT");
       result.unsupported.push({ source, reasonCode: "LEGACY_NOTE_UNVERIFIABLE", details });
       continue;
     }
@@ -242,7 +240,7 @@ function checkGate(deps) {
 function sourceMatchesExpected(expected, current) {
   return sameLegacySource(expected, current) && current.shared === false && current.bodyAvailable === true &&
     current.bodySupported === true && current.attachmentsVerified === true && current.ancestryKnown === true &&
-    !current.hasPendingDraft && !current.hasUnresolvedHistory;
+    !current.hasPendingDraft;
 }
 
 function ensureHash(value, label) {
@@ -332,7 +330,7 @@ function resumableCandidate(raw, source, receipt, matches) {
   if (!receipt || !["prepared", "copied", "source-archived"].includes(receipt.phase) ||
       !hasCurrentEvidence(raw) || !source.logicalID || source.shared !== false || source.deleted ||
       !source.bodyAvailable || !source.bodySupported || !source.conversionVerified || !source.attachmentsVerified ||
-      source.hasPendingDraft || source.hasUnresolvedHistory || !source.ancestryKnown) return null;
+      source.hasPendingDraft || !source.ancestryKnown) return null;
   const original = receipt.source;
   const originallyArchived = receipt.originallyArchived ?? original?.archived;
   if (typeof originallyArchived !== "boolean" || original?.recordName !== source.recordName ||
@@ -423,7 +421,7 @@ export async function migrateFlagshipNote(candidate, deps) {
       throw new FlagshipMigrationError("SOURCE_CHANGED", "The archived original changed after the last verified step.");
     }
     if (source?.shared !== false || source.bodySupported !== true || source.attachmentsVerified !== true ||
-        source.ancestryKnown !== true || source.hasPendingDraft || source.hasUnresolvedHistory) {
+        source.ancestryKnown !== true || source.hasPendingDraft) {
       throw new FlagshipMigrationError("NEEDS_REVIEW", "This note is shared, unsupported, or has unresolved local changes.");
     }
     if (!sourceMatchesExpected(expected, source) && !receiptAllowsArchiveRecovery(prior, source)) {
@@ -490,6 +488,7 @@ export async function migrateFlagshipNote(candidate, deps) {
           archivedAt: archiveAt,
           createdAt: source.createdAt,
           modifiedAt: source.modifiedAt,
+          starred: source.starred === true,
           marker
         });
       } catch (error) {

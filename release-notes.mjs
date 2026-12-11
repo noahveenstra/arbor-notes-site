@@ -1,6 +1,11 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.58";
+export const WEB_VERSION = "0.1.59";
 export const releaseNotes = [
+  {
+    version: "0.1.59", date: "2026-12-11",
+    Fixed: ["Legacy notes can convert to Flagship even if they have version history or use a different Markdown spelling. Conversion keeps supported formatting and carries unsupported markup over as editable text."],
+    action: "flagship-migration",
+  },
   {
     version: "0.1.58", date: "2026-12-11",
     Fixed: ["Legacy conversion skips notes already in Archive. Settings shows a reason and diagnostic code for each conversion conflict."],
@@ -298,6 +303,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.59": { title: "Convert the current version of legacy notes" },
   "0.1.58": { title: "Legacy conversion conflict details" },
   "0.1.57": { title: "Even folder spacing" },
   "0.1.56": { title: "Desktop folder spacing" },

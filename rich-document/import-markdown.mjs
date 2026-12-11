@@ -8838,6 +8838,34 @@ function importLegacyBody(bytes) {
     throw error;
   }
 }
+function importLegacyForCutover(bytes) {
+  const exact = importLegacyBody(bytes);
+  if (exact) return exact;
+  const opened = openBody("markdown", bytes);
+  if (opened.kind !== "legacy") return null;
+  const source = opened.text.replace(/\r\n?/gu, "\n");
+  const literal = (text5) => ({ type: "paragraph", runs: [{ text: text5 }] });
+  try {
+    const nodes = fromMarkdown(source, syntax).children;
+    const blocks = nodes.map((node2) => {
+      const raw = source.slice(node2.position.start.offset, node2.position.end.offset);
+      try {
+        const candidate = block(node2);
+        encodeDocument({ format: "arbor.rich-text", version: 1, blocks: [candidate] });
+        return candidate;
+      } catch (error) {
+        if (!(error instanceof TypeError || error instanceof RangeError)) throw error;
+      }
+      return literal(raw);
+    });
+    if (!blocks.length) blocks.push(literal(source));
+    return encodeDocument({ format: "arbor.rich-text", version: 1, blocks });
+  } catch (error) {
+    if (error instanceof TypeError || error instanceof RangeError) return null;
+    throw error;
+  }
+}
 export {
-  importLegacyBody
+  importLegacyBody,
+  importLegacyForCutover
 };

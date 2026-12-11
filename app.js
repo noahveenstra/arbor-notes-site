@@ -47,7 +47,7 @@
       if (params.get("cktrace") === "1" || params.has("cktrace")) counter.enable();
     } catch { /* The request counter is optional and must not block notes. */ }
   }
-  let flagshipMigrationController, flagshipMigrationAdapter, flagshipMigrationBindingKey = "", flagshipMigrationHistory = new Set();
+  let flagshipMigrationController, flagshipMigrationAdapter, flagshipMigrationBindingKey = "";
   let manualOrderOrders = new Map(), manualOrderSyncSignature = "", manualOrderRefreshPromise = null, manualOrderWritePromise = Promise.resolve(), manualOrderAccount = "", manualOrderDrag = null, manualOrderRichReady = false;
   let notePinIndex = new Map(), notePinAccount = "", notePinSignature = "", notePinRefreshPromise = null;
   let notePinMutationRevision = 0, notePinStoreContext = null, notePinModulePromise = null;
@@ -19411,7 +19411,6 @@
     if (!ready) {
       flagshipMigrationAdapter = null;
       flagshipMigrationBindingKey = "";
-      flagshipMigrationHistory = new Set();
     }
     return ready;
   }
@@ -19491,25 +19490,6 @@
     const receipts = await privateNotes.openPrivateFlagshipMigrationReceipts();
     if (!current()) return null;
     const migrationContext = () => captureNoteMetadataContext();
-    const listUnresolvedHistory = async recordNames => {
-      if (!current()) throw Object.assign(new Error("The Apple Account changed."), { code: "ACCOUNT_CHANGED" });
-      const names = [...new Set(recordNames)];
-      const context = await getNoteVersionContext();
-      if (!current() || !context?.current()) throw Object.assign(new Error("Note history could not be read for this account."), { code: "ACCOUNT_CHANGED" });
-      const local = await context.store.readMany(names);
-      if (!current() || !context.current()) throw Object.assign(new Error("The Apple Account changed."), { code: "ACCOUNT_CHANGED" });
-      const found = new Set();
-      for (const name of names) {
-        const entry = local.get(name);
-        if (entry?.rows?.length || entry?.baseline || noteRevisionStore.forNote(state.noteRevisions, name).length) found.add(name);
-      }
-      const sync = noteVersionSyncForContext(context);
-      const remote = await sync.readExistingMany("web", names);
-      if (!current() || !context.current()) throw Object.assign(new Error("The Apple Account changed."), { code: "ACCOUNT_CHANGED" });
-      for (const name of remote) found.add(name);
-      flagshipMigrationHistory = found;
-      return found;
-    };
     const adapter = createFlagshipMigrationWeb({
       accountID: userID,
       ownerVerified: state.user?.userRecordName === userID,
@@ -19538,15 +19518,14 @@
       },
       async readLegacyBody(record) {
         if (fieldValue(record, "bodyStorageRaw") === "asset") return loadAssetBody(record);
-        return String(fieldValue(record, "body") || "");
+        const body = fieldValue(record, "body");
+        return typeof body === "string" ? body : null;
       },
       archiveLegacy: changeFlagshipLegacyArchive,
       restoreLegacy: (recordName, revision) => changeFlagshipLegacyArchive(recordName, revision, null, null),
       hasPendingDraft: name => Boolean(noteEditInProgress(name) || state.noteSaveFlights.has(name) || pendingEditFor(name) ||
         state.recoveredEditNames.has(name) || state.pendingNewNoteRecords.has(name) ||
         name === state.selectedRecordName && (state.dirty || state.saveFlightCount > 0)),
-      hasUnresolvedHistory: name => flagshipMigrationHistory.has(name),
-      listUnresolvedHistory,
       titleFromMarkdown: body => splitDocument(body).title,
       richStore,
       async listRichNotes() {

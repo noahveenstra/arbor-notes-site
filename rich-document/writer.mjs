@@ -2460,6 +2460,7 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
       folder: (path || "").split("/").slice(0, -1).join("/"),
       archived: fields.archivedAt?.value != null || /^Archive\//iu.test(path || ""),
       archivedAt: fields.archivedAt?.value ?? null,
+      starred: Number(fields.isStarred?.value || 0) !== 0,
       shared: Boolean(record.share || record.parent || record.shareInfo),
       revision: record.recordChangeTag,
       format: "arbor.rich-text",
@@ -2650,7 +2651,7 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
   async function write(id, opened, bytes, folder, dates = {}) {
     const name = recordName(id);
     checkSession();
-    const { modifiedAt = Date.now(), createdAt = modifiedAt, archivedAt = null } = dates;
+    const { modifiedAt = Date.now(), createdAt = modifiedAt, archivedAt = null, starred = false } = dates;
     const validTime = (value) => Number.isSafeInteger(value) && Number.isFinite(new Date(value).getTime());
     if (modifiedAt !== null && !validTime(modifiedAt) || !opened && !validTime(createdAt) || !opened && archivedAt !== null && !validTime(archivedAt)) {
       throw new TypeError("Expected valid rich note timestamps.");
@@ -2676,6 +2677,7 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
     if (modifiedAt !== null) fields.modifiedAt = field("TIMESTAMP", modifiedAt);
     if (!opened) {
       fields.createdAt = field("TIMESTAMP", createdAt);
+      if (starred === true) fields.isStarred = field("INT64", 1);
       if (folder) fields.relativePath = field("STRING", folder + "/" + name);
       if (archivedAt !== null) fields.archivedAt = field("TIMESTAMP", archivedAt);
     }

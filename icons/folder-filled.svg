@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="20px" height="17px" viewBox="0 0 20 17" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+    <title>folder-filled</title>
+    <g id="Components" stroke="none" stroke-width="1" fill="none" fill-rule="evenodd">
+        <g id="Folder-selection-on-capture---Expanded" transform="translate(-9, -123)" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="1.5">
+            <path d="M10,127 L10,136 C10,137.656854 11.3431458,139 13,139 L25,139 C26.6568542,139 28,137.656854 28,136 L28,129.647059 C28,127.990205 26.6568542,126.647059 25,126.647059 L21.452163,126.647059 C20.8326159,126.647059 20.2282635,126.455245 19.7221134,126.097962 L17.5278866,124.549096 C17.0217365,124.191814 16.4173841,124 15.797837,124 L13,124 C11.3431458,124 10,125.343146 10,127 Z" id="Path-5"></path>
+        </g>
+    </g>
+</svg>

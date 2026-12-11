@@ -132,7 +132,7 @@ export function setGlassMaterial(material) {
   style.setProperty("--glass-body-color", glassTint(material, "var(--workspace-accent)"));
   if (startRenderer) {
     // Keep the CSS material available while the optional optical renderer loads.
-    void import("./glass-material.mjs?v=classic-material").catch(() => {});
+    void import("./glass-material.mjs?v=desktop-export-layout").catch(() => {});
   }
   document.dispatchEvent(new Event("arbor:glass-material"));
 }

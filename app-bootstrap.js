@@ -21,7 +21,7 @@ const CLOUDKIT_WEB_ZONE_URL = "./cloudkit-web-zone.mjs?v=arb-17-native-field-con
 const CLOUDKIT_WEB_SERVICES_URL = "./cloudkit-encrypted-web-services.mjs?v=arb-441-fixed-length-upload-20261204";
 const NOTE_SELECTION_URL = "./note-selection.mjs?v=arb-221-post370-20261127-a";
 const NOTE_METADATA_URL = "./note-metadata.mjs?v=arb-288-delete-marker";
-const APP_SCRIPT_URL = "./app.js?v=arb-484-writing-sync";
+const APP_SCRIPT_URL = "./app.js?v=desktop-export-layout";
 const UI_SCALE_URL = "./ui-scale.mjs?v=arb-446-scale-baseline-20261204";
 const PROOFREADING_SCHEDULE_URL = "./proofreading-schedule.mjs?v=arb-260-coverage";
 let startupStatusTimer = null;
@@ -250,7 +250,7 @@ async function startApp() {
   } catch (error) {
     console.warn("Scheduled proofreading is unavailable.", error);
   }
-  globalThis.ArborGlassPreferences = await importModule("./glass-preferences.mjs?v=classic-material");
+  globalThis.ArborGlassPreferences = await importModule("./glass-preferences.mjs?v=desktop-export-layout");
   await rustSearchPromise;
   await appendClassicScript(NOTE_SORT_URL);
   if (!isSamplePreview && !cloudKitLoaded) {

@@ -7134,13 +7134,20 @@
     applyLayout();
   }
 
+  // Menus and rails can inherit different magnification from application Settings.
+  function elementZoom(element) {
+    if (element.currentCSSZoom) return element.currentCSSZoom;
+    const style = getComputedStyle(element);
+    return Number.parseFloat(style.getPropertyValue("--app-scale")) || 1;
+  }
+
   function beginPaneResize(event, name) {
     if (event.button !== 0 || !event.isPrimary) return;
     event.preventDefault();
     const before = capturePreferences();
     const startX = event.clientX;
-    const zoom = Number.parseFloat(getComputedStyle(document.body).zoom) || 1;
     const rail = $(name === "sidebar" ? "sidebar" : "list-panel");
+    const zoom = elementZoom(rail);
     const initial = rail.getBoundingClientRect().width / zoom;
     const defaultWidth = defaultLayout[name + "Width"];
     document.body.classList.add("is-resizing-pane");
@@ -8252,18 +8259,9 @@
     return path ? path.split("/").pop() : "All Notes";
   }
 
-  function syncCaptureShortcut() {
-    const slot = $("capture-shortcut");
-    if (!slot) return;
-    const api = window.ArborShortcuts;
-    const binding = (state.shortcutBindings || []).find(function (item) { return item.id === "new-note"; });
-    slot.textContent = binding && api ? api.formatShortcut(binding, shortcutPlatformIsApple()) : "";
-  }
-
   function syncCaptureComposer() {
     const label = $("capture-folder-label");
     if (label) label.textContent = captureFolderLabel(captureDraft?.folder || "");
-    syncCaptureShortcut();
     if ($("capture-folder-menu") && !$("capture-folder-menu").hidden) renderCaptureFolderMenu();
   }
 
@@ -8283,12 +8281,15 @@
     if (!menu || !trigger || !form) return;
     const triggerRect = trigger.getBoundingClientRect();
     const formRect = form.getBoundingClientRect();
-    const zoom = Number.parseFloat(getComputedStyle(document.body).zoom) || 1;
-    const maxHeight = Math.min(320, (window.innerHeight - 24) / zoom);
-    const top = Math.max(12, Math.min(triggerRect.top, window.innerHeight - 12 - Math.min(menu.scrollHeight + 2, maxHeight) * zoom));
-    menu.style.left = ((triggerRect.left - formRect.left) / zoom - form.clientLeft) + "px";
-    menu.style.top = ((top - formRect.top) / zoom - form.clientTop) + "px";
+    const zoom = elementZoom(form);
+    const preferredHeight = parseFloat(getComputedStyle(menu).getPropertyValue("--picker-max-height")) || 320;
+    const inset = 12;
+    const maxHeight = Math.min(preferredHeight, (window.innerHeight - 2 * inset) / zoom);
     menu.style.maxHeight = maxHeight + "px";
+    const top = Math.max(inset, Math.min(triggerRect.top, window.innerHeight - inset - menu.offsetHeight * zoom));
+    const left = Math.max(inset, Math.min(triggerRect.left, window.innerWidth - inset - menu.offsetWidth * zoom));
+    menu.style.left = ((left - formRect.left) / zoom - form.clientLeft) + "px";
+    menu.style.top = ((top - formRect.top) / zoom - form.clientTop) + "px";
   }
 
   function renderCaptureFolderMenu() {
@@ -8296,13 +8297,15 @@
     if (!menu) return;
     const current = captureDraft?.folder || "";
     menu.replaceChildren();
-    function addRow(path, depth) {
+    function addRow(path, depth, currentShortcut = false) {
       const button = document.createElement("button");
       button.type = "button";
       button.title = path || "All Notes";
-      button.className = "capture-folder-option" + (path === current ? " is-selected" : "");
-      button.setAttribute("role", "menuitemradio");
-      button.setAttribute("aria-checked", path === current ? "true" : "false");
+      button.className = "capture-folder-option";
+      button.setAttribute("role", currentShortcut ? "menuitem" : "menuitemradio");
+      if (currentShortcut) button.setAttribute("aria-label", "Current destination, " + captureFolderLabel(path));
+      else button.setAttribute("aria-checked", String(path === current));
+      button.tabIndex = -1;
       button.style.paddingLeft = (10 + depth * 10) + "px";
       button.appendChild(folderIcon());
       const name = document.createElement("span");
@@ -8322,15 +8325,18 @@
       menu.appendChild(button);
       return button;
     }
-    addRow(current, 0);
+    const folders = orderedFoldersForTree();
+    const currentInTree = folders.some(folder => folder.path === current);
+    addRow(current, 0, currentInTree);
+    if (!folders.length) return;
     const divider = document.createElement("div");
     divider.className = "capture-folder-divider";
     divider.setAttribute("role", "separator");
     menu.appendChild(divider);
-    if (current) addRow("", 0);
-    orderedFoldersForTree().forEach(function (folder) {
-      if (folder.path !== current) addRow(folder.path, folder.path.split("/").length - 1);
+    folders.forEach(function (folder) {
+      addRow(folder.path, folder.path.split("/").length - 1);
     });
+    if (current) addRow("", 0);
   }
 
   function openCaptureFolderMenu() {
@@ -8340,10 +8346,10 @@
     renderCaptureFolderMenu();
     menu.hidden = false;
     menu.inert = false;
+    menu.scrollTop = 0;
     trigger.setAttribute("aria-expanded", "true");
     positionCaptureFolderMenu();
-    const selected = menu.querySelector('[aria-checked="true"]') || menu.querySelector("button");
-    if (selected) selected.focus({ preventScroll: true });
+    menu.querySelector("button")?.focus({ preventScroll: true });
   }
 
   function persistCapture(draft) {
@@ -8523,7 +8529,7 @@
     const editor = $("note-pane").getBoundingClientRect();
     const workspace = frame.getBoundingClientRect();
     const pane = editor.width ? editor : workspace;
-    const scale = workspace.width / frame.offsetWidth || 1;
+    const scale = elementZoom(dialog);
     dialog.style.setProperty("--search-center", (pane.left + pane.width / 2) / scale + "px");
     dialog.style.setProperty("--search-pane-width", pane.width / scale + "px");
   }
@@ -9304,7 +9310,8 @@
   function fitTitle() {
     const title = $("note-title");
     title.style.height = "auto";
-    title.style.height = Math.max(desktopWorkspace.matches ? 34 : 44, title.scrollHeight) + "px";
+    const minHeight = Number.parseFloat(getComputedStyle(title).minHeight) || 0;
+    title.style.height = Math.max(minHeight, title.scrollHeight) + "px";
   }
 
   function editorBlockForNode(body, node) {
@@ -11814,7 +11821,7 @@
     const bounds = mark.getBoundingClientRect();
     const padding = 10;
     const gap = 6;
-    const zoom = Number.parseFloat(getComputedStyle(document.body).zoom) || 1;
+    const zoom = elementZoom(popover);
     popover.style.maxWidth = Math.max(0, (window.innerWidth - padding * 2) / zoom) + "px";
     const above = Math.max(0, bounds.top - padding - gap);
     const below = Math.max(0, window.innerHeight - bounds.bottom - padding - gap);
@@ -12513,7 +12520,7 @@
     if (!$("note-workspace").hidden) {
       const bounds = scroller.getBoundingClientRect();
       const pageBounds = page.getBoundingClientRect();
-      const zoom = Number.parseFloat(getComputedStyle(document.body).zoom) || 1;
+      const zoom = elementZoom(scroller);
       layer = document.createElement("div");
       layer.className = "desktop-note-transition";
       layer.inert = true;
@@ -12523,6 +12530,12 @@
         width: bounds.width / zoom + "px", height: bounds.height / zoom + "px"
       });
       const contents = page.cloneNode(true);
+      contents.querySelector(".note-title").value = $("note-title").value;
+      const pageStyle = getComputedStyle(page);
+      for (const property of ["--note-header-font-current", "--note-header-style-current",
+        "--note-body-font-current", "--note-body-style-current", "--note-body-weight-current"]) {
+        contents.style.setProperty(property, pageStyle.getPropertyValue(property));
+      }
       contents.removeAttribute("id");
       contents.querySelectorAll("[id], [autofocus], [contenteditable]").forEach(node => {
         node.removeAttribute("id");
@@ -20163,7 +20176,7 @@
     $("archive-note-button").textContent = archived ? "Restore from Archive" : "Move to Archive";
     $("archive-note-button").setAttribute("aria-label", archived ? "Restore note from Archive" : "Move note to Archive");
     setMotionVisibility(menu, true);
-    const zoom = Number.parseFloat(getComputedStyle(document.body).zoom) || 1;
+    const zoom = elementZoom(menu);
     const width = menu.offsetWidth;
     const height = menu.offsetHeight;
     const maxLeft = Math.max(8, window.innerWidth / zoom - width - 8);
@@ -20204,7 +20217,7 @@
   }
 
   function positionNoteContextMenu(menu, clientX, clientY) {
-    const zoom = Number.parseFloat(getComputedStyle(document.body).zoom) || 1;
+    const zoom = elementZoom(menu);
     const inset = 12;
     const x = clientX ?? (Number.parseFloat(menu.style.left) || 0) * zoom;
     const y = clientY ?? (Number.parseFloat(menu.style.top) || 0) * zoom;
@@ -20217,7 +20230,7 @@
     const trigger = $("context-move-folder");
     const submenu = $("note-folder-submenu");
     if (!menu || !trigger || !submenu || submenu.hidden) return;
-    const zoom = Number.parseFloat(getComputedStyle(document.body).zoom) || 1;
+    const zoom = elementZoom(menu);
     const menuLeft = (Number.parseFloat(menu.style.left) || 0) * zoom;
     const menuTop = (Number.parseFloat(menu.style.top) || 0) * zoom;
     const menuWidth = menu.offsetWidth * zoom;
@@ -20283,7 +20296,7 @@
     const trigger = $("folder-context-move");
     const submenu = $("folder-move-submenu");
     if (!menu || menu.hidden || !trigger || trigger.hidden || !submenu || submenu.hidden) return;
-    const zoom = Number.parseFloat(getComputedStyle(document.body).zoom) || 1;
+    const zoom = elementZoom(menu);
     const menuLeft = (Number.parseFloat(menu.style.left) || 0) * zoom;
     const menuTop = (Number.parseFloat(menu.style.top) || 0) * zoom;
     const menuWidth = menu.offsetWidth * zoom;
@@ -20389,7 +20402,7 @@
     $("folder-context-move").setAttribute("aria-expanded", "false");
     setMotionVisibility($("folder-move-submenu"), false);
     setMotionVisibility(menu, true);
-    const zoom = Number.parseFloat(getComputedStyle(document.body).zoom) || 1;
+    const zoom = elementZoom(menu);
     const width = menu.offsetWidth;
     const height = menu.offsetHeight;
     const maxLeft = Math.max(8, window.innerWidth / zoom - width - 8);
@@ -20704,7 +20717,7 @@
       if (!highlight.isConnected) group.appendChild(highlight);
       const bounds = row.getBoundingClientRect();
       const host = group.getBoundingClientRect();
-      const zoom = Number.parseFloat(getComputedStyle(document.body).zoom) || 1;
+      const zoom = elementZoom(group);
       highlight.classList.toggle("is-entering", entering);
       highlight.style.width = bounds.width / zoom + "px";
       highlight.style.height = bounds.height / zoom + "px";
@@ -20749,6 +20762,13 @@
     wireWorkspaceHover(document.querySelector(".settings-sections"), "button");
     wireWorkspaceHover($("settings-search-results"), ".settings-search-result");
     desktopWorkspace.addEventListener("change", () => noteTransition?.());
+    let notePageWidth = 0;
+    new ResizeObserver(entries => {
+      const width = entries[0].contentRect.width;
+      if (width === notePageWidth) return;
+      notePageWidth = width;
+      if (!$("note-title").hidden) fitTitle();
+    }).observe($("note-page"));
     reducedWorkspaceMotion.addEventListener("change", () => noteTransition?.());
     wireShortcutTooltips();
     $("settings-reorganize").addEventListener("click", () => {
@@ -21396,7 +21416,7 @@
     window.addEventListener("resize", function () {
       if (!$("folder-context-menu").hidden) {
         const folderMenu = $("folder-context-menu");
-        const zoom = Number.parseFloat(getComputedStyle(document.body).zoom) || 1;
+        const zoom = elementZoom(folderMenu);
         const maxLeft = Math.max(8, window.innerWidth / zoom - folderMenu.offsetWidth - 8);
         const maxTop = Math.max(8, window.innerHeight / zoom - folderMenu.offsetHeight - 8);
         folderMenu.style.left = Math.max(8, Math.min(maxLeft, Number.parseFloat(folderMenu.style.left) || 8)) + "px";
@@ -21534,10 +21554,17 @@
         focusCaptureInput();
         return;
       }
-      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      let next;
+      if (event.key === "Home") next = items[0];
+      else if (event.key === "End") next = items.at(-1);
+      else if (event.key === "ArrowDown") next = items[(index + 1) % items.length];
+      else if (event.key === "ArrowUp") next = items[(index + items.length - 1) % items.length];
+      else if (event.key === "Tab") {
+        closeCaptureFolderMenu();
+        (event.shiftKey ? $("capture-folder-trigger") : $("capture-submit")).focus();
+      } else return;
       event.preventDefault();
-      const next = items[(index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length];
-      if (next) next.focus();
+      next?.focus();
     });
     $("capture-input").addEventListener("input", function () {
       resizeCaptureInput();

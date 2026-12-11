@@ -1,6 +1,13 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.63";
+export const WEB_VERSION = "0.1.64";
 export const releaseNotes = [
+  {
+    version: "0.1.64", date: "2026-12-11",
+    Fixed: [
+      "Arbor restores the compact scale on laptops and tightens spacing in the sidebar, note list, tabs, and editor.",
+      "Quick Capture keeps its folder picker within view, including with a long draft or increased browser zoom.",
+    ],
+  },
   {
     version: "0.1.63", date: "2026-12-11",
     Improved: [
@@ -325,6 +332,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.64": { title: "Tighter desktop spacing" },
   "0.1.63": { title: "Quick Capture stays in place" },
   "0.1.62": { title: "Review legacy note conflicts side by side" },
   "0.1.61": { title: "Compare the content of legacy duplicates" },

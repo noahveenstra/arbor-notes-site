@@ -38,7 +38,7 @@
   <link rel="stylesheet" href="./settings.css?v=arb-488-review">
   <link rel="stylesheet" href="./pwa.css?v=reliable-update-banner">
   <link rel="stylesheet" href="./shortcuts.css?v=arb-305-recall-toolbar">
-  <link rel="stylesheet" href="./desktop-workspace.css?v=desktop-shell-0.1.57">
+  <link rel="stylesheet" href="./desktop-workspace.css?v=desktop-export-layout">
   <script src="./cloudkit-config.js?v=arb-215-popup-20261128-b" data-required-global="ARBOR_CLOUDKIT_CONFIG"></script>
   <script type="module" src="./shortcuts.js?v=arb-445-recall-20261204" data-required-global="ArborShortcuts"></script>
   <script src="./markdown.js?v=arb-264-list-spacing" data-required-global="ArborMarkdown" defer></script>
@@ -58,7 +58,7 @@
   <script src="./note-sync.js?v=arb-488-review" data-required-global="ArborNoteSync" defer></script>
   <script src="./launch-library.js?v=arb-14-edit-journal" data-required-global="ArborLaunchLibrary" defer></script>
   <script src="./auto-filing-preference.js" data-required-global="ArborAutoFilingPreference" defer></script>
-  <script src="./app-bootstrap.js?v=auto-filing-capture-20261207" defer></script>
+  <script src="./app-bootstrap.js?v=desktop-export-layout" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -230,7 +230,7 @@
       <header class="sidebar-header">
         <button class="sidebar-brand" id="sidebar-brand" type="button" aria-label="Collapse navigation (Arbor logo)" title="Collapse navigation" aria-controls="sidebar" aria-expanded="true"><img src="./icons/icon-monochrome-192.png" alt="Arbor"></button>
         <button class="sidebar-collapse-button" id="collapse-sidebar-button" type="button" aria-label="Collapse navigation" title="Collapse navigation" aria-controls="sidebar" aria-expanded="true">
-          <svg class="sidebar-toggle-icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="2.75" y="2.75" width="14.5" height="14.5" rx="2.25"></rect><path d="M7.25 3.25v13.5"></path></svg>
+          <svg class="sidebar-toggle-icon" viewBox="0 0 22 22" aria-hidden="true"><rect x="1" y="1" width="20" height="20" rx="3" stroke-width="2"></rect><rect x="3.85" y="4" width="5" height="14" rx="2" fill="currentColor" stroke="none"></rect></svg>
         </button>
       </header>
       <div class="side-top">
@@ -395,7 +395,7 @@
           <div class="note-header-actions">
             <button class="note-actions-button" id="note-attach-button" type="button" aria-label="Attach files" title="Attach files" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 13.5 15.5 6a2.1 2.1 0 0 1 3 3l-8.3 8.3a3.7 3.7 0 0 1-5.2-5.2l9-9"/></svg><span>Attach</span></button>
             <button class="note-actions-button" id="note-move-folder-button" type="button" aria-label="Move to folder" title="Move to folder" aria-haspopup="menu" aria-controls="note-folder-submenu" aria-expanded="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5h6l1.8 2h9.2v8.8a1.7 1.7 0 0 1-1.7 1.7H5.2a1.7 1.7 0 0 1-1.7-1.7z"></path><path d="M7 13h10m-4-4 4 4-4 4"></path></svg></button>
-            <button class="note-actions-button" id="note-actions-button" type="button" aria-label="About this note" title="About this note" aria-controls="about-note-panel" aria-expanded="false"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.75" y="2.75" width="14.5" height="14.5" rx="2.25"></rect><rect x="12" y="4.5" width="3.4" height="11" rx="1.2" fill="currentColor" stroke="none"></rect></svg></button>
+            <button class="note-actions-button" id="note-actions-button" type="button" aria-label="About this note" title="About this note" aria-controls="about-note-panel" aria-expanded="false"><svg viewBox="0 0 21 21" aria-hidden="true"><rect x="1" y="1" width="19" height="19" rx="3" stroke-width="2"></rect><rect x="12.2" y="2.625" width="6.175" height="15.75" rx="2" fill="currentColor" stroke="none"></rect></svg></button>
           </div>
         </header>
         <div class="editor-scroll">
@@ -408,7 +408,7 @@
             <textarea class="note-title" id="note-title" rows="1" maxlength="180" aria-label="Note title" placeholder="Untitled"></textarea>
             <div id="shared-attachment-files" role="group" aria-label="Shared attachments" hidden></div>
             <div class="note-attachment-drop-feedback" id="note-attachment-drop-feedback" role="status" aria-live="polite" hidden>Drop files to attach</div>
-            <div id="rich-editor"></div>
+            <div id="rich-editor" class="rich-editor"></div>
             <div class="filing-actions" id="editor-filing-result" aria-live="polite" hidden></div>
             <div id="shared-note-cursors" class="shared-note-cursors" aria-hidden="true"></div>
             <div id="shared-page-feedback" hidden>
@@ -709,9 +709,9 @@
             <span class="folder-glyph" aria-hidden="true"></span>
             <span id="capture-folder-label">All Notes</span>
           </button>
-          <button class="capture-submit" id="capture-submit" type="submit">
+          <button class="capture-submit" id="capture-submit" type="submit" aria-keyshortcuts="Enter">
             <span>Create Note</span>
-            <kbd id="capture-shortcut"></kbd>
+            <kbd aria-hidden="true">↵</kbd>
           </button>
         </div>
       </div>

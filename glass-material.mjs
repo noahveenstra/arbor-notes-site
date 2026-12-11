@@ -1,13 +1,14 @@
 import { backgroundRectangles, paintBackground, sampleWorkspace } from "./glass-scene.mjs?v=arb-316";
 import { drawGlass, glassSamplingInset } from "./liquid-glass-renderer.mjs?v=arb-316";
 
-import { readGlassMaterial } from "./glass-preferences.mjs?v=classic-material";
+import { readGlassMaterial } from "./glass-preferences.mjs?v=desktop-export-layout";
 import { drawGlassPreviewScene } from "./glass-preview-scenes.mjs?v=arb-315";
 import { gelatinousPull, glassDeformationForSize } from "./vendor/liquid-glass-web/motion.mjs";
 
 const readingOverlaySelector = ".recall-results, .note-action-menu, .note-context-menu, .note-folder-submenu";
 const largeSurfaceSelector = ".recall-results, .about-note-panel";
 const surfaceSelector = ".note-tab-group, .note-action-menu, .note-context-menu, .note-folder-submenu, .correction-popover, " + largeSurfaceSelector;
+const desktop = matchMedia("(min-width: 900px)");
 const root = document.documentElement;
 const frame = document.getElementById("app-frame");
 const settings = document.getElementById("settings-modal");
@@ -218,7 +219,8 @@ function refresh() {
     const offscreen = box.right <= (viewport?.left ?? 0) || box.left >= (viewport?.right ?? innerWidth) ||
       box.bottom <= 0 || box.top >= innerHeight;
     const drawerInMotion = surface.matches(".about-note-panel") && (!surface.classList.contains("is-open") || !inView.has(surface));
-    if (disabled || drawerInMotion || !width || !height || offscreen ||
+    if (disabled || (desktop.matches && surface.matches(".note-tab-group")) ||
+        drawerInMotion || !width || !height || offscreen ||
         getComputedStyle(surface).visibility !== "visible") {
       unmount(surface);
       continue;

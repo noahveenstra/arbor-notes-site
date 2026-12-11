@@ -1,4 +1,4 @@
-import { flagshipDigest, migrateFlagshipNote, restoreFlagshipLegacy, scanFlagshipMigration } from "./flagship-migration.mjs";
+import { continuesArchivedMigration, flagshipDigest, migrateFlagshipNote, restoreFlagshipLegacy, scanFlagshipMigration } from "./flagship-migration.mjs";
 
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
@@ -24,7 +24,7 @@ function noteFolder(path) {
 }
 
 function isArchived(record) {
-  return value(record, "archivedAt") != null || /^Archive\//iu.test(String(value(record, "relativePath") || ""));
+  return value(record, "archivedAt") != null || /^Archive(?:\/|$)/iu.test(String(value(record, "relativePath") || ""));
 }
 
 function canonicalID(record) {
@@ -159,7 +159,8 @@ export function createFlagshipMigrationWeb({
     if (!note && !summary) return null;
     if (!note || note.shared === true) {
       return { recordName: noteName, recordType: "ArborNote", logicalID: id, noteUUID: id,
-        title: summary?.title || "Untitled", revision: summary?.revision || "", shared: summary?.shared,
+        title: summary?.title || "Untitled", revision: summary?.revision || "", shared: note?.shared ?? summary?.shared,
+        archived: note?.archived ?? summary?.archived,
         deleted: false, bodyAvailable: false, bodySupported: false, attachmentsVerified: false,
         hasPendingDraft: summary?.filingEligible === false, hasUnresolvedHistory: false, ancestryKnown: true };
     }
@@ -172,6 +173,7 @@ export function createFlagshipMigrationWeb({
     } catch (_) {
       return { recordName: noteName, recordType: "ArborNote", logicalID: id, noteUUID: id,
         title: summary?.title || "Untitled", revision: note.revision, shared: note.shared,
+        archived: note.archived,
         deleted: false, bodyAvailable: false, bodySupported: false, attachmentsVerified: false,
         hasPendingDraft: summary?.filingEligible === false, hasUnresolvedHistory: false, ancestryKnown: true };
     }
@@ -196,16 +198,21 @@ export function createFlagshipMigrationWeb({
 
   async function scan() {
     check();
-    const records = await listLegacyRecords();
+    const records = (await listLegacyRecords()).filter(record =>
+      record?.recordType === "ArborNote" && typeof record.recordName === "string" && !record.deleted);
     check();
-    if (listUnresolvedHistory) await listUnresolvedHistory(records.map(record => record.recordName));
+    const receiptRows = await receipts.readMany(records.map(record => record.recordName));
+    check();
+    const interrupted = new Set(receiptRows.filter(continuesArchivedMigration).map(receipt => receipt.source.recordName));
+    const inScope = records.filter(record => !isArchived(record) || interrupted.has(record.recordName));
+    if (listUnresolvedHistory && inScope.length) await listUnresolvedHistory(inScope.map(record => record.recordName));
     check();
     const legacy = [];
-    for (const record of records) {
+    for (const record of inScope) {
       check();
-      if (record?.recordType !== "ArborNote" || typeof record.recordName !== "string") continue;
       legacy.push(await readSource(record.recordName));
     }
+    if (!legacy.length) return { ...scanFlagshipMigration(), archivedIgnored: records.length };
     const richRows = await listRichNotes();
     check();
     const flagship = [];
@@ -214,9 +221,10 @@ export function createFlagshipMigrationWeb({
       const note = await richSnapshot(entry);
       if (note) flagship.push(note);
     }
-    const receiptRows = await receipts.readMany(legacy.map(note => note.recordName));
     check();
-    return scanFlagshipMigration({ legacy, flagship, receipts: receiptRows });
+    const result = scanFlagshipMigration({ legacy, flagship, receipts: receiptRows });
+    result.archivedIgnored += records.length - inScope.length;
+    return result;
   }
 
   async function convert(source) {

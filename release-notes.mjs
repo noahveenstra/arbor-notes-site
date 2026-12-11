@@ -1,6 +1,11 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.57";
+export const WEB_VERSION = "0.1.58";
 export const releaseNotes = [
+  {
+    version: "0.1.58", date: "2026-12-11",
+    Fixed: ["Legacy conversion skips notes already in Archive. Settings shows a reason and diagnostic code for each conversion conflict."],
+    action: "flagship-migration",
+  },
   {
     version: "0.1.57", date: "2026-12-10",
     Improved: ["Folder rows and the notes inside them use one even spacing. A closed folder no longer leaves a gap."],
@@ -293,6 +298,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.58": { title: "Legacy conversion conflict details" },
   "0.1.57": { title: "Even folder spacing" },
   "0.1.56": { title: "Desktop folder spacing" },
   "0.1.55": { title: "Desktop folder icons" },

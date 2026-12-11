@@ -19554,7 +19554,7 @@
         await library.discover(true, current);
         if (!current() || !library.discoveryReady) throw new Error("The complete Flagship list could not be verified.");
         return [...library.notes.values()].map(note => ({ recordName: note.recordName, title: note.title,
-          revision: note.revision, shared: note.shared, filingEligible: note.filingEligible }));
+          revision: note.revision, shared: note.shared, archived: note.archived, filingEligible: note.filingEligible }));
       },
       receipts
     });

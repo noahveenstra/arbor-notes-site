@@ -5,7 +5,7 @@ const categories = [
   ["unsupported", "Unsupported · review"], ["skipped", "Skipped"], ["incomplete", "Interrupted · resume"]
 ];
 
-function safeMessage(error) {
+function errorMessage(error) {
   const code = error?.code;
   if (code === "OFFLINE") return "You are offline. The originals remain unchanged; reconnect and press the button again.";
   if (code === "THROTTLED" || code === "REQUEST_RATE_LIMITED" || code === "RATE_LIMITED") return "iCloud is limiting requests. Progress is saved; wait for the cooldown, then press the button again.";
@@ -18,8 +18,49 @@ function safeMessage(error) {
   return "Conversion paused safely. Originals remain recoverable; press the button again to retry or resume.";
 }
 
+function safeMessage(error) {
+  const code = typeof error?.code === "string" && /^[A-Z][A-Z0-9_]{1,63}$/u.test(error.code)
+    ? error.code : "MIGRATION_UNEXPECTED_ERROR";
+  return errorMessage(error) + " (" + code + ")";
+}
+
 function labelFor(row) {
   return row.source?.title || "Untitled";
+}
+
+const detailLabels = {
+  RECORD_NAME_MISSING: "record name missing",
+  RECORD_TYPE_MISSING: "record type missing",
+  REVISION_MISSING: "current iCloud revision unavailable",
+  BODY_DIGEST_MISSING: "content fingerprint unavailable",
+  METADATA_DIGEST_MISSING: "note details could not be verified",
+  ATTACHMENTS_DIGEST_MISSING: "attachment fingerprint unavailable",
+  PLACEMENT_DIGEST_MISSING: "folder fingerprint unavailable",
+  IDENTITY_UNVERIFIED: "note ID could not be verified",
+  BODY_UNAVAILABLE: "note content could not be read",
+  FORMAT_UNVERIFIED: "the current format or note settings could not be preserved",
+  ATTACHMENTS_UNVERIFIED: "attachments could not be verified",
+  PENDING_DRAFT: "an unsynced draft exists",
+  HISTORY_PRESENT: "existing version history needs to be preserved",
+  SOURCE_CONVERSION_UNVERIFIED: "legacy content conversion could not be verified",
+  CONTENT_MISMATCH: "content or formatting differs",
+  METADATA_MISMATCH: "saved note details differ",
+  ATTACHMENTS_MISMATCH: "attachments differ",
+  FOLDER_MISMATCH: "folder differs",
+  ARCHIVE_STATE_MISMATCH: "one copy is in Archive"
+};
+
+function diagnosticText(row) {
+  if (row.reasonCode === "DUPLICATE_LOGICAL_IDENTITY") {
+    return `Multiple records share this note ID (${row.legacyCount} legacy, ${row.flagshipCount} Flagship).`;
+  }
+  if (row.reasonCode === "COMPLETED_COPY_MISSING") return "The migration receipt exists, but its Flagship copy is missing.";
+  if (row.reasonCode === "VERIFIED_RESUME_AVAILABLE") return "The previous conversion can resume.";
+  if (row.reasonCode === "MIGRATION_EVIDENCE_INCOMPLETE") return "The saved conversion step could not be verified against the current records.";
+  const details = (row.details || []).map(code => detailLabels[code] || code).join(", ");
+  if (row.reasonCode === "FLAGSHIP_COPY_MISMATCH") return "Flagship already has this note ID. " + details + ".";
+  if (row.reasonCode === "FLAGSHIP_COPY_UNVERIFIABLE") return "The Flagship copy could not be verified. " + details + ".";
+  return details ? "Legacy note could not be verified. " + details + "." : "";
 }
 
 export function bindFlagshipMigrationSettings({ root, scan, migrate, recover, onRefresh, sessionKey = "" }) {
@@ -74,9 +115,22 @@ export function bindFlagshipMigrationSettings({ root, scan, migrate, recover, on
         const list = document.createElement("ul");
         for (const row of rows) {
           const item = document.createElement("li");
+          const copy = document.createElement("div");
+          copy.className = "flagship-migration-item-copy";
           const name = document.createElement("span");
           name.textContent = labelFor(row);
-          item.append(name);
+          copy.append(name);
+          if (row.reasonCode) {
+            const diagnostic = document.createElement("small");
+            diagnostic.className = "flagship-migration-diagnostic";
+            const code = document.createElement("code");
+            code.textContent = row.reasonCode;
+            const explanation = document.createElement("span");
+            explanation.textContent = diagnosticText(row);
+            diagnostic.append(code, explanation);
+            copy.append(diagnostic);
+          }
+          item.append(copy);
           if (key === "conflicts" && row.receipt?.phase === "complete" && row.source.archived && recover) {
             const action = document.createElement("button");
             action.type = "button";
@@ -90,6 +144,12 @@ export function bindFlagshipMigrationSettings({ root, scan, migrate, recover, on
         section.append(list);
       }
       results.append(section);
+    }
+    if (result.archivedIgnored) {
+      const summary = document.createElement("p");
+      summary.className = "settings-description";
+      summary.textContent = `Archived legacy notes ignored: ${result.archivedIgnored}.`;
+      results.append(summary);
     }
   }
 
@@ -113,14 +173,13 @@ export function bindFlagshipMigrationSettings({ root, scan, migrate, recover, on
         await migrate(candidate);
         completed += 1;
       } catch (error) {
-        failure = error;
-        status.textContent = safeMessage(error);
+        failure = { error, title: labelFor(candidate) };
         break;
       }
     }
     setRunning(false);
     if (paused) status.textContent = "Paused after " + completed + " of " + candidates.length + ". Progress is saved; press the button again to continue.";
-    else if (failure) status.textContent = "Stopped after " + completed + " of " + candidates.length + ". " + safeMessage(failure);
+    else if (failure) status.textContent = "Stopped at “" + failure.title + "” after " + completed + " of " + candidates.length + ". " + safeMessage(failure.error);
     else status.textContent = "Finished " + completed + (completed === 1 ? " note. " : " notes. ") + "Verified originals are in Archive. Conflicts and unsupported notes were left unchanged.";
     if (onRefresh) {
       try { await onRefresh(); } catch (_) {}
@@ -148,7 +207,7 @@ export function bindFlagshipMigrationSettings({ root, scan, migrate, recover, on
       setRunning(false);
       status.textContent = latest.total
         ? "No legacy notes could be converted safely. Conflicts, unsupported notes, and incomplete evidence are listed below; no notes were changed."
-        : "No legacy notes were found in this private Web library.";
+        : "No active legacy notes were found.";
       return;
     }
     await runCandidates(candidates);

@@ -113,25 +113,62 @@ function possibleTextMatch(source, destination) {
     source.bodyDigest && source.bodyDigest === destination.bodyDigest);
 }
 
+export function continuesArchivedMigration(receipt) {
+  return ["copied", "source-archived"].includes(receipt?.phase) &&
+    (receipt.originallyArchived ?? receipt.source?.archived) === false;
+}
+
+function missingEvidence(note) {
+  const checks = [
+    [note.recordName, "RECORD_NAME_MISSING"], [note.recordType, "RECORD_TYPE_MISSING"],
+    [note.revision, "REVISION_MISSING"],
+    ...["body", "metadata", "attachments", "placement"].map(field => [
+      /^[a-f0-9]{64}$/iu.test(note[field + "Digest"] || ""), field.toUpperCase() + "_DIGEST_MISSING"
+    ])
+  ];
+  return checks.filter(([present]) => !present).map(([, code]) => code);
+}
+
+function counterpartDifferences(source, destination) {
+  const details = [];
+  if (!source.conversionVerified || !/^[a-f0-9]{64}$/iu.test(source.convertedBodyDigest || "")) {
+    details.push("SOURCE_CONVERSION_UNVERIFIED");
+  } else if (source.convertedBodyDigest !== destination.bodyDigest) {
+    details.push("CONTENT_MISMATCH");
+  }
+  if (source.metadataDigest !== destination.metadataDigest) details.push("METADATA_MISMATCH");
+  if (source.attachmentsDigest !== destination.attachmentsDigest) details.push("ATTACHMENTS_MISMATCH");
+  if (source.placementDigest !== destination.placementDigest) details.push("FOLDER_MISMATCH");
+  if (source.archived !== destination.archived) details.push("ARCHIVE_STATE_MISMATCH");
+  return details;
+}
+
 /** Build a read-only Settings preview. Similarity is a review hint, never identity. */
 export function scanFlagshipMigration({ legacy = [], flagship = [], receipts = [] } = {}) {
-  const result = { eligible: [], verified: [], complete: [], possible: [], conflicts: [], unsupported: [], skipped: [], incomplete: [], total: legacy.length };
-  const legacyByID = groupByIdentity(legacy);
-  const flagshipByID = groupByIdentity(flagship);
   const receiptBySource = new Map((receipts || []).filter(Boolean).map(receipt => [receipt.source?.recordName, receipt]));
+  const inScope = legacy.filter(note => !note.archived || continuesArchivedMigration(receiptBySource.get(note.recordName)));
+  const result = { eligible: [], verified: [], complete: [], possible: [], conflicts: [], unsupported: [], skipped: [], incomplete: [],
+    total: inScope.length, archivedIgnored: legacy.length - inScope.length };
+  const legacyByID = groupByIdentity(inScope.filter(note => !note.deleted));
+  const flagshipByID = groupByIdentity(flagship);
 
-  for (const raw of legacy) {
+  for (const raw of inScope) {
     const source = snapshot(raw);
     const id = source.logicalID;
     const receipt = receiptBySource.get(source.recordName);
+    const matches = flagshipByID.get(id) || [];
+    const legacyCount = legacyByID.get(id)?.length || 0;
+    const duplicate = id && (legacyCount > 1 || matches.length > 1);
+    const recordDuplicate = () => result.conflicts.push({ source, receipt, matches: matches.map(snapshot),
+      reasonCode: "DUPLICATE_LOGICAL_IDENTITY", legacyCount, flagshipCount: matches.length });
     if (receipt && receipt.phase !== "complete") {
-      if (id && legacyByID.get(id)?.length !== 1) {
-        result.conflicts.push({ source, receipt, reason: "duplicate-logical-identity" });
+      if (duplicate) {
+        recordDuplicate();
         continue;
       }
-      const candidate = resumableCandidate(raw, source, receipt, flagshipByID.get(id) || []);
+      const candidate = resumableCandidate(raw, source, receipt, matches);
       result.incomplete.push({ source, phase: receipt.phase, receipt, candidate,
-        reason: candidate ? "verified-resumable" : "needs-review" });
+        reasonCode: candidate ? "VERIFIED_RESUME_AVAILABLE" : "MIGRATION_EVIDENCE_INCOMPLETE" });
       continue;
     }
     if (source.deleted) {
@@ -144,32 +181,39 @@ export function scanFlagshipMigration({ legacy = [], flagship = [], receipts = [
     }
     if (!id || !hasCurrentEvidence(raw) || !source.bodyAvailable || !source.bodySupported ||
         !source.attachmentsVerified || source.hasPendingDraft || source.hasUnresolvedHistory || !source.ancestryKnown) {
-      result.unsupported.push({ source, reason: !id ? "unknown-identity" : "source-not-fully-verified" });
+      const details = missingEvidence(source);
+      if (!id || !source.ancestryKnown) details.push("IDENTITY_UNVERIFIED");
+      if (!source.bodyAvailable) details.push("BODY_UNAVAILABLE");
+      else if (!source.bodySupported && source.attachmentsVerified) details.push("FORMAT_UNVERIFIED");
+      if (!source.attachmentsVerified) details.push("ATTACHMENTS_UNVERIFIED");
+      if (source.hasPendingDraft) details.push("PENDING_DRAFT");
+      if (source.hasUnresolvedHistory) details.push("HISTORY_PRESENT");
+      result.unsupported.push({ source, reasonCode: "LEGACY_NOTE_UNVERIFIABLE", details });
       continue;
     }
-    const matches = flagshipByID.get(id) || [];
-    if ((legacyByID.get(id)?.length || 0) !== 1 || matches.length > 1) {
-      result.conflicts.push({ source, matches: matches.map(snapshot), reason: "duplicate-logical-identity" });
+    if (duplicate) {
+      recordDuplicate();
       continue;
     }
     if (matches.length === 1) {
       const destination = snapshot(matches[0]);
       if (!hasCurrentEvidence(matches[0])) {
-        result.conflicts.push({ source, destination, reason: "counterpart-is-not-currently-verifiable" });
+        result.conflicts.push({ source, destination, reasonCode: "FLAGSHIP_COPY_UNVERIFIABLE", details: missingEvidence(destination) });
       } else if (sameReceipt(receipt, source, destination)) {
         result.complete.push({ source, destination, receipt });
       } else if (sameExistingCounterpart(raw, matches[0])) {
         result.verified.push({ status: "verified", source, destination, receipt: null });
       } else {
-        result.conflicts.push({ source, destination, receipt: receipt || null, reason: "counterpart-content-provenance-or-placement-differs" });
+        result.conflicts.push({ source, destination, receipt: receipt || null, reasonCode: "FLAGSHIP_COPY_MISMATCH",
+          details: counterpartDifferences(source, destination) });
       }
       continue;
     }
     if (receipt?.phase === "complete") {
-      result.conflicts.push({ source, receipt, reason: "completed-counterpart-is-missing" });
+      result.conflicts.push({ source, receipt, reasonCode: "COMPLETED_COPY_MISSING" });
       continue;
     }
-    const related = flagship.filter(note => identityOf(note) !== id && possibleTextMatch(raw, note));
+    const related = flagship.filter(note => !note.archived && identityOf(note) !== id && possibleTextMatch(raw, note));
     if (related.length) {
       result.possible.push({ source, matches: related.map(snapshot), reason: "similarity-is-not-identity" });
       continue;

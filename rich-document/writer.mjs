@@ -5075,7 +5075,7 @@ function mergeInlineText(base, local, remote, orderInsertions, overlapWinner) {
   const text4 = before.slice(0, first.start) + first.replacement + before.slice(first.end, second.start) + second.replacement + before.slice(second.end);
   return { ...base, runs: [{ ...base.runs[0], text: text4 }] };
 }
-function mergeDisjointRichEdits(baseBytes, localBytes, remoteBytes, mergeText, { orderInsertions = false, overlapWinner } = {}) {
+function mergeDisjointRichEdits(baseBytes, localBytes, remoteBytes, mergeText, { orderInsertions = false, overlapWinner, independentTitle = false } = {}) {
   function mergeSiblings(base2, local2, remote2) {
     const lines = (array) => array.map((node2) => JSON.stringify(node2));
     const before = lines(base2), left = lines(local2), right = lines(remote2);
@@ -5129,6 +5129,24 @@ function mergeDisjointRichEdits(baseBytes, localBytes, remoteBytes, mergeText, {
     return output;
   }
   const base = decodeDocument(baseBytes), local = decodeDocument(localBytes), remote = decodeDocument(remoteBytes);
+  const documents = [base, local, remote];
+  const hasTitle = ({ blocks: [first] }) => first.type === "heading" && first.level === 1;
+  if (independentTitle && documents.some(hasTitle)) {
+    const titles = documents.map((doc) => hasTitle(doc) ? doc.blocks[0] : null);
+    const [before, ours, theirs] = titles.map((title2) => title2?.runs.length ? JSON.stringify(title2) : null);
+    let title;
+    if (ours === theirs || theirs === before) title = titles[1];
+    else if (ours === before) title = titles[2];
+    else if (overlapWinner) title = overlapWinner === "local" ? titles[1] : titles[2];
+    else return null;
+    const isPlaceholder = (block) => block.type === "paragraph" && !block.runs.length;
+    const placeholder = isPlaceholder(base.blocks[0]);
+    const bodies = documents.map((doc, i) => titles[i] || placeholder && isPlaceholder(doc.blocks[0]) ? doc.blocks.slice(1) : doc.blocks);
+    const body = mergeSiblings(...bodies);
+    if (!body) return null;
+    const heading2 = title ?? { type: "heading", level: 1, runs: [] };
+    return encodeDocument({ ...base, blocks: [heading2, ...body] });
+  }
   const blocks = mergeSiblings(base.blocks, local.blocks, remote.blocks);
   return blocks && encodeDocument({ ...base, blocks });
 }

@@ -9,7 +9,15 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const empty = decoder.decode(encodeDocument({ format: "arbor.rich-text", version: 1, blocks: [{ type: "heading", level: 1, runs: [] }] }));
 
-function renameDocumentTitle(document, title) {
+function renameDocumentTitle(document, title, privateNote) {
+    // iPhone projects only a leading H1 into userTitle. Match the inline
+    // editor and keep all body blocks when replacing a generated label.
+    const [lead] = document.blocks;
+    const emptyLead = (lead?.type === "paragraph" || (lead?.type === "heading" && lead.level === 1)) && !lead.runs.length;
+    if (emptyLead || (privateNote && !(lead.type === "heading" && lead.level === 1))) {
+      const heading = { type: "heading", level: 1, runs: [{ text: title }] };
+      return { ...document, blocks: [heading, ...document.blocks.slice(emptyLead ? 1 : 0)] };
+    }
     const next = JSON.parse(JSON.stringify(document));
     function firstTitleSource(blocks) {
       for (const block of blocks || []) {
@@ -30,7 +38,7 @@ function renameDocumentTitle(document, title) {
     }
     const sourceBlock = firstTitleSource(next.blocks);
     if (!sourceBlock || sourceBlock.attachment) {
-      const block = { type: "paragraph", runs: [{ text: title }] };
+      const block = { type: "heading", level: 1, runs: [{ text: title }] };
       next.blocks.unshift(block);
       return next;
     }
@@ -102,11 +110,12 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
   function summary(row, doc) {
     const name = "rich-note-" + row.id;
     const {body:text, blocks:sourceBlocks, attachments:searchFiles, filingText} = richSourceText(doc);
+    const firstLine = text.split("\n", 1)[0];
     return { rich: true, shared: row.shared, filingEligible: !row.sending && row.draft === row.base && !row.removed,
       filingFolderId: row.filingFolderId,
       filingPlacementRevision: row.filingPlacementRevision, filingMove: row.filingMove,
-      recordName: name, revision: row.revision, title: text.split("\n")[0]?.slice(0, 180) || "Untitled",
-      hasAuthoredTitle: Boolean(text.split("\n")[0]?.trim()), bodyFingerprint: row.bodyFingerprint,
+      recordName: name, revision: row.revision, title: firstLine.slice(0, 180) || "Untitled",
+      hasAuthoredTitle: Boolean(firstLine.trim()), bodyFingerprint: row.bodyFingerprint,
       sourceBlocks, searchFiles, filingText, hasLocation: row.hasLocation, archived: Boolean(row.archived), archivedAt: row.archivedAt ?? null,
       preview: text.slice(0, 240), editorBody: text, folderPath: row.folder || "", createdAt: new Date(row.created), modifiedAt: new Date(row.modified) };
   }
@@ -460,6 +469,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           if (!row.base || !fresh || fresh.id !== id || fresh.revision === row.revision) return false;
           const submittedBytes = encoder.encode(submitted);
           const options = time => ({ orderInsertions,
+            independentTitle: row.shared === false && fresh.shared === false,
             overlapWinner: preferLocalEdit(time, fresh.authoredAt) ? "local" : "remote" });
           // Resolve what was submitted using its own authoring time. Later
           // keystrokes must not make an earlier replacement win retroactively.
@@ -611,6 +621,16 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           if (opened.base !== bytes) paint(document);
           changed();
         }
+        function rememberPlacement(saved) {
+          const name = "rich-note-" + id;
+          // Placement writes can finish while a new draft is being typed.
+          // Keep the server's fingerprint with the saved bytes only.
+          const base = decodeDocument(row.shared ? encoder.encode(row.base) : saved.body);
+          const bodyFingerprint = row.shared ? remote.get(name)?.bodyFingerprint : saved.bodyFingerprint;
+          remote.set(name, summary({ ...row, bodyFingerprint }, base));
+          remember(row, row.draft === row.base ? base : decodeDocument(encoder.encode(row.draft)));
+          changed(name);
+        }
         const handle = {
           id, document: loaded,
           attachmentPrivate: () => (remote.get("rich-note-" + id)?.shared ?? row.shared) === false,
@@ -653,11 +673,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
               if (undo) delete next.filingMove; else next.filingMove = moveId;
               persist(next);
               row = next;
-              const name = "rich-note-" + id;
-              const document = row.shared === true ? decodeDocument(encoder.encode(row.draft)) : decodeDocument(saved.body);
-              remote.set(name, summary(row, document));
-              remember(row, document);
-              changed(name);
+              rememberPlacement(saved);
               acknowledgedSave?.();
               return true;
             })();
@@ -676,11 +692,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
               const next = { ...row, revision: saved.revision, folder: saved.folder || "", archived: saved.archived, archivedAt: saved.archivedAt };
               persist(next);
               row = next;
-              const name = "rich-note-" + id;
-              const document = decodeDocument(encoder.encode(row.draft));
-              remote.set(name, summary(row, document));
-              remember(row, document);
-              changed(name);
+              rememberPlacement(saved);
               return { revision: saved.revision, archived: saved.archived, archivedAt: saved.archivedAt };
             })();
             try { return await locationFlight; }
@@ -697,7 +709,10 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
             const draft = decoder.decode(encodeDocument(doc));
             const before = row.draft;
             if (before === draft) return;
-            const next = { ...row, draft, modified: Date.now() };
+            // Match iPhone's millisecond edit ordering when the browser
+            // clock trails the revision the user actually edited.
+            const modified = Math.max(Date.now(), Number.isFinite(row.modified) ? row.modified + 1 : 0);
+            const next = { ...row, draft, modified };
             if (writeHistory) {
               const author = historyAuthor();
               next.historyWriter ||= crypto.randomUUID();
@@ -718,8 +733,10 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
               if (kind === "restore") void captureHistory();
               else historyTimer = setTimeout(captureHistory, 30_000);
             }
+            const name = "rich-note-" + id;
+            const previous = notes.get(name);
             remember(row, doc);
-            changed("rich-note-" + id);
+            changed(name, previous);
             clearTimeout(timer);
             timer = setTimeout(sync, 350);
             return { before, after: draft };
@@ -826,7 +843,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
     async renameTitle(id, title, currentDocument) {
       return this.withFilingHandle(id, handle => {
         const source = currentDocument || decodeDocument(encoder.encode(handle.currentBody()));
-        const document = renameDocumentTitle(source, String(title || "Untitled").slice(0, 180));
+        const document = renameDocumentTitle(source, String(title || "Untitled").slice(0, 180), notes.get("rich-note-" + id)?.shared === false);
         const change = handle.edit(document, "rename");
         return { document, change };
       });

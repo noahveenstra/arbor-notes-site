@@ -1,6 +1,14 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.72";
+export const WEB_VERSION = "0.1.73";
 export const releaseNotes = [
+  {
+    version: "0.1.73", date: "2026-12-11",
+    Fixed: [
+      "When Web reconnects, it keeps a rename on one device and body edits on another if they started from the same saved private note.",
+      "Renaming an iPhone-generated title from the note list now saves it as an editable heading."
+    ],
+    Improved: ["Typing in a note does less work to refresh the sidebar and note previews."],
+  },
   {
     version: "0.1.72", date: "2026-12-11",
     Improved: ["Privacy settings explain what the upload relay sends to Apple and what it keeps temporarily."],

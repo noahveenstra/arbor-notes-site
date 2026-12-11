@@ -1,6 +1,10 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.71";
+export const WEB_VERSION = "0.1.72";
 export const releaseNotes = [
+  {
+    version: "0.1.72", date: "2026-12-11",
+    Improved: ["Privacy settings explain what the upload relay sends to Apple and what it keeps temporarily."],
+  },
   {
     version: "0.1.71", date: "2026-12-11",
     Fixed: ["CloudKit uploads use one-time authorization. Larger shared attachments download when you ask for them."],
@@ -374,6 +378,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.72": { title: "Upload privacy details" },
   "0.1.71": { title: "Safer attachments" },
   "0.1.70": { title: "Edit synced titles and read note details" },
   "0.1.69": { title: "Keep folder rows steady during hover" },

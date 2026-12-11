@@ -49,11 +49,8 @@
   width: 18px;
   height: 19px;
   flex: 0 0 auto;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.7;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+  background-color: currentColor;
+  mask: url("./icons/note-kind.png") center / contain no-repeat;
 }
 .capture-field {
   position: relative;
@@ -242,13 +239,14 @@
     font: 700 16px/21px var(--font-sans);
   }
   #folder-tree { position: relative; gap: 0; }
-  #folder-tree::before {
+  .folder-branch { position: relative; }
+  .folder-branch::before {
     position: absolute;
-    top: 6px;
+    top: 2px;
     bottom: 8px;
-    left: 16px;
+    left: calc(9px + var(--branch-depth, 0) * 22px);
     width: 1px;
-    background: color-mix(in srgb, var(--secondary-label) 45%, transparent);
+    background: light-dark(#bdbdbd, #5e5e5e);
     content: "";
     pointer-events: none;
   }
@@ -265,8 +263,8 @@
     width: 10px;
     height: 12px;
     flex: 0 0 10px;
-    background: currentColor;
-    clip-path: polygon(0 18%, 0 82%, 100% 50%);
+    background-color: currentColor;
+    mask: url("./icons/disclosure-triangle.png") center / 10px 12px no-repeat;
     transform: rotate(90deg);
     transition: transform 180ms var(--ease-standard);
   }
@@ -290,10 +288,13 @@
   }
   #folder-tree .folder-note-row.is-selected,
   #folder-tree .folder-note-row:hover { color: var(--label); }
-  .folder-glyph {
-    background-color: var(--label);
-    mask-image: url("./icons/folder-stroke.svg");
+  .folder-glyph,
+  #note-list .note-row-folder .folder-glyph,
+  .search-page-row-folder .folder-glyph {
+    background-color: currentColor;
+    mask: url("./icons/folder-outline.png") center / contain no-repeat;
   }
+  #note-list .note-row-folder .folder-glyph { width: 13px; height: 11px; flex: 0 0 13px; }
   #all-notes-button img,
   #search-nav-button .search-nav-icon,
   #arbors-beta-launch .search-nav-icon,

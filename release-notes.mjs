@@ -1,6 +1,11 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.54";
+export const WEB_VERSION = "0.1.55";
 export const releaseNotes = [
+  {
+    version: "0.1.55", date: "2026-12-10",
+    Improved: ["Desktop folders use the supplied disclosure triangle and folder outline. The guide line stays beside an open folder’s contents."],
+    action: "flagship-migration",
+  },
   {
     version: "0.1.54", date: "2026-12-10",
     Improved: [
@@ -278,6 +283,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.1.55": { title: "Desktop folder icons" },
   "0.1.54": { title: "Desktop workspace" },
   "0.1.53": { title: "Convert legacy notes in one step" },
   "0.1.52": { title: "Show legacy migration setup" },

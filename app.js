@@ -4241,6 +4241,11 @@
     const selectedExists = state.selectedFolder === "" || state.folders.some(function (folder) { return folder.path === state.selectedFolder; });
     if (!selectedExists) state.selectedFolder = "";
 
+    const branchHosts = new Map();
+    const pendingFolderNotes = [];
+    function treeHost(path) {
+      return branchHosts.get(path) || nav;
+    }
     orderedFoldersForTree().forEach(function (folder) {
       if (folderBranchCollapsed(folder.path)) return;
       const depth = folder.path.split("/").length - 1;
@@ -4429,21 +4434,32 @@
       container.className = "folder-row-container";
       container.dataset.folderPath = folder.path;
       container.append(row, more);
-      nav.appendChild(container);
+      const parentPath = folder.path.includes("/") ? folder.path.slice(0, folder.path.lastIndexOf("/")) : "";
+      treeHost(parentPath).appendChild(container);
       if (collapsedFolderPaths.has(folder.path)) return;
-      notesHere.forEach(function (note) {
+      const childFolders = state.folders.some(function (item) { return item.path.startsWith(folder.path + "/"); });
+      if (!notesHere.length && !childFolders) return;
+      const branch = document.createElement("div");
+      branch.className = "folder-branch";
+      branch.style.setProperty("--branch-depth", String(depth));
+      treeHost(parentPath).appendChild(branch);
+      branchHosts.set(folder.path, branch);
+      if (notesHere.length) pendingFolderNotes.push({ branch: branch, notes: notesHere, depth: depth, folderPath: folder.path });
+    });
+    pendingFolderNotes.forEach(function (entry) {
+      entry.notes.forEach(function (note) {
         const noteRow = document.createElement("button");
         noteRow.type = "button";
         noteRow.className = "folder-note-row" + (state.selectedRecordName === note.recordName ? " is-selected" : "");
-        noteRow.style.setProperty("--folder-depth", String(depth + 1));
+        noteRow.style.setProperty("--folder-depth", String(entry.depth + 1));
         noteRow.dataset.recordName = note.recordName;
         noteRow.textContent = note.title || "Untitled";
         noteRow.addEventListener("click", function () {
           state.showingArchive = false;
-          state.selectedFolder = folder.path;
+          state.selectedFolder = entry.folderPath;
           selectNote(note);
         });
-        nav.appendChild(noteRow);
+        entry.branch.appendChild(noteRow);
       });
     });
   }
@@ -4695,7 +4711,10 @@
       if (note.folderPath) {
         const folder = document.createElement("span");
         folder.className = "note-card-folder note-row-folder";
-        folder.innerHTML = '<svg viewBox="0 0 13 10" aria-hidden="true"><path d="M1.5 9.5h10a1 1 0 0 0 1-1V3.1a1 1 0 0 0-1-1H7.5L6.7 1.2A1 1 0 0 0 5.9.8H1.5a1 1 0 0 0-1 1v6.7a1 1 0 0 0 1 1Z" fill="none" stroke="currentColor" stroke-width="1.25"></path></svg>';
+        const glyph = document.createElement("span");
+        glyph.className = "folder-glyph";
+        glyph.setAttribute("aria-hidden", "true");
+        folder.appendChild(glyph);
         const label = document.createElement("span");
         label.className = "note-row-folder-name";
         label.textContent = note.folderPath.split("/").pop();
@@ -7766,7 +7785,7 @@
       const attrs = position + ' data-result-index="' + index + '" data-search-note-id="' + escapeHTML(note.id) + '"';
       if (note._additionalPassage) return '<button id="search-result-' + index + '" class="search-page-row search-passage-option" tabindex="-1" type="button" role="option" aria-selected="false" data-additional-passage' +
         attrs + ' aria-label="' + escapeHTML(note.title + ": " + excerpt) + '"><span class="search-page-row-excerpt">' + highlightMatch(excerpt, query) + '</span></button>';
-      return prefix + '<button id="search-result-' + index + '" class="search-page-row" tabindex="-1" type="button" role="option" aria-selected="false"' + attrs + '><span class="search-page-row-title">' + highlightMatch(note.title, query) + '</span><span class="search-page-row-meta"><span class="search-page-row-date">' + escapeHTML(formatDate(new Date(note.updatedAt))) + '</span><span class="search-page-row-excerpt">' + highlightMatch(excerpt, query) + '</span></span><span class="search-page-row-folder"><img src="./icons/folder-stroke.svg" alt="">' + escapeHTML(folder) + "</span></button>";
+      return prefix + '<button id="search-result-' + index + '" class="search-page-row" tabindex="-1" type="button" role="option" aria-selected="false"' + attrs + '><span class="search-page-row-title">' + highlightMatch(note.title, query) + '</span><span class="search-page-row-meta"><span class="search-page-row-date">' + escapeHTML(formatDate(new Date(note.updatedAt))) + '</span><span class="search-page-row-excerpt">' + highlightMatch(excerpt, query) + '</span></span><span class="search-page-row-folder"><span class="folder-glyph" aria-hidden="true"></span>' + escapeHTML(folder) + "</span></button>";
     }).join("") + (openedRelated ? "</div>" : "");
     if (fallback) {
       const message = document.createElement("p");

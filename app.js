@@ -58,6 +58,7 @@
   const EDITOR_DIVIDER_MARKER = "────────────";
   const previewMode = new URLSearchParams(window.location.search).get("preview");
   const largeDemoMode = previewMode === "large";
+  const arborExample = previewMode === "sample" && new URLSearchParams(location.search).get("example") === "arbors";
   const metadataFixtureMode = previewMode === "metadata-test";
   const setupSample = window.arborSetupSample === true;
   const demoMode = setupSample || Boolean(config.demoMode) || previewMode === "sample" || largeDemoMode || metadataFixtureMode;
@@ -2008,6 +2009,7 @@
     const known = loadOwnedRoots();
     if (known.has(noteID)) return false;
     known.add(noteID);
+    arborsBeta?.libraryChanged();
     void import("./shared-note-dialog.mjs").catch(() => {});
     if (ownedRootsKey) {
       try { window.localStorage.setItem(ownedRootsKey, JSON.stringify([...known])); } catch (_) {}
@@ -5472,6 +5474,7 @@
   }
 
   function renderOpenNoteTabs() {
+    arborsBeta?.syncSourceReturn();
     renderNoteLocation();
     updateMoveFolderControl();
     const strip = $("note-tab-strip");
@@ -5532,7 +5535,7 @@
       newButton.setAttribute("aria-label", "New note");
       newButton.title = "New note";
       newButton.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v14M3 10h14"></path></svg>';
-      newButton.addEventListener("click", createPendingBlankNote);
+      newButton.addEventListener("click", () => createPendingBlankNote());
     }
     newButton.hidden = state.showingArchive || !state.preferences.tabsEnabled;
     if (!historyControls.parentNode) strip.appendChild(historyControls);
@@ -6600,7 +6603,7 @@
     ensureBrowserNavigationSession();
     state.browserNavigationHasRestoredSelection = true;
     const current = browserHistoryState();
-    if (options?.skipBrowserHistory) {
+    if (options?.skipBrowserHistory || arborsBeta?.visiting(recordName)) {
       trackCurrentBrowserNoteVisit(recordName, historyIndex);
       return;
     }
@@ -7978,6 +7981,7 @@
         notice: message => showToast(message, true),
         changed: (name, beforeEdit) => {
           manualOrderRichReady = true;
+          arborsBeta?.libraryChanged();
           if (activeRichNote && !richLibrary.notes.has("rich-note-" + activeRichNote.id)) selectNote(null);
           updateRichGeneratedTitle();
           refreshLexicalIndex(name);
@@ -8167,6 +8171,7 @@
       }
       if (change) {
         const target = "rich-note-" + activeRichNote.id;
+        arborsBeta?.noteWritten(target);
         recordUndoAction({ kind: "rich-editor", target, ...change, label: historyOptions?.label || "Edit note",
           groupKey: historyOptions?.groupKey === null ? "" : "rich-editor:" + target });
       }
@@ -8802,6 +8807,7 @@
   }
 
   function openSearch() {
+    if (frame.classList.contains("is-arbors-open")) arborsBeta?.leave();
     if (state.searchQuery) closeSearchResults(false);
     const input = $("global-search-input");
     if (!state.semanticCorpusReady && state.notes.length + (richLibrary?.notes.size || 0) >= 10) {
@@ -15302,7 +15308,15 @@
       });
     }
 
-    const sampleNotes = metadataFixtureMode ? [] : setupSample ? [
+    // Fictional walkthrough. Discovery and model inference run normally.
+    const sampleNotes = metadataFixtureMode ? [] : arborExample ? [
+      demoNoteRecord(1, "Sunday reflections", "I think wisdom requires humility because I learn from admitting mistakes.\n\nI went to lunch ready to tell Sam what he should do. He asked me to listen first.", "Personal", 732, 12),
+      demoNoteRecord(2, "After the meeting", "I see wisdom in asking for advice before settling on a decision.\n\nI had already told the team what I thought. Who was going to disagree after that?", "Work", 360, 12),
+      demoNoteRecord(3, "What Dad taught me", "Dad gave me a way to look at the world I still use. He hated being corrected.\n\nI keep coming back to the difference between wisdom and experience.", "Personal", 3, 12),
+      demoNoteRecord(4, "Listening first", "I practice humility by inviting quieter voices to lead the next meeting. I want that to shape my leadership.", "Work", 75, 12),
+      demoNoteRecord(5, "Team debrief", "I see leadership as a chance to show humility in front of my team. Yesterday I admitted that the plan was mine.", "Work", 7, 12),
+      demoNoteRecord(6, "Weekend plans", "Take the long way to the corner bakery. Bring Sam the book I borrowed.", "Personal", 0, 12)
+    ] : setupSample ? [
       demoNoteRecord(1, "Studio kickoff", "Saturday, 9 am · North workshop\n\n## The space\nMove the benches closer to the windows. Keep a clear path from the door to the back wall for the rolling shelves.\n\n## Bring along\n- A tape measure and a pencil\n- Two lengths of linen\n- The small brass lamp\n\n## Before we leave\nTake a photograph of the room in the afternoon light.", "Home/Projects", 0, 10),
       demoNoteRecord(2, "Field notes", "The morning light reaches the east wall first. Try a warmer white on the shelves.", "Home/Projects", 1, 8),
       demoNoteRecord(3, "Wood samples", "Ash for the tabletop, walnut for the handles.", "Home/Projects", 3, 14),
@@ -15325,7 +15339,8 @@
     }
     sampleNotes.forEach(function (record) { state.records.set(record.recordName, record); });
 
-    state.selectedFolder = largeDemoMode ? "" : "Home/Projects";
+    if (arborExample) arborsOptInScope = "sample";
+    state.selectedFolder = largeDemoMode || arborExample ? "" : "Home/Projects";
     syncDerivedCollections();
     showApp();
     const authButtons = document.querySelector(".auth-buttons");
@@ -15345,6 +15360,7 @@
     else if (currentNoteFromHistory()) selectRestoredNote(currentNoteFromHistory());
     else if (first && !metadataFixtureMode) selectRestoredNote(first);
     reconcileDisplayNameDictionary();
+    if (arborExample) void openArborsBeta();
     if (setupSample) {
       $("settings-open").disabled = true;
       // Keep the setup controls reachable from the editor without cycling
@@ -16250,6 +16266,7 @@
       advanceSemanticRevision(note);
     }
     const durable = persistCurrentDraft();
+    if (state.demo || durable) arborsBeta?.noteWritten(recordName);
     const pendingVersionEdit = durable ? pendingEditFor(recordName) : null;
     if (state.demo || pendingVersionEdit?.revision) {
       trackNoteVersion(recordName, versionBefore, nextEditorState, history.versionKind, pendingVersionEdit);
@@ -16936,8 +16953,8 @@
     };
   }
 
-  async function createPendingBlankNote() {
-    if (usesRichComposition()) return openRichComposition(crypto.randomUUID(), state.selectedFolder, ++noteOpenRequest);
+  async function createPendingBlankNote({ eligible, skipBrowserHistory } = {}) {
+    if (usesRichComposition()) return openRichComposition(crypto.randomUUID(), state.selectedFolder, ++noteOpenRequest, { eligible, skipBrowserHistory });
     const cachedOwner = state.paintedFromCache && browserLibraryOwner();
     if (!state.database && !cachedOwner) { showToast("Sign in with Apple before creating notes.", true); return; }
     if (!state.demo && !state.nativeZoneExists && !cachedOwner) { showToast("Arbor is still connecting to iCloud. Try again when the library has finished loading.", true); return; }
@@ -16946,7 +16963,7 @@
       (session === state.accountSession && cachedOwner && browserLibraryOwner() === cachedOwner);
     const navigationBefore = navigationSnapshot();
     try {
-      if (!(await prepareEditorNavigation()) || !current()) return;
+      if (!(await prepareEditorNavigation()) || !current() || eligible?.() === false) return;
       const id = crypto.randomUUID().toUpperCase();
       const recordName = state.nativeSchema ? "CD_CapturedNote_" + id : "Note-" + id;
       let record;
@@ -16970,12 +16987,13 @@
       state.pendingNewNoteNavigation.set(recordName, { navigationBefore: navigationBefore, historyRecorded: false });
       syncDerivedCollections(recordName);
       state.skipNextListTransition = true;
-      const opened = await openNote(recordName, { tabIntent: "new", skipHistory: true });
+      const opened = await openNote(recordName, { tabIntent: "new", skipHistory: true, skipBrowserHistory, eligible });
       if (!opened || !current()) return;
       const body = $("note-body");
       if (!body) return;
       body.focus({ preventScroll: true });
       placeEditorCaretAtEnd(body);
+      return true;
     } catch (error) {
       showToast(readableError(error), true);
     }
@@ -22801,6 +22819,7 @@
     if (account && event.key === ownerRootKey(account)) {
       const previouslyOwned = Boolean(activeShareNote()?.owned);
       loadOwnedRoots(true);
+      arborsBeta?.libraryChanged();
       if (!previouslyOwned && activeShareNote()?.owned) adoptOwnedShare();
       return;
     }
@@ -22981,10 +23000,13 @@
   }
 
   function isActiveArborNote(recordName) {
+    const rich = richLibrary?.current() && richLibrary.notes.get(recordName);
+    if (rich) return rich.shared === false && !loadOwnedRoots().has(canonicalNoteID(recordName.slice("rich-note-".length))) &&
+      isActiveSearchNote(recordName);
     // Scope at the record boundary, before reading titles or text. This also
     // covers an archive that has been confirmed locally and is awaiting iCloud.
     const record = state.records.get(recordName);
-    if (!record || record.deleted || isArchived(record) || state.pendingArchiveIDs.has(recordName)) return false;
+    if (!record || record.deleted || ownedShareRecord(record) || isArchived(record) || state.pendingArchiveIDs.has(recordName)) return false;
     if (!state.pendingRemoteRecords.has(recordName)) return true;
     const incoming = state.pendingRemoteRecords.get(recordName);
     return Boolean(incoming && !incoming.deleted && !isArchived(incoming));
@@ -23005,7 +23027,7 @@
     const notes = [];
     let total = 0;
     if (!arborsBetaEnabled()) return { notes, total };
-    for (const note of state.notes) {
+    for (const note of allLibraryNotes()) {
       if (!isActiveArborNote(note.recordName)) continue;
       total += 1;
       const source = readArborNote(note);
@@ -23016,27 +23038,64 @@
 
   function readArborSource(recordName) {
     if (!arborsBetaEnabled() || !isActiveArborNote(recordName)) return null;
-    return readArborNote(state.notes.find(note => note.recordName === recordName));
+    return readArborNote(libraryNote(recordName));
   }
 
-  async function openArborSource(anchor, current) {
+  function prepareArborNoteList() {
+    closeSearchResults(false);
+    collapseSearchField({ clear: true, restoreFocus: false });
+    state.showingArchive = false;
+    state.selectedFolder = "";
+  }
+
+  async function writeArborReflection(eligible) {
+    if (!eligible()) return null;
+    prepareArborNoteList();
+    if (!await createPendingBlankNote({ eligible, skipBrowserHistory: true }) || !eligible()) return null;
+    renderAll();
+    $("note-page").parentElement.scrollTop = 0;
+    return historyNoteId();
+  }
+
+  function discardUntouchedReflection(id) {
+    if (historyNoteId() !== id || richInputProblem || state.dirty || state.noteSaveFlights.has(id)) return;
+    const note = libraryNote(id);
+    if (!note || note.editorBody || (note.rich ? note.revision : !state.pendingNewNoteRecords.has(id))) return;
+    selectNote(null);
+    state.openNoteTabs = state.openNoteTabs.filter(name => name !== id);
+    if (state.activeNoteTabName === id) state.activeNoteTabName = "";
+    persistOpenNoteTabs();
+    if (note.rich) richLibrary.notes.delete(id);
+    else {
+      state.pendingNewNoteRecords.delete(id);
+      state.pendingNewNoteNavigation.delete(id);
+      state.records.delete(id);
+      syncDerivedCollections();
+    }
+    renderNotes();
+  }
+
+  async function openArborSource(anchor, current, wholeNote = false) {
     if (!current()) return false;
     const session = state.accountSession;
     const eligible = () => session === state.accountSession && current();
     const index = window.ArborPassageAnchor;
     const source = readArborSource(anchor.noteId);
     if (!source) return false;
-    const verified = await index.resolvePassageAnchor(anchor, { exists: true, noteId: anchor.noteId, body: source.body });
-    if (!eligible() || verified.resolutionStatus !== "resolved") return false;
-    closeSearchResults(false);
-    state.showingArchive = false;
-    state.selectedFolder = "";
-    if (!await openNote(anchor.noteId, { eligible, skipBrowserHistory: true }) || !eligible()) return false;
+    const verified = !wholeNote && await index.resolvePassageAnchor(anchor, { exists: true, noteId: anchor.noteId, body: source.body });
+    if (!eligible() || (!wholeNote && verified.resolutionStatus !== "resolved")) return false;
+    prepareArborNoteList();
+    if (!await openNote(anchor.noteId, { eligible, tabIntent: "new", skipBrowserHistory: true }) || !eligible()) return false;
     renderAll();
-    const body = currentEditorBodyMarkdown();
+    if (historyNoteId() !== anchor.noteId) return false;
+    if (wholeNote) {
+      $("note-page").parentElement.scrollTop = 0;
+      return true;
+    }
+    const body = currentPassageBody();
     const resolved = body === source.body ? verified
       : await index.resolvePassageAnchor(anchor, { exists: true, noteId: anchor.noteId, body });
-    if (!eligible() || state.selectedRecordName !== anchor.noteId || currentEditorBodyMarkdown() !== body) return false;
+    if (!eligible() || historyNoteId() !== anchor.noteId || currentPassageBody() !== body) return false;
     return resolved.resolutionStatus === "resolved" && selectSearchPassage(resolved);
   }
 
@@ -23224,7 +23283,7 @@
     }
     if (session !== state.accountSession || !arborsBetaEnabled()) return null;
     const notes = [];
-    for (const note of state.notes) {
+    for (const note of allLibraryNotes()) {
       if (!isActiveArborNote(note.recordName)) continue;
       const source = readArborNote(note);
       if (!source) continue;
@@ -23257,7 +23316,10 @@
         readLibrary: readArborLibrary,
         readSource: readArborSource,
         isActive: isActiveArborNote,
-        selectedNote: () => state.selectedRecordName,
+        selectedNote: historyNoteId,
+        reflectionScope: arborsBetaScope,
+        writeNote: writeArborReflection,
+        discardUntouched: discardUntouchedReflection,
         openSource: openArborSource
       });
       closeMobileNavigation();

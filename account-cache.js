@@ -18,8 +18,7 @@ import { SHARED_NOTE_OUTBOX_DATABASE } from "./shared-note-outbox.mjs";
 // "transformers-cache" for the same public model bytes; that name is not
 // arbor-* and is left in place.
 
-// Leftover keys from the removed Arbor knowledge-state sync. Sign-out still
-// deletes them so an older visit cannot leave that plaintext behind.
+// Saved Arbor state and sync markers may contain plaintext. Clear them at sign-out.
 const LEGACY_ARBOR_STATE_PREFIXES = [
   "arbor.web.arbor-state.v1.",
   "arbor.web.arbor-sync-pending.v1.",

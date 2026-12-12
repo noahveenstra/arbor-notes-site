@@ -455,7 +455,7 @@ function renderTheme(theme, themePathValue, items, route, snapshots, selectedSna
   return `<div class="arbor-page-heading"><p class="arbor-kicker">${escapeHTML(themePathValue.labels.slice(0, -1).join(" / ") || "Arbor")}</p><h1>${escapeHTML(themePathValue.labels.at(-1) || theme.visibleLabel)}</h1><p>A user-defined theme. Saved passages stay linked to the note and source voice they came from.</p></div>
     ${branches.length > 1 ? `<aside class="arbor-history-branches" aria-label="Separate history branches"><p>Arbor has ${branches.length} separate history branches from concurrent edits. Review and choose one in History before continuing.</p><button type="button" class="arbor-secondary-button" data-action="surface" data-surface="history">Review branches</button></aside>` : ""}
     ${viewingPast ? `<aside class="arbor-history-banner" aria-label="Historical overview snapshot"><div><strong>Viewing saved overview from ${escapeHTML(formatDate(selectedSnapshot.createdAt, true))}</strong><p>This snapshot records the passages saved at that time. Source status is checked against notes available in this browser now.</p></div><button type="button" class="arbor-secondary-button" data-action="latest-snapshot">Return to latest overview</button></aside>` : ""}
-    <div class="arbor-theme-actions"><button type="button" class="arbor-primary-button" data-action="add-source" data-theme="${escapeHTML(theme.id)}">Add a source passage</button><button type="button" class="arbor-secondary-button" data-action="add-child" data-theme="${escapeHTML(theme.id)}">Add child theme</button><button type="button" class="arbor-secondary-button" data-action="rename-theme" data-id="${escapeHTML(theme.id)}">Rename theme</button>${theme.hidden ? `<button type="button" class="arbor-secondary-button" data-action="unhide-theme" data-id="${escapeHTML(theme.id)}">Show theme</button>` : `<button type="button" class="arbor-secondary-button" data-action="hide-theme" data-id="${escapeHTML(theme.id)}">Hide theme</button>`}</div>
+    <div class="arbor-theme-actions">${!viewingPast && !theme.hidden && belonging.some(item => item.status === "resolved") ? '<button type="button" class="arbor-primary-button" data-action="explore">Explore topic</button>' : ""}<button type="button" class="arbor-secondary-button" data-action="add-source" data-theme="${escapeHTML(theme.id)}">Add a source passage</button><button type="button" class="arbor-secondary-button" data-action="add-child" data-theme="${escapeHTML(theme.id)}">Add child theme</button><button type="button" class="arbor-secondary-button" data-action="rename-theme" data-id="${escapeHTML(theme.id)}">Rename theme</button>${theme.hidden ? `<button type="button" class="arbor-secondary-button" data-action="unhide-theme" data-id="${escapeHTML(theme.id)}">Show theme</button>` : `<button type="button" class="arbor-secondary-button" data-action="hide-theme" data-id="${escapeHTML(theme.id)}">Hide theme</button>`}</div>
     ${renderUndoCorrection(state)}
     ${themeDefinitions.some(candidate => candidate.parentThemeId === theme.id && visibleThemeIds.has(candidate.id)) ? `<nav class="arbor-theme-actions" aria-label="Child themes">${themeDefinitions.filter(candidate => candidate.parentThemeId === theme.id && visibleThemeIds.has(candidate.id)).map(child => `<button type="button" class="arbor-secondary-button" data-action="theme" data-id="${escapeHTML(child.id)}">${escapeHTML(activeThemeOverrides(state.corrections).labels.get(child.id) || child.label)}</button>`).join("")}</nav>` : ""}
     <div class="arbor-source-list" aria-label="Saved source passages">${belonging.length ? belonging.map(item => {
@@ -1193,6 +1193,7 @@ export function mountArborView(options) {
     const button = event.target.closest("[data-action]");
     if (!button || !panel.contains(button)) return;
     const action = button.dataset.action;
+    if (action === "explore") { settings.explore?.(moduleState.route.id); return; }
     if (action === "library") { setRoute({ type: "library" }, true); return; }
     if (action === "back") { history.back(); return; }
     if (action === "arbor") { setRoute({ type: "arbor", id: button.dataset.id }, true); return; }
@@ -1329,6 +1330,41 @@ export function mountArborView(options) {
     return { type: "theme", id: themeId, snapshotId: snapshot.id };
   }
 
+  // Build a read-only projection of the latest saved evidence. Do not
+  // reinterpret historical snapshots or resurrect hidden branches.
+  async function explorerTopics() {
+    const token = moduleState.renderToken;
+    const context = await settings.api.getArborContext();
+    if (!context?.ready || token !== moduleState.renderToken) return [];
+    ensureStore(context);
+    const state = currentState();
+    const { arbors, themes } = state.definitions;
+    const branches = getSnapshotBranches(state.snapshots);
+    const latest = branches.find(item => item.id === moduleState.activeBranchSnapshotId) || chooseLatestSnapshot(state.snapshots);
+    if (!latest) return [];
+    const items = await resolveSnapshotEvidence(snapshotForView(latest), context, themes, state.corrections);
+    if (token !== moduleState.renderToken) return [];
+    const overrides = activeThemeOverrides(state.corrections);
+    const visible = flattenVisibleTree(buildThemeTree(themes, state.corrections));
+    const visibleIds = new Set(visible.map(theme => theme.id));
+    const usable = items.filter(item => item.anchor && item.status === "resolved" && item.citation.themeIds.every(id => visibleIds.has(id)));
+    const voices = { writer: "first-person", attributed: "attributed", "saved-source": "quoted", "reference-only": "reference" };
+    return visible.flatMap(theme => {
+      const branch = themePath(theme.id, themes, state.corrections);
+      const arbor = arbors.find(candidate => candidate.id === theme.arborId);
+      if (!arbor || !branch) return [];
+      const label = overrides.labels.get(arbor.id) || arbor.label;
+      const path = label === branch.labels[0] ? branch.labels : [label, ...branch.labels];
+      const passages = collectThemeItems(usable, theme.id).map(({anchor, citation}) => ({
+        noteId: anchor.noteId, start: anchor.start, end: anchor.end, excerpt: anchor.excerpt,
+        voice: voices[citation.sourceType] || "unknown", attribution: citation.attribution
+      }));
+      if (!passages.length) return [];
+      return [{ id: theme.id, title: theme.visibleLabel, path, identity: ["theme", theme.id], passages,
+        noteCount: new Set(passages.map(p => p.noteId)).size }];
+    });
+  }
+
   function handleSyncedState() {
     if (moduleState.open) render().catch(() => {});
   }
@@ -1346,5 +1382,5 @@ export function mountArborView(options) {
   document.addEventListener("arbor:state-sync-updated", handleSyncedState);
   document.addEventListener("arbor:sync-status-changed", handleSyncStatus);
 
-  return { open, close, reset, libraryChanged, saveSuggestion };
+  return { open, close, reset, libraryChanged, saveSuggestion, explorerTopics };
 }

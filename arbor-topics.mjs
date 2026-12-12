@@ -1,142 +1,185 @@
-const genericHeadings = new Set(["background", "conclusion", "context", "draft", "introduction", "notes", "overview", "references", "resources", "summary", "todo"]);
-const genericSingleTerms = new Set(["question", "questions", "reference", "references"]);
-const MAX_SUGGESTIONS = 12;
-const MAX_PASSAGE_LENGTH = 360;
-const sentences = typeof Intl.Segmenter === "function" ? new Intl.Segmenter("en", { granularity: "sentence" }) : null;
-const commonWords = new Set(("about after again along also always another around away back because before being between both bring came come could day days does down during each even every feel felt find first from gave give going good have here into just keep knew know last later like look made make many might more most move much need next notes notice often once only other over part really remember return said same seen should since some still such take than that them then there these they thing things think this those thought three through time today together told took under until very want wanted week well were what when where which while will with work would wrote year your").split(" "));
+import { discoveryPassages, key } from "./arbor-discovery-passages.mjs";
+import { topical } from "./organization-features.mjs";
 
-function topicKey(label) {
-  return label.normalize("NFKC").toLocaleLowerCase("en").replace(/\s+/g, " ").trim();
-}
+const MAX_TOPICS = 12;
+const MAX_EVIDENCE = 6;
+const MAX_CANDIDATES = 32768;
+const MAX_SAMPLES = 16;
+const contrast = /\b(?:but|however|yet|unsure|doubt|never|not|disagree|without)\b|n['’]t\b|\?/iu;
+const common = new Set((
+  "about after again against also always among another around asked away back became because before been being between both bring came cannot come could day days does down during each even every everyone everything feel felt find first found from gave give going good have having help here into just keep kept kind knew know last later like look made make many might more most much myself never nothing instead neither either often once only other otherwise over people really remember return said same says seen should since some someone something sometimes still such take than that their them then there these they thing things think thinking this those thought three through though time times today together told took under until very want wanted week well were what when whenever where whether which while will with without would wrote year your yourself " +
+  "answer answers background conclusion context detail details diary draft entry entries idea ideas introduction item journal list meeting minutes note notes overview personal question questions open reading reference references reflection reflections resources response problem problems session source story summary talk task thoughts todo update"
+).split(" "));
+const words = /\p{L}[\p{L}\p{M}]*(?:['’-][\p{L}\p{M}]+)*/gu;
+const useful = word => word.length >= 4 && word.length <= 32 && !common.has(word) && topical(word) &&
+  !/(?:n't|['’](?:ve|re|ll|d|m|s))$/u.test(word);
+const modifier = word => /(?:ed|ful|ous|ive|able|ially|ically|ously|ently|ingly|fully)$/u.test(word);
+const nominal = word => /(?:ship|dom|ness|ity|tion|sion|ment|ance|ence|ism|ology|tude|hood|ure|ics)$/u.test(word);
+const determiner = /^(?:the|a|an|my|our|their|his|her|of|about|without|with|toward|for|through|in|into|on|from|between|your)$/u;
+const capitalize = id => id.charAt(0).toUpperCase() + id.slice(1);
+const contains = (label, term) => (" " + label + " ").includes(" " + term + " ");
 
-function collectPassages(note) {
-  const headings = new Map();
-  const passages = [];
-  let heading = "";
-  let fence = "";
-  for (const line of note.body.matchAll(/[^\n]+/g)) {
-    const text = line[0].trim();
-    const marker = /^(`{3,}|~{3,})/u.exec(text)?.[0];
-    if (marker && !fence) { fence = marker; continue; }
-    if (fence) {
-      if (marker?.startsWith(fence)) fence = "";
-      continue;
+function nominate(note) {
+  const title = key((note.title || "").slice(0, 240));
+  const subjects = new Map();
+  const lead = title.split(/\s+[-–—]\s+|[:|]/u)[0].trim();
+  for (const { passage, text, headings } of discoveryPassages(note)) {
+    const prose = key(text);
+    const terms = prose.match(words);
+    if (!terms || terms.length < 3) continue;
+    const fingerprint = terms.join(" ");
+    const row = { passage, fingerprint, contrast: contrast.test(text) };
+    function add(id, label, weight, heading = false, context = null) {
+      const named = contains(title, id);
+      const score = weight + (named ? 4 : 0);
+      const prior = subjects.get(id);
+      if (!prior || score > prior.score || (score === prior.score && row.contrast && !prior.row.contrast)) {
+        subjects.set(id, { row, label, score, named, heading, context });
+      }
     }
-    const match = /^(#{1,6})\s+(.+?)\s*#*$/u.exec(text);
-    if (match) {
-      const label = match[2].trim();
-      heading = topicKey(label);
-      if (genericHeadings.has(heading) || label.length > 60 || !/^\p{L}[\p{L}\p{N} '’–-]+$/u.test(label)) heading = "";
-      if (heading) headings.set(heading, label);
-      continue;
+    for (const label of headings) {
+      const id = key(label);
+      if (!id.split(" ").some(useful) && !/^\p{Lu}{2,3}$/u.test(label)) continue;
+      if (lead && id.endsWith(" " + lead) && lead.split(" ").some(useful)) add(lead, capitalize(lead), 6, true);
+      else add(id, label, 6, true);
     }
-    const start = line.index + line[0].indexOf(text);
-    const prefix = /^(?:> ?|[-+*] +(?:\[[ xX]\] +)?|\d+[.)] +)/u.exec(text)?.[0] || "";
-    const prose = text.slice(prefix.length);
-    const parts = sentences && prose.length > MAX_PASSAGE_LENGTH
-      ? sentences.segment(prose) : [{ segment: prose, index: 0 }];
-    for (const part of parts) {
-      const excerpt = part.segment.trim();
-      if (excerpt.length < 20 || excerpt.length > MAX_PASSAGE_LENGTH || !/^[\p{L}\p{N}“"‘]/u.test(excerpt)) continue;
-      const offset = start + prefix.length + part.index + part.segment.indexOf(excerpt);
-      passages.push({ noteId: note.noteId, heading, excerpt, start: offset, end: offset + excerpt.length });
-    }
-  }
-  return { headings, passages };
-}
-
-function topicTerms(text) {
-  const words = topicKey(text).match(/\p{L}[\p{L}'’-]*/gu) || [];
-  const terms = new Set();
-  const useful = word => word.length >= 4 && !commonWords.has(word) && !genericHeadings.has(word);
-  for (let start = 0; start < words.length; start += 1) {
-    if (!useful(words[start])) continue;
-    terms.add(words[start]);
-    for (let end = start + 1; end < Math.min(start + 3, words.length); end += 1) {
-      if (useful(words[end])) terms.add(words.slice(start, end + 1).join(" "));
-    }
-  }
-  return terms;
-}
-
-function suggestProseTopics(notes, byNote, headingIDs) {
-  const candidates = new Map();
-  for (const note of notes) {
-    if (note.archived || note.deleted) continue;
-    const passages = byNote.get(note.noteId);
-    if (!passages) continue;
-    const title = topicKey(note.title || "");
-    const titleTerms = topicTerms(title);
-    for (const passage of passages) {
-      for (const term of topicTerms(passage.excerpt)) {
-        if (headingIDs.has(term)) continue;
-        if (!candidates.has(term)) candidates.set(term, { notes: new Map(), titles: new Set() });
-        const candidate = candidates.get(term);
-        if (!candidate.notes.has(note.noteId)) candidate.notes.set(note.noteId, passage);
-        if (titleTerms.has(term)) candidate.titles.add(title);
+    // Ignore duplicate sentences embedded in otherwise different paragraphs.
+    for (const sentence of prose.split(/[.!?]+/u)) {
+      const tokens = [...sentence.matchAll(words)];
+      const sentenceKey = tokens.map(token => token[0]).join(" ");
+      for (let i = 0; i < tokens.length; i++) {
+        const [word] = tokens[i];
+        if (!useful(word)) continue;
+        const before = tokens[i - 1]?.[0];
+        const after = tokens[i + 1]?.[0];
+        // Nominal morphology, sentence position and adjacent function words
+        // are independent evidence. A title alone cannot nominate a passage.
+        const context = nominal(word) || determiner.test(before) || i === 0 ||
+          /^(?:is|was|are|were|can|has|had|means|seems|and|or|may|might)$/u.test(after);
+        const last = i === tokens.length - 1;
+        if (!modifier(word) || nominal(word) || contains(title, word)) {
+          add(word, capitalize(word), context ? 2 : last || word.endsWith("ing") ? 1 : 0, false, sentenceKey);
+        }
+        // Stay inside a phrase. Combining words across a comma, a conjunction
+        // or two sentences manufactures labels the writer did not use.
+        if (!after || !useful(after) || /(?:ed|[^s]s)$/u.test(word) || modifier(after)) continue;
+        const id = word + " " + after;
+        if (!sentence.startsWith(id, tokens[i].index)) continue;
+        const anchored = determiner.test(before) || contains(title, id);
+        if (anchored || (i === 0 && !/[^s]s$/u.test(after))) add(id, capitalize(id), 3, false, sentenceKey);
+        else if (!/[^s]s$/u.test(after)) add(id, capitalize(id), 1, false, sentenceKey);
       }
     }
   }
+  return subjects;
+}
 
-  const maxCoverage = Math.max(10, Math.ceil(byNote.size * 0.08));
-  const ranked = [];
-  for (const [id, candidate] of candidates) {
-    const wordCount = id.split(" ").length;
-    const titleCount = candidate.titles.size;
-    if (candidate.notes.size > maxCoverage || candidate.notes.size < 2) continue;
-    if (wordCount === 1 && (titleCount < 2 || genericSingleTerms.has(id))) continue;
-    if (wordCount > 1 && !titleCount && candidate.notes.size < 3) continue;
-    const excerpts = new Set();
-    const passages = Array.from(candidate.notes.values()).filter(passage => {
-      const key = topicKey(passage.excerpt);
-      if (excerpts.has(key)) return false;
-      excerpts.add(key);
-      return true;
-    });
-    if (passages.length >= 2) ranked.push({
-      id, title: id[0].toLocaleUpperCase("en") + id.slice(1), passages,
-      score: 4 * Math.min(4, titleCount) + Math.min(3, passages.length) + wordCount
-    });
+// Independent evidence matters more than repeated copies, dated boilerplate or
+// the same quotation pasted in several notes. Compare bounded samples only.
+function nearCopy(a, b) {
+  if (a === b) return true;
+  if (Math.min(a.length, b.length) < 30 || Math.min(a.length, b.length) < Math.max(a.length, b.length) * 0.7) return false;
+  // A single changed negative can reverse the meaning.
+  const negative = /\b(?:not|never|without|no)\b|n['’]t\b/u;
+  if (negative.test(a) !== negative.test(b)) return false;
+  const left = a.split(" "), right = b.split(" ");
+  const limit = Math.min(left.length, right.length);
+  let head = 0, tail = 0;
+  while (head < limit && left[head] === right[head]) head++;
+  while (tail + head < limit && left.at(-1 - tail) === right.at(-1 - tail)) tail++;
+  return head + tail >= Math.max(left.length, right.length) * 0.85;
+}
+
+function record(candidates, id, hit) {
+  let candidate = candidates.get(id);
+  if (!candidate) {
+    if (candidates.size >= MAX_CANDIDATES) {
+      // Reserve room for new subjects even at the end of a large library.
+      const floor = [...candidates.values()].map(item => item.count).sort((a, b) => a - b)[MAX_CANDIDATES / 4];
+      for (const [label, item] of candidates) {
+        if (item.count <= floor) candidates.delete(label);
+        if (candidates.size <= MAX_CANDIDATES * 0.75) break;
+      }
+    }
+    candidate = { id, title: hit.label, samples: [], count: 0, named: 0, headings: 0, weight: 0 };
+    candidates.set(id, candidate);
   }
-  return ranked.sort((left, right) => right.score - left.score || left.title.localeCompare(right.title));
+  if (hit.context && candidate.samples.some(sample => sample.context === hit.context)) return;
+  if (candidate.samples.some(sample => nearCopy(sample.fingerprint, hit.row.fingerprint))) return;
+  candidate.count++;
+  if (hit.heading) { candidate.headings++; candidate.title = hit.label; }
+  if (hit.named) candidate.named++;
+  candidate.weight += hit.score;
+  const sample = { ...hit.row, context: hit.context };
+  if (candidate.samples.length < MAX_SAMPLES) candidate.samples.push(sample);
+  else candidate.samples[MAX_SAMPLES - 1] = sample;
+}
+
+function rank(candidate) {
+  const { id, count, named, headings, weight } = candidate;
+  if (count < 2 || (!headings && !named && weight < count)) return 0;
+  return Math.min(3, named) * 3 + Math.min(3, headings) * 2 +
+    Math.log2(Math.min(32, count)) + weight / count + (id.includes(" ") ? 1 : 0);
+}
+
+function overlaps(a, b) {
+  if (!contains(a.id, b.id) && !contains(b.id, a.id)) return false;
+  const shared = a.samples.filter(item => b.samples.some(other => item.passage.noteId === other.passage.noteId));
+  return shared.length >= 0.8 * Math.max(a.samples.length, b.samples.length);
+}
+
+function representatives(topic, selected) {
+  const samples = topic.samples;
+  if (samples.length <= MAX_EVIDENCE) return samples.map(item => item.passage);
+  const keep = new Set([samples[0]]);
+  // Give both a qualification and a different voice a chance to be seen,
+  // without characterizing either as proof of a change of mind.
+  const take = predicate => {
+    const row = samples.find(predicate);
+    if (row && keep.size < MAX_EVIDENCE) keep.add(row);
+  };
+  take(row => row.contrast);
+  take(row => row.passage.voice === "first-person");
+  take(row => ["quoted", "attributed"].includes(row.passage.voice));
+  for (const other of selected) {
+    if (other !== topic) take(row => other.samples.some(item => item.passage === row.passage));
+  }
+  take(row => row === samples.at(-1));
+  for (const row of samples) if (keep.size < MAX_EVIDENCE) keep.add(row);
+  return samples.filter(item => keep.has(item)).map(item => item.passage);
 }
 
 export function suggestArborTopics(notes) {
-  const labels = new Map();
-  const byNote = new Map();
+  const candidates = new Map(), seen = new Set();
   for (const note of notes) {
-    if (note.archived || note.deleted || typeof note.body !== "string") continue;
-    const { headings, passages } = collectPassages(note);
-    for (const [key, label] of headings) {
-      if (!labels.has(key) && passages.some(passage => passage.heading === key)) labels.set(key, label);
+    if (!note.noteId || note.archived || note.deleted || note.revoked || note.complete === false ||
+        seen.has(note.noteId) || typeof note.body !== "string") continue;
+    seen.add(note.noteId);
+    for (const [id, hit] of nominate(note)) record(candidates, id, hit);
+  }
+  const ranked = [];
+  for (const candidate of candidates.values()) {
+    const score = rank(candidate);
+    if (score) ranked.push({ ...candidate, score });
+  }
+  ranked.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id, "en"));
+  const selected = [];
+  for (const item of ranked) {
+    if (!selected.some(other => overlaps(item, other))) selected.push(item);
+    if (selected.length === MAX_TOPICS) break;
+  }
+  const topics = selected.map(item => ({
+    id: item.id, title: item.title, noteCount: item.count, passages: representatives(item, selected), connections: []
+  }));
+  // Sharing a note is insufficient. Readers can inspect the exact same passage
+  // from either end of every edge, including after the evidence cap is applied.
+  for (const topic of topics) {
+    for (const other of topics) {
+      if (topic === other) continue;
+      const shared = topic.passages.filter(passage => other.passages.includes(passage));
+      if (shared.length) topic.connections.push({ topicId: other.id, noteIds: shared.map(item => item.noteId) });
     }
-    byNote.set(note.noteId, passages);
+    topic.connections.sort((a, b) => b.noteIds.length - a.noteIds.length);
   }
-
-  const suggestions = [];
-  for (const [id, title] of labels) {
-    const passages = [];
-    const excerpts = new Set();
-    const term = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const phrase = new RegExp("(?:^|[^\\p{L}\\p{N}])" + term + "(?=$|[^\\p{L}\\p{N}])", "u");
-    for (const candidates of byNote.values()) {
-      const passage = candidates.find(item => item.heading === id && !excerpts.has(topicKey(item.excerpt))) ||
-        candidates.find(item => phrase.test(topicKey(item.excerpt)) && !excerpts.has(topicKey(item.excerpt)));
-      if (!passage) continue;
-      excerpts.add(topicKey(passage.excerpt));
-      passages.push(passage);
-    }
-    if (passages.length >= 2) suggestions.push({ id, title, passages });
-  }
-  suggestions.sort((left, right) => right.passages.length - left.passages.length || left.title.localeCompare(right.title));
-  if (suggestions.length >= MAX_SUGGESTIONS) return suggestions.slice(0, MAX_SUGGESTIONS);
-  for (const { score, ...topic } of suggestProseTopics(notes, byNote, labels)) {
-    if (suggestions.length >= MAX_SUGGESTIONS) break;
-    const noteIDs = new Set(topic.passages.map(passage => passage.noteId));
-    const redundant = suggestions.some(existing => (
-      existing.id.includes(topic.id) || topic.id.includes(existing.id)
-    ) && existing.passages.filter(passage => noteIDs.has(passage.noteId)).length >= Math.min(noteIDs.size, existing.passages.length) * 0.8);
-    if (!redundant) suggestions.push(topic);
-  }
-  return suggestions;
+  return topics;
 }

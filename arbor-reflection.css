@@ -1,0 +1,40 @@
+#note-page:has(> .arbor-reflection-context) {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+#note-page:has(> .arbor-reflection-context) #rich-editor { flex: 1 0 auto; min-height: 0; }
+#note-page:has(> .arbor-reflection-context) #note-body { min-height: 5lh; }
+.arbor-reflection-context, .arbor-reflection-disclosure {
+  width: min(100%, var(--note-body-width));
+  margin: 0 auto;
+  color: var(--secondary-label);
+  overflow-wrap: anywhere;
+  font: 400 13px/1.5 var(--font-sans);
+}
+.arbor-reflection-context {
+  margin-bottom: 24px;
+  border-inline-start: 2px solid var(--workspace-active-accent, var(--workspace-accent));
+  padding-inline-start: 14px;
+  color: var(--label);
+  font-size: var(--note-body-size);
+}
+.arbor-reflection-context span {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--secondary-label);
+  font: 500 13px/1.4 var(--font-sans);
+}
+.arbor-reflection-disclosure { padding-top: 22px; border-top: 1px solid color-mix(in srgb, var(--label) 14%, transparent); }
+#arbors-beta-return {
+  max-width: 42%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-color: transparent;
+  background: transparent;
+  color: var(--workspace-active-accent, var(--workspace-accent));
+}
+@media (min-width: 900px) {
+  .arbor-reflection-context, .arbor-reflection-disclosure { width: 100%; }
+  .arbor-reflection-disclosure { padding-bottom: 65px; }
+}

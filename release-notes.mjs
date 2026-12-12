@@ -1,6 +1,16 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.85";
+export const WEB_VERSION = "0.2.0";
 export const releaseNotes = [
+  {
+    version: "0.2.0", date: "2026-12-11",
+    New: [
+      "Explore connections in your own writing. Turn on Arbors Beta in Settings → General to see recurring topics, read the passages behind them and follow related ideas.",
+      "When your notes support a question, Arbors can offer one privately on this device. Write a reflection in a regular note or leave the question unanswered."
+    ],
+    Improved: [
+      "Open an original passage in All Notes and return to the topic you came from. Switching tabs clears the return link."
+    ],
+  },
   {
     version: "0.1.85", date: "2026-12-11",
     New: [

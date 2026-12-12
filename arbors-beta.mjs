@@ -261,13 +261,6 @@ export function mountArborsBeta({ workspace, launch, returnButton, startNote, lo
       if (waiting || loading()) return status("Checking your notes for recurring ideas…");
       const empty = workspace.querySelector("#arbors-empty").content.cloneNode(true);
       empty.querySelector(".ax-empty-write").addEventListener("click", startNote);
-      const toggle = empty.querySelector(".ax-empty-toggle");
-      const example = empty.querySelector("#ax-example");
-      toggle.addEventListener("click", () => {
-        example.hidden = !example.hidden;
-        toggle.setAttribute("aria-expanded", String(!example.hidden));
-        toggle.textContent = example.hidden ? "See an example" : "Hide example";
-      });
       content.replaceChildren(empty);
       return;
     }

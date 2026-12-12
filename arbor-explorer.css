@@ -207,9 +207,6 @@
 }
 #arbors-workspace .ax-empty-actions button:hover { border-color: var(--ax-accent); }
 .ax-empty .ax-empty-hint { font-size: 13px; margin-top: 28px; }
-#ax-example { margin-top: 26px; text-align: start; border-block: 1px solid var(--ax-rule); padding: 20px 4px; }
-#ax-example h3, #ax-example strong { font: 550 16px/1.5 var(--font-sans); margin: 0; color: var(--label); }
-#ax-example strong { display: block; margin-top: 12px; }
 @media (max-height: 720px) {
   .ax-empty { margin-top: 30px; }
 }

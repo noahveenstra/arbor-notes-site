@@ -1,10 +1,16 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.2.11";
+export const WEB_VERSION = "0.2.12";
 export const releaseNotes = [
+  {
+    version: "0.2.12", date: "2026-12-12",
+    Improved: [
+      "The Arbors icon now uses two round rings. Before your first discovery, you can start writing directly from Arbors."
+    ],
+  },
   {
     version: "0.2.11", date: "2026-12-12",
     Improved: [
-      "Look for two overlapping circles in the sidebar to open Arbors. A dot marks new discoveries, and an example shows how reflections work before your first Arbor appears."
+      "Look for two overlapping circles in the sidebar to open Arbors. A dot marks new discoveries."
     ],
   },
   {

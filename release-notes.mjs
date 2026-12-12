@@ -1,6 +1,13 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.77";
+export const WEB_VERSION = "0.1.78";
 export const releaseNotes = [
+  {
+    version: "0.1.78", date: "2026-12-11",
+    Improved: [
+      "Follow future downloads with a slim progress bar in Settings → General → App Updates.",
+      "Quick Capture now grows with your draft and keeps the folder picker and save shortcut in reach."
+    ],
+  },
   {
     version: "0.1.77", date: "2026-12-11",
     Fixed: [

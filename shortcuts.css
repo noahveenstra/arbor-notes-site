@@ -231,16 +231,11 @@ input[type="range"]:focus-visible {
   transition: outline-color var(--motion-fade-duration) ease, outline-offset var(--motion-fade-duration) ease;
 }
 
-html.keyboard-navigation .quick-dialog-bar:focus-within, html.keyboard-navigation .workspace-search:focus-within {
+html.keyboard-navigation .workspace-search:focus-within {
   border-color: var(--focus-ring, var(--cyan, #078ba5));
   outline: 2px solid var(--focus-ring, var(--cyan, #078ba5));
   outline-offset: 3px;
   transition: border-color var(--motion-fade-duration) ease, outline-color var(--motion-fade-duration) ease, outline-offset var(--motion-fade-duration) ease;
-}
-
-
-html.keyboard-navigation .quick-dialog-bar:focus-within {
-  box-shadow: 0 26px 80px #0009, 0 0 0 4px var(--focus-ring-halo);
 }
 
 html.keyboard-navigation .folder-dialog:focus-within {

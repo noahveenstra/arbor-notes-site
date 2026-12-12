@@ -1,7 +1,7 @@
 // Cache one integrity-checked release of the static app shell.
 // This worker never caches CloudKit traffic or user data.
 
-importScripts("./arbor-shell-813299eae51a9ce11cfb9df223e981614ec8cad90a9f7ec49d904becc90683a0.js");
+importScripts("./arbor-shell-9f81a0f1b65f3403f8f08e171dc2af9cb0a42d25bcd7019af301e67a946afd5f.js");
 
 const APP_SHELL_CACHE = self.ARBOR_SHELL_RELEASE.cacheName;
 const RUNTIME_ASSET_CACHE = "arbor-runtime-v1";
@@ -80,21 +80,36 @@ async function cacheShellAsset(cache, asset) {
   return response;
 }
 
+// Track completed shell batches only. Retries and later runtime fetches
+// never count twice, and tabs opened mid-download get the current position.
+let progressPorts = null;
+let completedFiles = 0;
+function reportProgress(port) {
+  port.postMessage({ completed: completedFiles, total: SHELL_ASSETS.length });
+}
+
 async function precacheShell(cache) {
   for (let start = 0; start < SHELL_ASSETS.length; start += 6) {
-    await Promise.all(SHELL_ASSETS.slice(start, start + 6).map(async function (asset) {
+    const batch = SHELL_ASSETS.slice(start, start + 6);
+    await Promise.all(batch.map(async function (asset) {
       try {
         await cacheShellAsset(cache, asset);
       } catch (error) {
         if (!isOptionalWritingAsset(asset)) throw error;
       }
     }));
+    completedFiles += batch.length;
+    for (const port of progressPorts) reportProgress(port);
   }
 }
 
 self.addEventListener("install", function (event) {
+  progressPorts = new Set();
   event.waitUntil(verifyWorkerRelease().then(function () {
     return caches.open(APP_SHELL_CACHE).then(precacheShell);
+  }).finally(function () {
+    for (const port of progressPorts) port.close();
+    progressPorts = null;
   }));
 });
 
@@ -117,6 +132,14 @@ self.addEventListener("message", function (event) {
     if (event.source && event.source === self.registration.waiting) {
       replacingWorker = event.source;
       for (const download of runtimeDownloads) download.abort();
+    }
+    return;
+  }
+  if (event.data?.type === "ARBOR_WATCH_UPDATE") {
+    const port = event.ports[0];
+    if (port && progressPorts) {
+      progressPorts.add(port);
+      reportProgress(port);
     }
     return;
   }

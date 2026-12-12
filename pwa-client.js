@@ -347,15 +347,42 @@ export function startPwaClient(doc, win) {
         win.__arborShellRegistration = registration;
         updateRegistration = registration;
         if (settingsCheck) settingsCheck.disabled = false;
+        const progress = doc.getElementById("pwa-settings-progress");
+        let progressPort = null;
         let watchedWorker = null;
         let checking = false;
         let lastUpdateCheck = -Infinity;
+
+        function watchProgress(worker) {
+          if (!progress) return;
+          progressPort?.close();
+          progressPort = null;
+          progress.hidden = !worker;
+          progress.removeAttribute("value");
+          progress.removeAttribute("aria-valuetext");
+          if (!worker || !win.MessageChannel) return;
+          const { port1, port2 } = new win.MessageChannel();
+          progressPort = port1;
+          port1.onmessage = function ({ data }) {
+            if (progressPort !== port1 || worker !== registration.installing) return;
+            progress.max = data.total;
+            progress.value = data.completed;
+            progress.setAttribute("aria-valuetext", data.completed + " of " + data.total + " files processed");
+          };
+          try {
+            worker.postMessage({ type: "ARBOR_WATCH_UPDATE" }, [port2]);
+          } catch (_) {
+            // The worker can finish between reading registration.installing and posting.
+            port1.close();
+          }
+        }
 
         function syncUpdate(event) {
           const installing = registration.installing;
           if (watchedWorker !== installing) {
             if (watchedWorker) watchedWorker.removeEventListener("statechange", syncUpdate);
             watchedWorker = installing;
+            watchProgress(registration.active && !registration.waiting && !approvedWorker ? installing : null);
             if (installing) installing.addEventListener("statechange", syncUpdate);
           }
           const worker = approvedWorker || registration.waiting;

@@ -872,6 +872,26 @@ label.settings-toggle-row, .settings-toggle-row label, .settings-toggle-row inpu
 }
 
 #pwa-status-icon:not(:empty) { margin-inline-end: var(--space-1); color: var(--workspace-accent); font-weight: 650; }
+#pwa-settings-progress {
+  appearance: none;
+  inline-size: min(100%, 12rem);
+  block-size: 3px;
+  margin-block-start: 2px;
+  border: 0;
+  border-radius: 3px;
+  overflow: hidden;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  accent-color: var(--workspace-accent);
+}
+#pwa-settings-progress::-webkit-progress-bar { background: transparent; }
+#pwa-settings-progress::-webkit-progress-value { background: var(--workspace-accent); border-radius: inherit; }
+#pwa-settings-progress::-moz-progress-bar { background: var(--workspace-accent); border-radius: inherit; }
+@media (prefers-reduced-motion: no-preference) {
+  #pwa-settings-progress::-webkit-progress-value { transition: width 140ms ease-out; }
+}
+@media (forced-colors: active) {
+  #pwa-settings-progress { appearance: auto; }
+}
 .settings-release-notes { overflow-wrap: anywhere; }
 #release-notes-back { margin-block-end: var(--space-5); }
 #pwa-settings-build { color: var(--secondary-label); font-size: var(--text-footnote-size); }

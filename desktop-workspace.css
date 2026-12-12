@@ -5,12 +5,20 @@
 .sidebar-arbor-mark { display: none; }
 
 .capture-dialog.quick-dialog {
-  top: clamp(24px, 26vh, 282px);
-  width: min(983px, calc(100vw - 36px));
+  --capture-line: light-dark(#18181b1c, #ffffff1f);
+  --capture-muted: light-dark(#65656c, #b2b2b8);
+  --capture-top: clamp(16px, 30dvh, 340px);
+  top: calc(var(--capture-top) / var(--app-scale));
+  width: min(796px, (100vw - 32px) / var(--app-scale));
   transform: translateX(-50%);
   border: 0;
   background: transparent;
   overflow: visible;
+}
+.capture-dialog.quick-dialog::backdrop {
+  background: light-dark(rgb(20 22 30 / 12%), rgb(0 0 0 / 32%));
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
 }
 .capture-dialog.quick-dialog[open] {
   animation: arbor-capture-enter var(--motion-duration) var(--ease-standard);
@@ -24,109 +32,134 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 12px;
-  width: 100%;
-  height: auto;
-  min-height: 200px;
-  padding: 15px 20px 16px;
-  border: 1px solid var(--separator);
-  border-radius: 32px;
-  background: light-dark(rgb(255 255 255 / 92%), rgb(0 0 0 / 61%));
-  box-shadow: none;
+  gap: 0;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid var(--capture-line);
+  transition-property: border-color;
+  border-radius: 22px;
+  background: light-dark(#fff, #252527);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: 0 22px 64px -12px light-dark(#10111b3d, #0009), 0 3px 12px #00000012,
+    inset 0 1px 0 light-dark(#fff, #ffffff0d);
 }
-.capture-kind {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 21px;
-  margin-left: 18px;
-  color: var(--label);
-  font: 700 16px/21px var(--font-sans);
-}
-.capture-kind-icon {
-  width: 18px;
-  height: 19px;
-  flex: 0 0 auto;
-  background-color: currentColor;
-  mask: url("./icons/note-kind.png") center / contain no-repeat;
+.capture-dialog .quick-dialog-bar:has(textarea:focus-visible) {
+  border-color: light-dark(#18181b38, #ffffff38);
 }
 .capture-field {
-  position: relative;
-  z-index: 1;
   display: flex;
-  min-height: 129px;
-  flex-direction: column;
-  padding: 12px 18px 10px;
-  border: 1px solid var(--separator);
-  border-radius: 12px;
-  background: var(--surface-field);
+  flex: 1 1 auto;
+  overflow: clip;
+  align-items: flex-start;
+  gap: 16px;
+  min-height: 0;
+  padding: 22px 24px;
+  cursor: text;
+}
+.capture-kind-icon {
+  width: 26px;
+  height: 34px;
+  flex: none;
+  background-color: var(--capture-muted);
+  mask: url("./icons/note-kind.png") center / contain no-repeat;
 }
 .capture-dialog .quick-dialog-bar textarea {
-  min-height: 28px;
-  max-height: 6.4em;
-  padding: 0;
-  color: var(--label);
-  background: transparent;
-  font: 700 22px/28px var(--font-sans);
-  letter-spacing: -0.02em;
+  min-height: 34px;
+  max-height: min(204px, 34dvh);
+  font: 450 25px/34px var(--font-sans);
+  letter-spacing: -0.025em;
+  caret-color: var(--workspace-accent);
+  transition: none;
 }
-.capture-dialog .quick-dialog-bar textarea::placeholder { color: var(--tertiary-label); opacity: 1; }
+.capture-dialog .quick-dialog-bar textarea::placeholder { color: var(--capture-muted); opacity: 1; }
 .capture-field-bar {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-top: auto;
-  padding-top: 10px;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--capture-line);
 }
 .capture-folder-trigger,
 .capture-submit {
   display: inline-flex;
-  min-height: 31px;
+  min-height: 36px;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   padding: 0 12px;
-  border: 1px solid var(--separator);
-  border-radius: var(--radius-pill);
-  color: var(--label);
-  background: var(--surface-field);
-  font: 700 16px/21px var(--font-sans);
+  border: 1px solid transparent;
+  border-radius: 9px;
+  color: var(--capture-muted);
+  background: transparent;
+  font: 520 16px/21px var(--font-sans);
+  letter-spacing: -0.01em;
   cursor: pointer;
-  transition: background-color var(--motion-fade-duration) var(--ease-standard), transform var(--motion-fade-duration) var(--ease-standard), border-color var(--motion-fade-duration) var(--ease-standard);
+  transition: background-color var(--motion-fade-duration) var(--ease-standard),
+    color var(--motion-fade-duration) var(--ease-standard);
 }
-.capture-folder-trigger { min-width: 117px; justify-content: flex-start; }
-.capture-folder-trigger:hover,
-.capture-folder-trigger[aria-expanded="true"] { min-width: 140px; }
-.capture-submit { min-width: 144px; justify-content: space-between; }
-.capture-folder-trigger:hover,
-.capture-submit:hover,
-.capture-folder-trigger:focus-visible,
-.capture-submit:focus-visible { background: var(--surface-control); }
-.capture-folder-trigger:active,
-.capture-submit:active { transform: translateY(1px); }
+.capture-folder-trigger { min-width: 0; max-width: 60%; }
+.capture-folder-trigger::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+  margin-inline: 2px;
+}
+.capture-folder-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  color: var(--label);
+  background: var(--surface-control);
+}
+.capture-submit {
+  flex: none;
+  gap: 12px;
+  padding-inline: 13px 9px;
+  color: var(--surface-field);
+  background: var(--label);
+  font-weight: 580;
+}
+.capture-submit:disabled {
+  color: var(--capture-muted);
+  background: light-dark(#f1f1f3, #353537);
+  cursor: default;
+}
+.capture-submit:enabled:hover { background: light-dark(#383839, #e3e3e5); }
+.capture-submit kbd {
+  display: grid;
+  place-items: center;
+  min-width: 23px;
+  height: 22px;
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-radius: 5px;
+  font: 500 16px/1 var(--font-sans);
+}
 .capture-folder-trigger:focus-visible,
 .capture-submit:focus-visible,
 .capture-folder-option:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.capture-folder-trigger .folder-glyph { width: 18px; height: 15px; }
-#capture-folder-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.capture-submit kbd {
-  color: var(--secondary-label);
-  font: 700 10px/1 var(--font-sans);
-  letter-spacing: 0;
+.capture-dialog .folder-glyph {
+  width: 18px;
+  height: 15px;
+  background-color: currentColor;
+  mask-image: url("./icons/folder-stroke.svg");
 }
-.capture-dialog .quick-dialog-bar { overflow: visible; }
+#capture-folder-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .capture-folder-menu {
   position: absolute;
   z-index: 5;
-  width: min(209px, calc(100vw - 32px));
+  width: min(252px, (100vw - 32px) / var(--app-scale));
   max-height: min(320px, 50vh);
   overflow: auto;
-  padding: 4px 0;
-  border: 1px solid var(--separator);
-  border-radius: 15px;
-  background: var(--surface-field);
-  box-shadow: none;
-  transform-origin: top left;
+  padding: 6px;
+  border: 1px solid var(--capture-line);
+  border-radius: 14px;
+  background: var(--surface-elevated);
+  box-shadow: 0 10px 32px light-dark(#10111b29, #0006), 0 2px 5px #0000000d;
+  scrollbar-width: thin;
 }
 .capture-folder-menu:not([hidden]) { animation: arbor-menu-in var(--motion-duration) var(--ease-standard); }
 @keyframes arbor-menu-in {
@@ -136,22 +169,42 @@
 .capture-folder-option {
   display: flex;
   width: 100%;
-  height: 28px;
+  height: 36px;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  padding-right: 12px;
   border: 0;
+  border-radius: 8px;
   color: var(--label);
   background: transparent;
-  font: 700 16px/21px var(--font-sans);
+  font: 500 16px/21px var(--font-sans);
   text-align: left;
   cursor: pointer;
 }
-.capture-folder-option .folder-glyph { width: 18px; height: 15px; flex: 0 0 auto; }
+.capture-folder-option .folder-glyph { color: var(--capture-muted); }
 .capture-folder-option span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.capture-folder-option:hover,
-.capture-folder-option[aria-checked="true"] { background: var(--surface-control); }
-.capture-folder-divider { height: 1px; margin: 0 10px; background: var(--separator); }
-#capture-status { margin: 8px 20px 0; color: var(--secondary-label); font: 600 13px/1.4 var(--font-sans); }
+.capture-folder-option:is(:hover, :focus-visible) { background: var(--surface-control); }
+.capture-folder-option[aria-checked="true"]::after {
+  content: "";
+  width: 6px;
+  height: 12px;
+  flex: none;
+  margin-left: auto;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+.capture-folder-divider { height: 1px; margin: 5px 8px; background: var(--capture-line); }
+#capture-status {
+  flex: none;
+  max-height: 18dvh;
+  overflow: auto;
+  margin: 0;
+  padding: 0 24px 15px;
+  color: var(--secondary-label);
+  background: transparent;
+  font: 500 15px/1.4 var(--font-sans);
+}
 #capture-status:empty { display: none; }
 
 #empty-new-note-button {
@@ -175,16 +228,23 @@
 .empty-new-note-plus::after { top: 0; left: 4px; width: 1px; height: 10px; }
 
 @media (max-width: 640px) {
-  .capture-dialog .quick-dialog-bar { min-height: 0; padding: 14px; border-radius: 20px; }
-  .capture-kind { margin-left: 4px; }
-  .capture-field { min-height: 0; }
-  .capture-field-bar { gap: 6px; }
-  .capture-folder-trigger:is(:hover, [aria-expanded="true"]),
-  .capture-folder-trigger { min-width: 0; max-width: 55%; }
-  .capture-submit { min-width: max-content; }
-  .capture-dialog .quick-dialog-bar,
-  .capture-dialog .quick-dialog-bar textarea { transition: none; }
-  .capture-dialog .quick-dialog-bar textarea { font-size: 20px; }
+  .capture-dialog.quick-dialog { --capture-top: 16dvh; }
+  .capture-field { gap: 12px; padding: 18px; }
+  .capture-kind-icon { width: 23px; }
+  .capture-dialog .quick-dialog-bar textarea { font-size: 22px; }
+  .capture-field-bar { padding: 6px 8px; }
+  .capture-folder-trigger, .capture-submit { gap: 7px; padding-inline: 10px; }
+}
+@media (pointer: coarse), (max-width: 640px) {
+  .capture-folder-trigger, .capture-submit, .capture-folder-option {
+    min-height: calc(44px / var(--app-scale));
+  }
+  .capture-submit kbd { display: none; }
+}
+
+@media (max-height: 480px) {
+  .capture-dialog.quick-dialog { --capture-top: 6dvh; }
+  .capture-field { padding-block: 12px; }
 }
 
 @media (max-width: 899px) {
@@ -216,7 +276,6 @@
     --workspace-magnification: 1;
     --desktop-muted-ink: light-dark(#67676c, #858585);
     --desktop-tab-edge: light-dark(#d3d3d5, #262626);
-    --desktop-capture-edge: light-dark(#76767a, #353535);
     --surface-canvas: light-dark(#ececec, #141414);
     --surface-workspace: light-dark(#f3f3f4, #171717);
     --surface-editor: light-dark(#fff, #1c1c1c);
@@ -231,67 +290,33 @@
     --capture-travel: 6px;
     --capture-in: 160ms;
     --capture-out: 110ms;
-    top: max(12px / var(--app-scale), min(26.112vh, 282px, (100dvh - 215px) / var(--app-scale)));
-    max-width: calc((100vw - 36px) / var(--app-scale));
   }
   .capture-dialog.quick-dialog[open] { animation: arbor-desktop-capture-in var(--capture-in) var(--ease-standard); }
   @keyframes arbor-desktop-capture-in {
     from { opacity: 0; transform: translate(-50%, var(--capture-travel)); }
     to { opacity: 1; transform: translateX(-50%); }
   }
-  .capture-dialog.quick-dialog::backdrop {
-    background: transparent;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
   :is(.workspace-surface, #empty-state, #note-workspace, #empty-new-note-button,
-    .capture-dialog .quick-dialog-bar, .capture-field, .capture-folder-trigger, .capture-submit,
+    .capture-dialog .quick-dialog-bar, .capture-folder-trigger, .capture-submit,
     .capture-folder-menu, .note-tab-group, .desktop-tab-closing) { corner-shape: round; }
-  .capture-dialog .quick-dialog-bar {
-    gap: 15px;
-    padding: 14px 19.5px 16px;
-    border-color: var(--desktop-capture-edge);
-    -webkit-backdrop-filter: blur(6px);
-    backdrop-filter: blur(6px);
-  }
-  .capture-kind { letter-spacing: 0; }
-  .capture-field { padding: 22px 17px 9px; border-color: var(--desktop-capture-edge); }
-  .capture-field-bar { margin-inline: -8px; }
-  .capture-dialog .quick-dialog-bar textarea::placeholder { color: light-dark(#6f6f6f, #8f8f8f); }
-  .capture-dialog :is(.capture-folder-trigger, .capture-submit) {
-    border-color: light-dark(#76767a, #313131);
-  }
-  .capture-dialog :is(.capture-folder-trigger, .capture-submit):is(:hover, :focus-visible) {
-    border-color: var(--separator);
-  }
-  .capture-dialog .capture-folder-trigger {
-    min-width: 117px;
-    max-width: min(60%, 209px);
-    padding-inline: 7.5px;
-  }
-  .capture-dialog .capture-submit { width: 144px; padding-inline: 9px; gap: 4px; white-space: nowrap; }
-  .capture-dialog .capture-submit kbd { font-size: 14px; }
   .capture-folder-menu {
     --picker-in: 130ms;
     --picker-out: 100ms;
     --picker-travel: 3px;
-    --picker-max-height: 207px;
-    padding-block: 2px;
-    border-color: light-dark(#76767a, #313131);
-    scrollbar-width: thin;
+    --picker-max-height: 300px;
   }
-  .capture-folder-option { padding-inline-end: 10px; }
-  .capture-folder-option:first-child { margin-bottom: 1px; }
-  .capture-folder-divider { background: light-dark(#d3d3d5, #313131); }
-  .capture-folder-option[aria-checked="true"]:not(:hover) { background: transparent; }
-  .capture-folder-option[aria-checked="true"] .folder-glyph { mask-image: url("./icons/folder-filled.svg"); }
-  .capture-folder-option .folder-glyph { width: 20px; height: 17px; }
   .capture-folder-menu:not([hidden]) { animation: arbor-desktop-picker-in var(--picker-in) var(--ease-standard); }
   @keyframes arbor-desktop-picker-in {
     from { opacity: 0; transform: translateY(var(--picker-travel)); }
     to { opacity: 1; transform: none; }
   }
   @supports (transition-behavior: allow-discrete) {
+    .capture-dialog.quick-dialog::backdrop {
+      opacity: 0;
+      transition: opacity var(--capture-out) ease-in, display var(--capture-out) allow-discrete,
+        overlay var(--capture-out) allow-discrete;
+    }
+    .capture-dialog.quick-dialog[open]::backdrop { opacity: 1; transition-duration: var(--capture-in); }
     .capture-dialog.quick-dialog:not([open]) {
       pointer-events: none;
     }
@@ -323,6 +348,7 @@
       transition-timing-function: var(--ease-standard);
     }
     @starting-style {
+      .capture-dialog.quick-dialog[open]::backdrop { opacity: 0; }
       .capture-dialog.quick-dialog[open] { opacity: 0; transform: translate(-50%, var(--capture-travel)); }
       .capture-folder-menu:not([hidden]) { opacity: 0; transform: translateY(var(--picker-travel)); }
     }
@@ -1047,6 +1073,8 @@
 @media (min-width: 900px) and (prefers-reduced-motion: reduce) {
   .capture-dialog.quick-dialog,
   .capture-dialog.quick-dialog[open],
+  .capture-dialog.quick-dialog::backdrop,
+  .capture-dialog.quick-dialog[open]::backdrop,
   .capture-dialog .quick-dialog-bar,
   .capture-dialog .quick-dialog-bar textarea,
   .capture-folder-menu:not([hidden]),
@@ -1058,21 +1086,20 @@
   .desktop-tab-closing { display: none; }
 }
 
-@media (prefers-reduced-transparency: reduce) {
-  .capture-dialog .quick-dialog-bar {
-    --capture-opaque-surface: light-dark(#fff, #1e1e1e);
-    background-color: var(--capture-opaque-surface);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
+@media (prefers-contrast: more) {
+  .capture-dialog.quick-dialog { --capture-line: var(--separator); --capture-muted: var(--secondary-label); }
+  .capture-dialog .quick-dialog-bar:has(textarea:focus-visible) { border-color: var(--focus-ring); }
+  .capture-dialog :is(.capture-folder-trigger, .capture-submit) { border-color: var(--separator); }
 }
-
 @media (min-width: 900px) and (prefers-contrast: more) {
-  .capture-dialog .quick-dialog-bar { background: var(--surface-elevated); backdrop-filter: none; }
-  .capture-dialog :is(.quick-dialog-bar, .capture-field, .capture-folder-trigger, .capture-submit, .capture-folder-menu),
   #note-tab-strip .note-tab-group { border-color: var(--separator); }
 }
 
-@media (max-width: 899px) and (prefers-reduced-transparency: reduce) {
-  .capture-dialog::backdrop { background: var(--surface-canvas); }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .capture-dialog .quick-dialog-bar { background: var(--surface-elevated); }
+  .capture-dialog.quick-dialog::backdrop {
+    background: var(--surface-canvas);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }

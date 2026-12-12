@@ -35,10 +35,10 @@
   <link rel="stylesheet" href="./styles.css?v=full-setup">
   <link rel="stylesheet" href="./ui.css?v=arb-500">
   <link rel="stylesheet" href="./arbor-view.css">
-  <link rel="stylesheet" href="./settings.css?v=settings-navigation">
+  <link rel="stylesheet" href="./settings.css?v=arb-502">
   <link rel="stylesheet" href="./pwa.css?v=reliable-update-banner">
-  <link rel="stylesheet" href="./shortcuts.css?v=arb-305-recall-toolbar">
-  <link rel="stylesheet" href="./desktop-workspace.css?v=web-navigation">
+  <link rel="stylesheet" href="./shortcuts.css?v=arb-501-capture">
+  <link rel="stylesheet" href="./desktop-workspace.css?v=arb-501-capture">
   <script src="./cloudkit-config.js?v=arb-215-popup-20261128-b" data-required-global="ARBOR_CLOUDKIT_CONFIG"></script>
   <script type="module" src="./shortcuts.js?v=arb-445-recall-20261204" data-required-global="ArborShortcuts"></script>
   <script src="./markdown.js?v=arb-264-list-spacing" data-required-global="ArborMarkdown" defer></script>
@@ -59,7 +59,7 @@
   <script src="./launch-library.js?v=arb-14-edit-journal" data-required-global="ArborLaunchLibrary" defer></script>
   <script src="./auto-filing-preference.js" data-required-global="ArborAutoFilingPreference" defer></script>
   <script src="./home-greeting.js?v=rail-polish-066" data-required-global="ArborHomeGreeting" defer></script>
-  <script src="./app-bootstrap.js?v=arb-500" defer></script>
+  <script src="./app-bootstrap.js?v=arb-502" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -684,27 +684,24 @@
 
   <dialog class="quick-dialog capture-dialog" id="capture-dialog" aria-label="Capture a thought">
     <form class="quick-dialog-bar" id="capture-form">
-      <div class="capture-kind">
+      <label class="capture-field" for="capture-input">
         <span class="capture-kind-icon" aria-hidden="true"></span>
-        <span>Note</span>
+        <span class="sr-only">Capture a thought</span>
+        <textarea id="capture-input" rows="1" placeholder="Capture a thought…" autocomplete="off" maxlength="2000" aria-describedby="capture-status"></textarea>
+      </label>
+      <div class="capture-field-bar">
+        <button class="capture-folder-trigger" id="capture-folder-trigger" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="capture-folder-menu">
+          <span class="folder-glyph" aria-hidden="true"></span>
+          <span id="capture-folder-label">All Notes</span>
+        </button>
+        <button class="capture-submit" id="capture-submit" type="submit" aria-keyshortcuts="Enter" disabled>
+          <span>Create Note</span>
+          <kbd aria-hidden="true">↵</kbd>
+        </button>
       </div>
-      <div class="capture-field">
-        <label class="sr-only" for="capture-input">Capture a thought</label>
-        <textarea id="capture-input" rows="1" placeholder="Start writing…" autocomplete="off" maxlength="2000" aria-describedby="capture-status"></textarea>
-        <div class="capture-field-bar">
-          <button class="capture-folder-trigger" id="capture-folder-trigger" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="capture-folder-menu">
-            <span class="folder-glyph" aria-hidden="true"></span>
-            <span id="capture-folder-label">All Notes</span>
-          </button>
-          <button class="capture-submit" id="capture-submit" type="submit" aria-keyshortcuts="Enter">
-            <span>Create Note</span>
-            <kbd aria-hidden="true">↵</kbd>
-          </button>
-        </div>
-      </div>
+      <p id="capture-status" role="status"></p>
       <div class="capture-folder-menu" id="capture-folder-menu" role="menu" aria-label="Choose a folder" hidden></div>
     </form>
-    <p id="capture-status" role="status"></p>
   </dialog>
   <dialog class="recall-results" id="search-dialog" aria-labelledby="search-results-title">
     <header class="recall-results-header">
@@ -850,6 +847,7 @@
                 <div class="settings-setting-copy">
                   <span>Arbor Web <span id="pwa-settings-version"></span></span>
                   <small><span id="pwa-status-icon" aria-hidden="true"></span><span id="pwa-settings-update-status" role="status">Arbor checks for updates automatically.</span></small>
+                  <progress id="pwa-settings-progress" aria-label="App update download" hidden></progress>
                 </div>
                 <button type="button" class="settings-row-action" id="pwa-settings-check" disabled>Check for Updates</button>
               </div>

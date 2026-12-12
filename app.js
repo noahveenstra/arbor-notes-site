@@ -8215,13 +8215,13 @@
       }
       draft.opening = false;
     }
-    resizeCaptureInput();
     syncCaptureComposer();
     if (!dialog.open) {
       captureDraft.desktop = desktop;
       captureDraft.invoker = document.activeElement;
       dialog.showModal();
     }
+    resizeCaptureInput(false);
     focusCaptureInput();
   }
 
@@ -8342,21 +8342,20 @@
     } catch (_) { return false; }
   }
 
-  function resizeCaptureInput() {
+  function resizeCaptureInput(animate = true) {
     const dialog = $("capture-dialog");
-    const previousHeight = dialog.open ? dialog.offsetHeight : 0;
+    const previousHeight = animate ? dialog.offsetHeight : 0;
     if (captureResizeAnimation) {
       captureResizeAnimation.cancel();
       captureResizeAnimation = null;
     }
-    const input = $("capture-input"); input.style.height = "auto";
-    const height = Math.min(input.scrollHeight, parseFloat(getComputedStyle(input).maxHeight) || input.scrollHeight);
-    input.style.height = height + "px";
-    const bar = dialog.querySelector(".quick-dialog-bar");
-    bar.style.height = "auto";
-    const nextHeight = Math.max(parseFloat(getComputedStyle(bar).minHeight) || 0, bar.scrollHeight);
-    bar.style.height = nextHeight + "px";
-    if (!dialog.open || previousHeight <= 0 || Math.abs(nextHeight - previousHeight) < 1 ||
+    // Measure the visible textarea. Let the form wrap its contents, including any status message.
+    const input = $("capture-input");
+    input.style.height = "auto";
+    input.style.height = input.scrollHeight + "px";
+    $("capture-submit").disabled = !input.value.trim() || input.readOnly;
+    const nextHeight = dialog.offsetHeight;
+    if (!previousHeight || nextHeight === previousHeight ||
         typeof dialog.animate !== "function" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const rootStyle = getComputedStyle(document.documentElement);
     const rawDuration = rootStyle.getPropertyValue("--motion-duration-short").trim();
@@ -8408,6 +8407,7 @@
     persistCapture(draft);
     if (draft !== captureDraft) return;
     input.readOnly = true;
+    $("capture-submit").disabled = true;
     $("capture-folder-trigger").disabled = true;
     closeCaptureFolderMenu();
     $("capture-status").textContent = "Saving…";
@@ -8426,6 +8426,7 @@
       if (draft === captureDraft) {
         draft.busy = false;
         input.readOnly = false;
+        $("capture-submit").disabled = !input.value.trim();
         $("capture-folder-trigger").disabled = false;
       }
     }
@@ -21758,6 +21759,15 @@
       rerenderActiveSearch();
     });
     $("capture-form").addEventListener("submit", function (event) { event.preventDefault(); commitCapture(); });
+    $("capture-form").addEventListener("keydown", function (event) {
+      // WebKit can skip buttons during native Tab navigation. Keep the picker reachable.
+      if (event.key !== "Tab" || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+      const items = focusableIn(this);
+      const index = items.indexOf(document.activeElement);
+      if (index < 0) return;
+      event.preventDefault();
+      items[(index + (event.shiftKey ? -1 : 1) + items.length) % items.length].focus();
+    });
     $("capture-folder-trigger").addEventListener("click", function () {
       if ($("capture-folder-menu").hidden) openCaptureFolderMenu();
       else closeCaptureFolderMenu();
@@ -21784,7 +21794,9 @@
       else if (event.key === "ArrowUp") next = items[(index + items.length - 1) % items.length];
       else if (event.key === "Tab") {
         closeCaptureFolderMenu();
-        (event.shiftKey ? $("capture-folder-trigger") : $("capture-submit")).focus();
+        if (event.shiftKey) $("capture-folder-trigger").focus();
+        else if ($("capture-submit").disabled) focusCaptureInput();
+        else $("capture-submit").focus();
       } else return;
       event.preventDefault();
       next?.focus();
@@ -21827,7 +21839,9 @@
       }
     });
     window.addEventListener("resize", function () {
-      if ($("capture-dialog").open && !$("capture-folder-menu").hidden) positionCaptureFolderMenu();
+      if (!$("capture-dialog").open) return;
+      resizeCaptureInput(false);
+      if (!$("capture-folder-menu").hidden) positionCaptureFolderMenu();
     });
     const searchForm = $("search-form");
     const searchInput = $("global-search-input");

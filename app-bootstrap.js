@@ -12,7 +12,7 @@ const WORKER_READY_TIMEOUT_MS = 45_000;
 const STARTUP_DEPENDENCY_TIMEOUT_MS = 15_000;
 const STARTUP_SLOW_STATUS_MS = 10_000;
 const CLOUDKIT_SCRIPT_URL = "https://cdn.apple-cloudkit.com/ck/2/cloudkit.js";
-const PWA_CLIENT_URL = "./pwa-client.js?v=reliable-update-banner";
+const PWA_CLIENT_URL = "./pwa-client.js?v=arb-502";
 const UNDO_HISTORY_URL = "./undo-history.js?v=arb-235-batched-archive-20261128-a";
 const PASSAGE_ANCHOR_URL = "./passage-anchor.js?v=arb-161-verify-1";
 const RUST_SEARCH_URL = "./rust-search.js?v=arb-125-integrity-20261126-a";
@@ -21,7 +21,7 @@ const CLOUDKIT_WEB_ZONE_URL = "./cloudkit-web-zone.mjs?v=arb-17-native-field-con
 const CLOUDKIT_WEB_SERVICES_URL = "./cloudkit-encrypted-web-services.mjs?v=arb-441-fixed-length-upload-20261204";
 const NOTE_SELECTION_URL = "./note-selection.mjs?v=arb-221-post370-20261127-a";
 const NOTE_METADATA_URL = "./note-metadata.mjs?v=arb-288-delete-marker";
-const APP_SCRIPT_URL = "./app.js?v=arb-500";
+const APP_SCRIPT_URL = "./app.js?v=arb-501-capture";
 const UI_SCALE_URL = "./ui-scale.mjs?v=arb-446-scale-baseline-20261204";
 const PROOFREADING_SCHEDULE_URL = "./proofreading-schedule.mjs?v=arb-260-coverage";
 let startupStatusTimer = null;

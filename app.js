@@ -5427,6 +5427,7 @@
   }
 
   function navigateNoteCollection(kind, path, { keepEditor = false } = {}) {
+    if (recallInList()) clearRecall(false);
     const folder = kind === "folder" ? path : "";
     const archive = kind === "archive";
     if (state.selectedFolder === folder && state.showingArchive === archive) {
@@ -7195,7 +7196,7 @@
   }
 
   function rerenderActiveSearch() {
-    if ($("search-dialog").open) renderSearchResults();
+    if (state.searchQuery) renderSearchResults();
   }
 
   function rankedLexicalNotes(query) {
@@ -7279,6 +7280,9 @@
   function highlightMatch(text, query) {
     const value = String(text || "");
     const terms = meaningfulSearchTerms(query);
+    // Prefer one continuous mark for a phrase, retaining partial word matches.
+    const phrase = query.trim();
+    if (phrase && !terms.includes(phrase)) terms.unshift(phrase);
     if (!terms.length) return escapeHTML(value);
     const pattern = new RegExp("(" + terms.map(function (term) { return term.replace(/[.*+?^$\\{}()|[\]\/]/g, "\\$&"); }).join("|") + ")", "ig");
     return value.split(pattern).map(function (part) {
@@ -7289,9 +7293,10 @@
   function searchExcerpt(note, query) {
     const text = String(note.body || "").replace(/^#{1,6}\s*/gm, "").replace(/^\s*[-*+]\s+/gm, "").replace(/^\s*\d+[.)]\s+/gm, "").replace(/\s+/g, " ").trim();
     if (!text) return "This note is ready for a few words.";
-    const term = meaningfulSearchTerms(query).find(function (word) { return text.toLocaleLowerCase().includes(word.toLocaleLowerCase()); });
+    const lower = text.toLocaleLowerCase();
+    const term = [query.trim(), ...meaningfulSearchTerms(query)].find(word => lower.includes(word.toLocaleLowerCase()));
     if (!term) return text.slice(0, 150);
-    const offset = Math.max(0, text.toLocaleLowerCase().indexOf(term.toLocaleLowerCase()) - 55);
+    const offset = Math.max(0, lower.indexOf(term.toLocaleLowerCase()) - (recallInList() ? 24 : 55));
     return (offset ? "…" : "") + text.slice(offset, offset + 150) + (offset + 150 < text.length ? "…" : "");
   }
 
@@ -7842,6 +7847,9 @@
     const label = relatedGroupLabel(query);
     const fallback = status.startsWith("Related-note suggestions are unavailable") ? status : "";
     const count = notes.length;
+    const inline = recallInList();
+    const relatedCount = inline ? notes.filter(note => note._related).length : 0;
+    $("recall-total").textContent = waitingForIndex ? "" : String(count);
     $("expanded-search-count").textContent = waitingForIndex ? "" :
       count + (count === 1 ? " result" : " results") + (fallback ? ". " + fallback : "");
     if (!hasResults) {
@@ -7859,12 +7867,14 @@
       updateSearchResultSelection(false);
       return;
     }
+    const groupTitle = (name, total) => inline && total ?
+      '<div class="note-group-title" role="presentation">' + name + '<span class="note-group-count">' + total + '</span></div>' : "";
     let openedRelated = false;
-    results.innerHTML = state.searchItems.map(function (note, index) {
+    results.innerHTML = groupTitle("Matches", count - relatedCount) + state.searchItems.map(function (note, index) {
       let prefix = "";
       if (note._related && !openedRelated) {
         openedRelated = true;
-        prefix = '<div class="search-related-group" role="group" aria-label="Related">' + (label ? '<p class="search-related-label">' + escapeHTML(label) + "</p>" : "");
+        prefix = '<div class="search-related-group" role="group" aria-label="Related">' + groupTitle("Related notes", relatedCount) + (label ? '<p class="search-related-label">' + escapeHTML(label) + "</p>" : "");
       }
       const folder = note.folder || "Unfiled";
       const excerpt = note._file?.label || note._passageCandidate?.excerpt || searchExcerpt(note, query);
@@ -7873,7 +7883,12 @@
       const attrs = position + ' data-result-index="' + index + '" data-search-note-id="' + escapeHTML(note.id) + '"';
       if (note._additionalPassage) return '<button id="search-result-' + index + '" class="search-page-row search-passage-option" tabindex="-1" type="button" role="option" aria-selected="false" data-additional-passage' +
         attrs + ' aria-label="' + escapeHTML(note.title + ": " + excerpt) + '"><span class="search-page-row-excerpt">' + highlightMatch(excerpt, query) + '</span></button>';
-      return prefix + '<button id="search-result-' + index + '" class="search-page-row" tabindex="-1" type="button" role="option" aria-selected="false"' + attrs + '><span class="search-page-row-title">' + highlightMatch(note.title, query) + '</span><span class="search-page-row-meta"><span class="search-page-row-date">' + escapeHTML(formatDate(new Date(note.updatedAt))) + '</span><span class="search-page-row-excerpt">' + highlightMatch(excerpt, query) + '</span></span><span class="search-page-row-folder"><span class="folder-glyph" aria-hidden="true"></span>' + escapeHTML(folder) + "</span></button>";
+      const date = '<span class="search-page-row-date">' + escapeHTML(formatDate(new Date(note.updatedAt))) + '</span>';
+      const source = inline ? escapeHTML(folder) + date : '<span class="folder-glyph" aria-hidden="true"></span>' + escapeHTML(folder);
+      return prefix + '<button id="search-result-' + index + '" class="search-page-row" tabindex="-1" type="button" role="option" aria-selected="false"' + attrs +
+        '><span class="search-page-row-title">' + highlightMatch(note.title, query) + '</span><span class="search-page-row-meta">' +
+        (inline ? "" : date) + '<span class="search-page-row-excerpt">' + highlightMatch(excerpt, query) +
+        '</span></span><span class="search-page-row-folder">' + source + "</span></button>";
     }).join("") + (openedRelated ? "</div>" : "");
     if (fallback) {
       const message = document.createElement("p");
@@ -8481,8 +8496,41 @@
     return firstPassModule ||= await import("./recall-first-pass.mjs");
   }
 
+  function recallInList() {
+    return !$("recall-panel").hidden;
+  }
+
+  function clearRecall(restoreFocus = true) {
+    closeSearchResults(false);
+    collapseSearchField({ clear: true, restoreFocus });
+  }
+
+  // The same list owns selection, passage anchors and progress in both layouts.
+  function placeSearchResults() {
+    const inline = desktopWorkspace.matches;
+    const dialog = $("search-dialog");
+    const panel = $("recall-panel");
+    const input = $("global-search-input");
+    const open = Boolean(state.searchQuery);
+    const docked = inline && open;
+    if (!inline) input.setAttribute("aria-haspopup", "dialog");
+    else input.removeAttribute("aria-haspopup");
+    input.setAttribute("aria-controls", inline ? "recall-panel" : "search-dialog");
+    if (dialog.open && (!open || inline)) dialog.close();
+    if (docked) arborsBeta?.leave();
+    panel.hidden = !docked;
+    $("list-panel").setAttribute("aria-labelledby", docked ? "recall-heading" : "list-heading");
+    $("recall-clear").hidden = !docked;
+    const target = docked ? panel : dialog;
+    if ($("expanded-search-results").parentElement !== target) {
+      target.append($("expanded-search-count"), $("expanded-search-results"));
+    }
+    if (open && !inline && !dialog.open) dialog.showModal();
+    positionSearchResults();
+  }
+
   function openSearch() {
-    if ($("search-dialog").open) closeSearchResults(false);
+    if (state.searchQuery) closeSearchResults(false);
     const input = $("global-search-input");
     if (!state.semanticCorpusReady && state.notes.length + (richLibrary?.notes.size || 0) >= 10) {
       loadFirstPass().then(module => {
@@ -8514,13 +8562,11 @@
   function openSearchResults(query) {
     const text = String(query || "").trim();
     if (!text) return;
-    const dialog = $("search-dialog");
     state.searchQuery = text;
     state.searchActiveIndex = -1;
     state.searchItems = [];
     $("search-results-query").textContent = "“" + text + "”";
-    if (!dialog.open) dialog.showModal();
-    positionSearchResults();
+    placeSearchResults();
     const list = $("expanded-search-results");
     list.scrollTop = 0;
     scheduleSemanticSearch(text, true);
@@ -8530,9 +8576,10 @@
   }
 
   function closeSearchResults(restoreFocus = true) {
-    const dialog = $("search-dialog");
-    if (!dialog.open) return;
-    dialog.close();
+    if (!state.searchQuery && !$("search-dialog").open && !recallInList()) return;
+    state.searchQuery = "";
+    placeSearchResults();
+    clearRecallSelection();
     // Escape returns to the query field. Keep its current passage index for the next search.
     if (!restoreFocus) firstPassModule?.releaseFirstPass();
     const results = $("expanded-search-results");
@@ -8540,7 +8587,6 @@
     results.removeAttribute("aria-activedescendant");
     $("search-results-query").textContent = "";
     $("expanded-search-count").textContent = "";
-    state.searchQuery = "";
     state.searchItems = [];
     state.searchActiveIndex = -1;
     state.searchRestoreSelection = null;
@@ -8680,10 +8726,16 @@
         }).catch(() => null)
       : candidate;
     const file = visit ? visit.file : result?._file;
-    if (!visit && result && $("search-dialog").open) rememberSearchVisit(recordName, anchorPromise, file, result._additionalPassage ? candidate.range.start : null);
+    if (!visit && result && state.searchQuery) rememberSearchVisit(recordName, anchorPromise, file, result._additionalPassage ? candidate.range.start : null);
     const session = state.accountSession;
-    closeSearchResults(false);
-    collapseSearchField({ clear: true, restoreFocus: false });
+    const inlineQuery = recallInList() && (!visit || visit.query === state.searchQuery) ? state.searchQuery : "";
+    if (inlineQuery) {
+      if (visit) {
+        state.searchRestoreSelection = visit;
+        restoreSearchSelection(inlineQuery);
+      } else state.searchActiveIndex = state.searchItems.indexOf(result);
+      updateSearchResultSelection(false);
+    } else clearRecall(false);
     arborsBeta?.leave();
     state.showingArchive = false;
     state.selectedFolder = "";
@@ -8710,6 +8762,7 @@
         body: body
       });
       if (!accountSessionCurrent(session) || historyNoteId() !== recordName || $("search-dialog").open) return;
+      if (inlineQuery && state.searchQuery !== inlineQuery) return;
       if (currentPassageBody() !== body) {
         showToast("This passage changed while the note was opening.", true);
         return;
@@ -9048,6 +9101,14 @@
     return editorPointAtTextOffset(el,offset-block.start);
   }
 
+  let recallSelection = null;
+
+  function clearRecallSelection() {
+    if (!recallSelection) return;
+    recallSelection = null;
+    $("note-body").removeAttribute("data-recall-selection");
+  }
+
   function selectSearchPassage(anchor) {
     const root = $("note-body");
     const point = activeRichNote ? richPassagePoint : searchMarkdownPoint;
@@ -9061,6 +9122,10 @@
       const selection = window.getSelection();
       selection.removeAllRanges();
       selection.addRange(range);
+      if (recallInList()) {
+        recallSelection = range.cloneRange();
+        root.setAttribute("data-recall-selection", "");
+      }
       const target = start.node.parentElement;
       if (target && target.scrollIntoView) target.scrollIntoView({ block: "center", behavior: "smooth" });
       return true;
@@ -19573,7 +19638,7 @@
 
   function listNavigationAllowed(target) {
     if (!target || target === document.body || target === document.documentElement) return true;
-    if (target.closest && target.closest("#sidebar, #note-tab-strip, #search-form, .note-header-actions, #note-folder-submenu, #about-note-panel, .settings-window, .settings-backdrop, .pane-resizer, dialog, .shortcut-sheet")) return false;
+    if (target.closest && target.closest("#sidebar, #note-tab-strip, #search-form, #recall-panel, .note-header-actions, #note-folder-submenu, #about-note-panel, .settings-window, .settings-backdrop, .pane-resizer, dialog, .shortcut-sheet")) return false;
     return true;
   }
 
@@ -20781,7 +20846,10 @@
       }
       return true;
     }
-    if ($("search-dialog").open) { closeSearchResults(); return true; }
+    if ($("search-dialog").open || (recallInList() && document.activeElement === $("global-search-input"))) {
+      closeSearchResults();
+      return true;
+    }
     if (document.activeElement === $("global-search-input")) {
       collapseSearchField({ clear: true, restoreFocus: false });
       $("global-search-input").blur();
@@ -20808,6 +20876,7 @@
     const menu = $("note-action-menu");
     if (menu && !menu.hidden) { closeNoteActions(true); return true; }
     if (frame.classList.contains("has-about-note")) { toggleAboutPanel(false); return true; }
+    if (recallInList()) { closeSearchResults(); return true; }
     if (frame.classList.contains("mobile-sidebar-open") || frame.classList.contains("sidebar-open")) {
       closeMobileNavigation();
       return true;
@@ -20889,7 +20958,7 @@
       return;
     }
     if (id !== "list-previous" && id !== "list-next" && id !== "open-note") event.preventDefault();
-    if (id === "focus-search" && $("search-dialog").open) { openSearch(); return; }
+    if (id === "focus-search" && state.searchQuery) { openSearch(); return; }
     if (surfaceBlocksCommands() && id !== "help" && id !== "save") return;
     if (id === "help") { toggleShortcutHelp(); return; }
     if (id === "save") { flushSave().catch(function () {}); return; }
@@ -21079,6 +21148,13 @@
       setAboutTab(ABOUT_TABS[next], true);
     });
     document.addEventListener("selectionchange", function () {
+      if (recallSelection) {
+        const selection = window.getSelection();
+        const range = selection.rangeCount ? selection.getRangeAt(0) : null;
+        if (!range || range.collapsed || range.startContainer !== recallSelection.startContainer ||
+            range.endContainer !== recallSelection.endContainer || range.startOffset !== recallSelection.startOffset ||
+            range.endOffset !== recallSelection.endOffset) clearRecallSelection();
+      }
       paintEditorSelection();
       rememberInspectorSelection();
       syncAboutFormatting();
@@ -21709,7 +21785,7 @@
       }
       scheduleCalendarRefresh();
       refreshAccountProfile();
-      const searchIsOpen = $("search-dialog").open;
+      const searchIsOpen = Boolean(state.searchQuery);
       const query = state.searchQuery;
       if (searchIsOpen && query.trim().length >= 2 && !state.semanticWorkerUnavailable) scheduleSemanticSearch(query);
       requestSemanticPreparation();
@@ -21847,6 +21923,19 @@
     const searchInput = $("global-search-input");
     const searchDialog = $("search-dialog");
     const searchResults = $("expanded-search-results");
+    $("recall-list-clear").addEventListener("click", () => clearRecall());
+    $("recall-clear").addEventListener("click", () => clearRecall());
+    searchInput.addEventListener("input", () => {
+      if (recallInList() && searchInput.value.trim() !== state.searchQuery) closeSearchResults(false);
+    });
+    desktopWorkspace.addEventListener("change", () => {
+      placeSearchResults();
+      if (state.searchQuery) {
+        renderSearchResults();
+        searchResults.focus({ preventScroll: true });
+      }
+    });
+    placeSearchResults();
     searchForm.addEventListener("submit", function (event) {
       event.preventDefault();
       if (!searchInput.value.trim()) openSearch();
@@ -22525,7 +22614,7 @@
     frame.inert = false;
     $("capture-dialog").inert = false;
     $("search-dialog").inert = false;
-    if (state.semanticLoadingQuery && $("search-dialog").open) {
+    if (state.semanticLoadingQuery && state.searchQuery) {
       state.semanticRequestedQuery = "";
       scheduleSemanticSearch(state.searchQuery);
     }

@@ -759,6 +759,95 @@
   .app-frame.is-arbors-open .workspace-surface > .arbors-beta { grid-column: 1; background: transparent; }
   .app-frame.is-arbors-open :is(#note-pane, #list-panel, #list-resizer) { display: none; }
 
+  /* Recall takes the place of the list without changing the editor track. */
+  .list-panel:has(> #recall-panel:not([hidden])) > :not(#recall-panel) { display: none; }
+  #recall-panel:not([hidden]) {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+  #recall-panel .list-heading-row { padding-bottom: 30px; }
+  #recall-list-clear {
+    order: 2;
+    margin-left: auto;
+    padding: 4px 0 4px 8px;
+    border: 0;
+    background: transparent;
+    color: var(--secondary-label);
+    font: 500 14px/18px var(--font-sans);
+    cursor: pointer;
+  }
+  #recall-list-clear:hover { color: var(--label); }
+  #recall-clear { inline-size: 28px; margin-right: 3px; }
+  #recall-clear svg { width: 19px; height: 19px; }
+  .workspace-search:has(#recall-clear:not([hidden])) input { padding-right: 0; }
+  #recall-panel .recall-results-list { flex: 1; padding-bottom: 24px; }
+  #recall-panel .recall-results-list:focus-visible { outline: none; }
+  #recall-panel .recall-results-list:focus-visible :is(.is-active, .recall-results-status:only-child),
+  #recall-panel .recall-results-list:focus-visible:not([aria-activedescendant]) #search-result-0 {
+    outline: 1px solid var(--focus-ring);
+    outline-offset: -1px;
+  }
+  #recall-panel .search-related-group { margin-top: 20px; border: 0; }
+  #recall-panel .search-page-row {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    min-height: 0;
+    margin-bottom: 4px;
+    padding: 9px 8px;
+    border: 0;
+    border-radius: 9px;
+  }
+  #recall-panel .search-page-row:is(:hover, .is-active) { background: var(--surface-control); }
+  #recall-panel .search-page-row-title {
+    max-width: 100%;
+    margin: 0;
+    font: 600 15px/21px var(--font-sans);
+  }
+  #recall-panel .search-page-row-meta { display: contents; }
+  #recall-panel .search-page-row-excerpt {
+    display: -webkit-box;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    color: color-mix(in srgb, var(--label) 35%, var(--secondary-label));
+    font: 400 13px/17px var(--font-sans);
+  }
+  #recall-panel .search-passage-option { padding: 4px 8px 8px 20px; }
+  #recall-panel .search-page-row-folder {
+    max-width: 100%;
+    margin-top: 2px;
+    color: var(--secondary-label);
+    font: 500 12px/16px var(--font-sans);
+  }
+  #recall-panel .search-page-row-date { color: inherit; }
+  #recall-panel .search-page-row-date::before { content: "·"; margin-right: 6px; }
+  #recall-panel :is(.recall-results-status, .search-related-label) {
+    margin: 10px 8px;
+    color: var(--secondary-label);
+    font: 400 13px/18px var(--font-sans);
+  }
+  :root {
+    --recall-highlight: color-mix(in srgb, var(--workspace-active-accent, var(--workspace-accent)) 16%, transparent);
+  }
+  #recall-panel mark {
+    background: var(--recall-highlight);
+    color: inherit;
+    border-radius: 3px;
+  }
+  #note-body[data-recall-selection]::highlight(arbor-editor-selection),
+  #note-body[data-recall-selection] *::highlight(arbor-editor-selection) {
+    color: var(--label);
+    background-color: var(--recall-highlight);
+  }
+  @media (forced-colors: active) {
+    #recall-panel .is-active { outline: 1px solid Highlight; outline-offset: -1px; }
+  }
+
   .list-panel { border: 0; }
   .list-header { padding: 0 0 30px; }
   .list-heading-row { gap: 8px; align-items: baseline; }

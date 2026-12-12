@@ -38,7 +38,7 @@
   <link rel="stylesheet" href="./settings.css?v=arb-502">
   <link rel="stylesheet" href="./pwa.css?v=reliable-update-banner">
   <link rel="stylesheet" href="./shortcuts.css?v=arb-501-capture">
-  <link rel="stylesheet" href="./desktop-workspace.css?v=arb-501-capture">
+  <link rel="stylesheet" href="./desktop-workspace.css?v=recall-list">
   <script src="./cloudkit-config.js?v=arb-215-popup-20261128-b" data-required-global="ARBOR_CLOUDKIT_CONFIG"></script>
   <script type="module" src="./shortcuts.js?v=arb-445-recall-20261204" data-required-global="ArborShortcuts"></script>
   <script src="./markdown.js?v=arb-264-list-spacing" data-required-global="ArborMarkdown" defer></script>
@@ -59,7 +59,7 @@
   <script src="./launch-library.js?v=arb-14-edit-journal" data-required-global="ArborLaunchLibrary" defer></script>
   <script src="./auto-filing-preference.js" data-required-global="ArborAutoFilingPreference" defer></script>
   <script src="./home-greeting.js?v=rail-polish-066" data-required-global="ArborHomeGreeting" defer></script>
-  <script src="./app-bootstrap.js?v=arb-502" defer></script>
+  <script src="./app-bootstrap.js?v=recall-list" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -205,6 +205,9 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m15.4 15.4 4.6 4.6"></path></svg>
       </button>
       <input id="global-search-input" type="text" aria-label="Recall notes" placeholder="Recall" inputmode="search" enterkeyhint="search" autocomplete="off" aria-haspopup="dialog" aria-controls="search-dialog">
+      <button type="button" class="workspace-search-button" id="recall-clear" aria-label="Clear Recall" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8l8 8M16 8l-8 8"/></svg>
+      </button>
     </form>
     <button class="mobile-sidebar-scrim" id="mobile-sidebar-scrim" type="button" aria-label="Close navigation" aria-hidden="true" tabindex="-1" inert></button>
     <aside class="sidebar" id="sidebar" aria-label="Arbor navigation">
@@ -276,6 +279,13 @@
 
     <div class="workspace-surface" id="workspace-surface">
     <section class="list-panel" id="list-panel" aria-labelledby="list-heading">
+      <div id="recall-panel" hidden>
+        <header class="list-heading-row">
+          <h1 id="recall-heading">Recall</h1>
+          <span class="list-total" id="recall-total"></span>
+          <button type="button" id="recall-list-clear">Clear</button>
+        </header>
+      </div>
       <header class="list-header">
         <div class="mobile-header">
           <button class="icon-button mobile-menu-button" id="mobile-menu-button" type="button" aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false">

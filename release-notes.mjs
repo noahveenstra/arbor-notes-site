@@ -1,6 +1,12 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.78";
+export const WEB_VERSION = "0.1.79";
 export const releaseNotes = [
+  {
+    version: "0.1.79", date: "2026-12-11",
+    Improved: [
+      "On desktop, Recall shows results in the note list so you can open matches without losing your search. Matching words use a subtle tint of your accent color."
+    ],
+  },
   {
     version: "0.1.78", date: "2026-12-11",
     Improved: [

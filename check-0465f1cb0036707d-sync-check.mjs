@@ -86,8 +86,15 @@ async function start() {
       row=await docs.create(id,raw,"");
     }
     if (!row) return show("Waiting for the iPhone sample. Check again after it has synced.");
-    if (row.archived || row.shared || row.body.length!==raw.length || !row.body.every((b,i)=>b===raw[i]))
-      return show("The sample ID is in use or unavailable. Nothing was overwritten.");
+    // Distinguish a withdrawn sample from an encoding change. Never display
+    // source text, upload a replacement, or unarchive on behalf of the user.
+    if (row.shared) return show("Sample sharing changed. Reuse blocked.");
+    if (row.body.length!==raw.length || !row.body.every((b,i)=>b===raw[i])) {
+      const visible = richSourceText(decodeDocument(row.body)).body;
+      return show(visible===text ? "Sample encoding changed. Reuse blocked." :
+        "Sample text differs. Reuse blocked. Nothing was overwritten.");
+    }
+    if (row.archived) return show("Sample is archived. Original bytes match. Reuse blocked.");
     const portable={kind:"rich",name,id,source:row.bodyFingerprint,revision:row.revision};
     const {body,blocks,filingText}=richSourceText(decodeDocument(row.body));
     const note={id:name,portable,complete:true,sourceRevision:row.revision,revision:row.revision,

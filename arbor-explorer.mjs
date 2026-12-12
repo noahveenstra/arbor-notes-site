@@ -10,7 +10,6 @@ const paths = {
   book: "M12 6Q8 3 2 5v14q5-2 10 1 5-3 10-1V5Q16 3 12 6v14",
   more: "M4 12h.4M12 12h.4M20 12h.4",
   panel: "M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6Q3 4 5 4ZM9 4v16",
-  thread: "M1.75 17C6 17 10.5 13.2 10.5 10c0-3.85-5.25-2.6-5.25 2 0 3 2.2 5 5 5 4.7 0 9-5.7 9-9.1 0-4.65-6.1-2.75-6.1 2.9 0 3.7 2.35 6.2 5.55 6.2 1.4 0 2.5-.45 3.55-1.5",
   right: "M9 5l7 7-7 7",
   back: "M15 5l-7 7 7 7",
   out: "M5 19 19 5M5 5h14v14",
@@ -42,6 +41,12 @@ function icon(name) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("aria-hidden", "true");
+  if (name === "commonGround") {
+    const use = document.createElementNS(svg.namespaceURI, "use");
+    use.setAttribute("href", "#arbor-common-ground");
+    svg.append(use);
+    return svg;
+  }
   const path = document.createElementNS(svg.namespaceURI, "path");
   path.setAttribute("d", paths[name]);
   svg.append(path);
@@ -283,7 +288,7 @@ export function mountExplorer({workspace, go, actions, readSource, scope}) {
         if (eligible()) actions.writeReflection(question, path, meaningKey, identity);
         else message.textContent = "The sources changed. Reopen this topic to check them.";
       }, "edit");
-      const card = node("section","ax-reflection", node("div","ax-kicker",icon("thread"),"Reflection",dismiss),
+      const card = node("section","ax-reflection", node("div","ax-kicker",icon("commonGround"),"Reflection",dismiss),
         node("p","ax-question",question), node("div","ax-actions",why,write),more);
       card.setAttribute("aria-label","Reflection");
       body.append(card);

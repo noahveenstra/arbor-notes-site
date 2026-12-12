@@ -23485,6 +23485,8 @@
     $("settings-arbors-beta").checked = enabled;
     if (enabled) {
       arborsBeta?.syncSourceReturn();
+      if (arborsBeta) arborsBeta.observe();
+      else void prepareArborsBeta(false);
       if (!state.demo && state.database && !arborsSavedSync) void savedArborContext().catch(()=>{});
     }
     else {
@@ -23805,13 +23807,17 @@
     return { accountId, session, ready: true, demo: state.demo, notes };
   }
 
-  async function openArborsBeta() {
+  function openArborsBeta() {
+    return prepareArborsBeta(true);
+  }
+
+  async function prepareArborsBeta(open) {
     if (!arborsBetaEnabled()) return;
     const session = state.accountSession;
     try {
       arborsBetaModule ||= import("./arbors-beta.mjs?v=portable-v1");
       const { mountArborsBeta } = await arborsBetaModule;
-      if (!state.demo) await savedArborContext();
+      if (open && !state.demo) await savedArborContext();
       if (session !== state.accountSession || !arborsBetaEnabled()) return;
       arborsBeta ||= mountArborsBeta({
         workspace: $("arbors-workspace"),
@@ -23828,6 +23834,8 @@
         returnButton: $("arbors-beta-return"),
         isEnabled: arborsBetaEnabled,
         readLibrary: readArborLibrary,
+        startNote: () => openCapture({ compose: true }),
+        loading: () => state.loadingRecords || state.prepareInitialNotes,
         readSource: readArborSource,
         isActive: isActiveArborNote,
         selectedNote: historyNoteId,
@@ -23838,6 +23846,7 @@
         discardUntouched: discardUntouchedReflection,
         openSource: openArborSource
       });
+      if (!open) return arborsBeta.observe();
       closeMobileNavigation();
       closeSearchResults(false);
       void arborsSavedSync?.sync();
@@ -23845,7 +23854,7 @@
       arborsBeta.open();
     } catch (_) {
       arborsBetaModule = null;
-      showToast("Arbors couldn’t open. Try again.", true);
+      if (open) showToast("Arbors couldn’t open. Try again.", true);
     }
   }
 

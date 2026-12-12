@@ -70,7 +70,7 @@
 .ax-byline { display: block; margin: 8px 0 0 27px; font-style: italic; }
 .ax-body .ax-reflection { margin: 20px 0 0; padding: 18px 22px 19px; border: 1px solid light-dark(#dadbe1,#393a3e); background: light-dark(#fafafa,#202124); border-radius: 12px; }
 .ax-kicker { display: flex; align-items: center; gap: 9px; font-size: 14px; font-weight: 550; color: var(--ax-accent); }
-.ax-kicker svg { width: 20px; }
+.ax-kicker svg { width: 20px; height: 20px; }
 .ax-kicker .ax-dismiss { margin-left: auto; padding: 2px; }
 .ax-reflection .ax-question { font: 550 17px/24px var(--font-sans); margin: 12px 0 19px; }
 .ax-actions, .ax-undo, .ax-manage-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
@@ -164,3 +164,52 @@
 
 .arbor-topic-name { min-width: 0; overflow-wrap: anywhere; }
 .arbor-topic-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; margin-top: 9px; letter-spacing: normal; font: 400 16px/25px var(--font-sans); color: var(--ax-muted); }
+
+/* A discovery is acknowledged when its landing list is actually visible. */
+#arbors-beta-launch { position: relative; }
+#arbors-beta-launch[data-discovery]::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: 10px;
+  top: calc(50% - 4px);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--workspace-active-accent, var(--workspace-accent));
+}
+.is-sidebar-collapsed #arbors-beta-launch[data-discovery]::after {
+  inset-inline-end: 1px;
+  top: 2px;
+}
+.ax-empty {
+  text-align: center;
+  max-width: 460px;
+  margin: clamp(38px, 13vh, 150px) auto 32px;
+  color: var(--ax-ink);
+  text-wrap: pretty;
+}
+.ax-common-ground { width: 48px; height: 48px; color: var(--ax-accent); margin-bottom: 20px; }
+.ax-empty h2 { font: 600 21px/1.3 var(--font-sans); letter-spacing: -.02em; color: var(--label); margin: 0; }
+.ax-empty p { font: 400 15px/1.6 var(--font-sans); color: var(--ax-muted); margin: 12px auto 0; }
+.ax-empty-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; margin-top: 25px; }
+#arbors-workspace .ax-empty-actions button {
+  font: 500 14px/1.4 var(--font-sans);
+  min-height: 36px;
+  border-radius: 8px;
+  padding: 7px 15px;
+  background: transparent;
+  border: 1px solid var(--ax-rule);
+}
+#arbors-workspace .ax-empty-actions .ax-empty-write {
+  color: var(--label);
+  border-color: color-mix(in srgb, var(--ax-accent) 32%, transparent);
+  background: color-mix(in srgb, var(--ax-accent) 12%, transparent);
+}
+#arbors-workspace .ax-empty-actions button:hover { border-color: var(--ax-accent); }
+.ax-empty .ax-empty-hint { font-size: 13px; margin-top: 28px; }
+#ax-example { margin-top: 26px; text-align: start; border-block: 1px solid var(--ax-rule); padding: 20px 4px; }
+#ax-example h3, #ax-example strong { font: 550 16px/1.5 var(--font-sans); margin: 0; color: var(--label); }
+#ax-example strong { display: block; margin-top: 12px; }
+@media (max-height: 720px) {
+  .ax-empty { margin-top: 30px; }
+}

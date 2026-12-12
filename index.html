@@ -236,7 +236,12 @@
           <span>Archive</span>
         </button>
         <button class="all-notes-link nav-row" id="arbors-beta-launch" type="button" aria-controls="arbors-workspace" title="Arbors Beta" hidden>
-          <svg class="search-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path stroke-width="1.5" stroke-linejoin="round" d="M1.75 17C6 17 10.5 13.2 10.5 10C10.5 6.15 5.25 7.4 5.25 12C5.25 15 7.45 17 10.25 17C14.95 17 19.25 11.3 19.25 7.9C19.25 3.25 13.15 5.15 13.15 10.8C13.15 14.5 15.5 17 18.7 17C20.1 17 21.2 16.55 22.25 15.5"/></svg>
+          <svg class="search-nav-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <g id="arbor-common-ground" fill="none" stroke="currentColor" stroke-width="1.85">
+              <ellipse cx="8.6" cy="12" rx="6.4" ry="7.6"/>
+              <ellipse cx="15.4" cy="12" rx="6.4" ry="7.6"/>
+            </g>
+          </svg>
           <span>Arbors <small class="arbors-beta-label">Beta</small></span>
         </button>
         <div class="section-label-row folders-heading">
@@ -354,6 +359,23 @@
         <button class="arbors-beta-back" type="button" hidden>All Arbors</button>
         <h1 id="arbors-beta-title" tabindex="-1">Arbors</h1>
         <div class="arbors-beta-content"></div>
+        <template id="arbors-empty">
+          <section class="ax-empty" aria-labelledby="ax-empty-heading">
+            <svg class="ax-common-ground" width="48" height="48" viewBox="0 0 24 24" aria-hidden="true"><use href="#arbor-common-ground"/></svg>
+            <h2 id="ax-empty-heading">Ideas you keep coming back to</h2>
+            <p>When you revisit an idea in three or more notes, Arbor can bring those passages together and offer a question to explore.</p>
+            <div class="ax-empty-actions">
+              <button type="button" class="ax-empty-write">Write a note</button>
+              <button type="button" class="ax-empty-toggle" aria-expanded="false" aria-controls="ax-example">See an example</button>
+            </div>
+            <div id="ax-example" hidden>
+              <h3>Wisdom and humility</h3>
+              <p>You’ve written that wisdom starts with listening. Later, you describe the best advice your dad ever gave you. In another note, you remember how much he hated being corrected.</p>
+              <strong>Can someone possess great wisdom without humility?</strong>
+            </div>
+            <p class="ax-empty-hint">A dot beside Arbors marks a new discovery.</p>
+          </section>
+        </template>
       </div>
       <section class="arbor-view-panel" id="arbor-view-panel" aria-label="Saved Arbors" hidden>
         <aside class="arbor-view-navigation" data-arbor-nav aria-label="Arbor outline"></aside>

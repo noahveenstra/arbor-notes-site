@@ -1,4 +1,4 @@
-import { reflectionLinks, showReflectionContext } from "./arbor-reflection.mjs";
+import { fingerprint, reflectionLinks, showReflectionContext } from "./arbor-reflection.mjs";
 import { orderedSources } from "./arbor-work.mjs";
 import { projectArborTopics, mountArborView } from "./arbor-view.js";
 import { mountExplorer, verifyPassages } from "./arbor-explorer.mjs";
@@ -21,7 +21,7 @@ function noteCount(count) {
   return count + (count === 1 ? " note" : " notes");
 }
 
-export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, readLibrary, readSource, isActive, selectedNote, openSource, reflectionScope, writeNote, discardUntouched, savedAPI, onVisibility, pushVisit, session=()=>null, savedState=()=>null }) {
+export function mountArborsBeta({ workspace, launch, returnButton, startNote, loading, isEnabled, readLibrary, readSource, isActive, selectedNote, openSource, reflectionScope, writeNote, discardUntouched, savedAPI, onVisibility, pushVisit, session=()=>null, savedState=()=>null }) {
   const heading = workspace.querySelector("#arbors-beta-title");
   const content = workspace.querySelector(".arbors-beta-content");
   const back = workspace.querySelector(".arbors-beta-back");
@@ -41,6 +41,93 @@ export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, re
   let refreshTimer;
   let generation = 0;
 
+  // The notification is local to this browser. Never persist a topic label or excerpt.
+  let seenKey, seen, scanTimer, observedScope, backgroundWorker;
+  let scanRevision = 0;
+  let scanDeferred = false;
+  function badge(show) {
+    launch.toggleAttribute("data-discovery", show);
+    launch.title = show ? "New Arbors to explore" : "Arbors Beta";
+    if (show) launch.setAttribute("aria-description", "New Arbors to explore");
+    else launch.removeAttribute("aria-description");
+  }
+
+  function updateDiscoveries(found, viewed) {
+    const scope = reflectionScope();
+    if (!scope || !isEnabled()) return;
+    const key = "arbor.web.arbors-beta.v1.seen." + encodeURIComponent(scope);
+    if (key !== seenKey) {
+      seenKey = key;
+      seen = null;
+      badge(false);
+    }
+    try {
+      const stored = JSON.parse(localStorage.getItem(key));
+      if (Array.isArray(stored)) seen = new Set(stored.filter(id => typeof id === "string"));
+    } catch { /* Use in-memory history when storage is unavailable. */ }
+    const ids = found.topics.filter(t => t.primary && !t.identity).map(t => fingerprint(t.id));
+    // Establish a quiet baseline. Never seed it from an unfinished library load.
+    if (loading() || found.ready < found.total) {
+      if (viewed) badge(false);
+      return;
+    }
+    if (viewed || !seen) {
+      seen ||= new Set();
+      for (const id of ids) seen.add(id);
+      try { localStorage.setItem(key, JSON.stringify([...seen])); } catch {}
+      badge(false);
+    } else {
+      badge(ids.some(id => !seen.has(id)));
+    }
+  }
+
+  function cancelScan() {
+    scanDeferred = false;
+    scanRevision++;
+    clearTimeout(scanTimer);
+    backgroundWorker?.terminate();
+    backgroundWorker = null;
+  }
+
+  function scheduleScan() {
+    if (!isEnabled() || !workspace.hidden) return;
+    cancelScan();
+    const revision = scanRevision;
+    scanTimer = setTimeout(async () => {
+      if (!isEnabled() || !workspace.hidden) return;
+      if (document.hidden) {
+        scanDeferred = true;
+        return;
+      }
+      if (loading()) return scheduleScan();
+      const scope = reflectionScope();
+      const request = generation;
+      try {
+        const found = await findTopics(request, true);
+        if (revision === scanRevision && request === generation && scope === reflectionScope() && workspace.hidden && isEnabled()) {
+          updateDiscoveries(found, false);
+        }
+      } catch { /* Background discovery must never interrupt writing. */ }
+    }, 1600);
+  }
+
+  function observe() {
+    const scope = reflectionScope();
+    if (observedScope === scope) return;
+    observedScope = scope;
+    badge(false);
+    scheduleScan();
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden || !isEnabled()) return;
+    if (workspace.hidden && scanDeferred) scheduleScan();
+    else if (!workspace.hidden && route?.view === "topics" && results) updateDiscoveries(results, true);
+  });
+  window.addEventListener("storage", event => {
+    if (event.key === seenKey && isEnabled() && launch.hasAttribute("data-discovery")) scheduleScan();
+  });
+
   function status(text) {
     const message = element("p", "arbors-beta-status", text);
     message.setAttribute("role", "status");
@@ -48,6 +135,7 @@ export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, re
   }
 
   function cancelAnalysis() {
+    cancelScan();
     generation += 1;
     window.clearTimeout(refreshTimer);
     worker?.terminate();
@@ -141,6 +229,7 @@ export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, re
   }
 
   function noteWritten(id) {
+    scheduleScan();
     const session = writingSessions.get(id);
     if (!session || session.linked || !isEnabled() || !isActive(id)) return;
     session.edited = true;
@@ -167,10 +256,19 @@ export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, re
     const topics = results.topics.filter(topic => topic.primary);
     const names=session()?.state().names || {};
     const waiting = ready < total;
+    updateDiscoveries(results, !document.hidden);
     if (!topics.length) {
-      const message = waiting ? "Waiting for active note text to finish loading."
-        : total ? "When you return to an idea across several notes, its connections will appear here." : "Add an active note to get started.";
-      status(message);
+      if (waiting || loading()) return status("Checking your notes for recurring ideas…");
+      const empty = workspace.querySelector("#arbors-empty").content.cloneNode(true);
+      empty.querySelector(".ax-empty-write").addEventListener("click", startNote);
+      const toggle = empty.querySelector(".ax-empty-toggle");
+      const example = empty.querySelector("#ax-example");
+      toggle.addEventListener("click", () => {
+        example.hidden = !example.hidden;
+        toggle.setAttribute("aria-expanded", String(!example.hidden));
+        toggle.textContent = example.hidden ? "See an example" : "Hide example";
+      });
+      content.replaceChildren(empty);
       return;
     }
     status(waiting ? ready + " of " + total + " active notes are ready to check."
@@ -213,7 +311,7 @@ export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, re
     });
   }
 
-  function findTopics(request) {
+  function findTopics(request, localOnly = false) {
     const { notes, total } = readLibrary();
     const ready = notes.length;
     if (!ready && !savedState()?.definitions.arbors.length) return Promise.resolve({ topics: [], ready, total });
@@ -222,22 +320,28 @@ export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, re
     const current=()=>request===generation && isEnabled() && session()===active;
     const compute=()=>new Promise((resolve, reject) => {
       const analysis = new Worker("./arbors-beta-worker.mjs", { type: "module", name: "arbor-topics" });
-      worker = {terminate(){analysis.terminate();reject(new DOMException("Discovery canceled","AbortError"));}};
+      const task = {terminate(){analysis.terminate();reject(new DOMException("Discovery canceled","AbortError"));}};
+      if (localOnly) backgroundWorker = task;
+      else worker = task;
+      function finished() {
+        if (worker === task) worker = null;
+        if (backgroundWorker === task) backgroundWorker = null;
+      }
       analysis.addEventListener("message", event => {
         analysis.terminate();
         if (request !== generation) return;
-        worker = null;
+        finished();
         resolve(event.data);
       }, { once: true });
       analysis.addEventListener("error", () => {
         analysis.terminate();
         if (request !== generation) return;
-        worker = null;
+        finished();
         reject(new Error("Topic analysis could not start"));
       }, { once: true });
       analysis.postMessage(selected);
     });
-    const discovered=active ? active.discovery(selected,compute,current,
+    const discovered=active && !localOnly ? active.discovery(selected,compute,current,
       ready===total && selected.every(n=>n.portable)) : compute();
     return discovered.then(async topics=>{
       const state=savedState();
@@ -257,7 +361,9 @@ export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, re
     const request = generation;
     route = isEnabled() ? next : null;
     if (!route || route.view === "notes") {
+      const checked = results;
       closeView(focus);
+      if (!checked) scheduleScan();
       return;
     }
     const savedRoute = route.view === "saved";
@@ -362,6 +468,7 @@ export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, re
   });
 
   return {
+    observe,
     open() { if (isEnabled()) go({ view: "topics" }); },
     syncSourceReturn,
     noteWritten,
@@ -371,6 +478,7 @@ export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, re
       else endVisit();
     },
     libraryChanged() {
+      scheduleScan();
       for (const id of writingSessions.keys()) if (!isActive(id)) writingSessions.delete(id);
       if (displayedContext && !isActive(displayedContext.id)) syncSourceReturn();
       for (const [id, visit] of visits) {
@@ -395,6 +503,8 @@ export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, re
       refreshTimer = window.setTimeout(() => renderRoute(route, false), 140);
     },
     reset() {
+      observedScope = seenKey = seen = null;
+      badge(false);
       cancelAnalysis();
       visits.clear();
       writingSessions.clear();

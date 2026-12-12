@@ -1,3 +1,4 @@
+import { hasSignal, meterLevel } from "./dictation-signal.mjs";
 import { formatDictation, grammarEdits, grammarLines, refineParagraphs } from "./dictation-format.mjs";
 export { dictationBlocks, insertDictation, markersFor, moveMarkers, caretContext } from "./dictation-blocks.mjs";
 
@@ -143,16 +144,6 @@ async function transcribe(run) {
   }
 }
 
-function hasSignal(samples) {
-  let voiced = 0;
-  for (let i = 0; i + 320 <= samples.length; i += 320) {
-    let energy = 0;
-    for (let j = i; j < i + 320; j++) energy += samples[j] * samples[j];
-    if (energy / 320 > .003 ** 2 && ++voiced >= 6) return true;
-  }
-  return false;
-}
-
 function stop(run) {
   if (run !== session || run.recorder?.state !== "recording") return;
   update("processing", "Finishing recording…", null);
@@ -168,18 +159,38 @@ function showLevel(run) {
   const samples = new Float32Array(analyser.fftSize);
   const bars = Array.from(meter.children);
   const levels = bars.map(() => 0);
+  const track = run.stream.getAudioTracks()[0];
   const start = performance.now();
+  let firstSample, lastSample = start, previousLevel = 0;
+  const device = track.label || "microphone";
   const clock = value => String(value).padStart(2, "0");
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   run.timer = setInterval(() => {
-    const seconds = Math.floor((performance.now() - start) / 1000);
-    elapsed.textContent = clock(Math.floor(seconds / 60)) + ":" + clock(seconds % 60);
-    if (seconds >= maxSeconds) { stop(run); return; }
-    if (reduced) return;
+    const now = performance.now();
+    if (now - start >= maxSeconds * 1000) { stop(run); return; }
     analyser.getFloatTimeDomainData(samples);
-    const power = samples.reduce((sum, value) => sum + value * value, 0) / samples.length;
+    const rms = Math.sqrt(samples.reduce((sum, x) => sum + x * x, 0) / samples.length);
+    const muted = track.muted || !track.enabled;
+    const receiving = !muted && context.state === "running" && rms > 0;
+    if (receiving) {
+      firstSample ??= now;
+      lastSample = now;
+    }
+    // The recorder starts immediately to retain the first word. In WebKit
+    // a live Bluetooth track can still deliver zeros for several seconds.
+    const message = muted ? "Microphone muted"
+      : now - lastSample >= 4000 ? "No input from " + device
+      : firstSample === undefined ? "Starting microphone…"
+      : "Listening";
+    if (run.worker && status.textContent !== message) status.textContent = message;
+    const seconds = Math.floor((now - (firstSample ?? now)) / 1000);
+    const time = clock(Math.floor(seconds / 60)) + ":" + clock(seconds % 60);
+    if (elapsed.textContent !== time) elapsed.textContent = time;
+    if (reduced) return;
+    const level = receiving ? meterLevel(rms) : 0;
+    previousLevel = Math.max(level, previousLevel * .72);
     levels.shift();
-    levels.push(Math.min(1, Math.sqrt(power) * 12));
+    levels.push(previousLevel);
     bars.forEach((bar, index) => bar.style.height = (4 + levels[index] * 48) + "px");
   }, 80);
 }
@@ -195,10 +206,11 @@ async function record(run) {
     run.context = new AudioContext();
     run.context.resume().catch(() => {});
     const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true }, video: false
+      audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false }, video: false
     });
     if (session !== run) { stream.getTracks().forEach(track => track.stop()); return; }
     run.stream = stream;
+    if (run.context.state !== "running") run.context.resume().catch(() => {});
     const recorder = run.recorder = new MediaRecorder(stream);
     recorder.ondataavailable = event => {
       if (session === run && event.data.size) run.chunks.push(event.data);
@@ -223,7 +235,7 @@ async function record(run) {
     recorder.start(1000);
     elapsed.textContent = "00:00";
     meter.replaceChildren(...Array.from({ length: 48 }, () => document.createElement("span")));
-    update("recording", "Listening", "Stop");
+    update("recording", "Starting microphone…", "Stop");
     action.focus();
     showLevel(run);
     prepare(run);

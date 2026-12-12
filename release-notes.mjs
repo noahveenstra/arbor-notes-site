@@ -1,6 +1,12 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.2.4";
+export const WEB_VERSION = "0.2.5";
 export const releaseNotes = [
+  {
+    version: "0.2.5", date: "2026-12-11",
+    Fixed: [
+      "Dictation waits for microphone input before showing Listening. The meter responds to quieter voices, and Arbor checks the background level before deciding a recording is silent."
+    ],
+  },
   {
     version: "0.2.4", date: "2026-12-11",
     Improved: [

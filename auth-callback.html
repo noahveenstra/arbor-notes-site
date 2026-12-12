@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6oYoG9r1WccPFtT9Y87uGnc61O0qp4aFHnnQVSPlRJk='; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-4wjS1r4pevzvFebI8NITx3Dvfxlfz5Vtzi0c1mVDDPU='; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Return to Arbor Notes</title>
   <script>
@@ -16,7 +16,22 @@
         const attempt = sessionStorage.getItem(key);
         sessionStorage.removeItem(key);
         if (window.top !== window) return;
-        const tokens = new URLSearchParams(query).getAll("ckWebAuthToken");
+        // A web auth token is opaque. A literal plus is not a form space.
+        const tokens = new URLSearchParams(query.replace(/\+/g, "%2B")).getAll("ckWebAuthToken");
+        const token = tokens[0];
+        const valid = !fragment && tokens.length === 1 && token && token.length <= 4096 &&
+          !/[\s\u0000-\u001f\u007f]/.test(token);
+        // A cached workspace can request a separate window. Its opener
+        // authenticates this exact window, even if storage was partitioned.
+        if (valid && window.opener) {
+          try {
+            if (window.opener.location.origin === location.origin &&
+                window.opener.arborFinishReconnect?.(window, token)) {
+              window.close();
+              return;
+            }
+          } catch { /* The opener may be unrelated or no longer available. */ }
+        }
         if (attempt) {
           if (!fragment && tokens.length === 1 && window.opener &&
               window.opener.arborFinishApplePopup(window, attempt, tokens[0])) window.close();
@@ -28,7 +43,6 @@
         sessionStorage.removeItem(pending);
         if (!startedAt) return;
         const age = Date.now() - startedAt;
-        const token = tokens[0];
         const fromApple = document.referrer === "https://idmsa.apple.com/" ||
           document.referrer.startsWith("https://idmsa.apple.com/IDMSWebAuth/");
         // A privacy-preserving browser can omit the referrer. An immediate
@@ -36,10 +50,11 @@
         // only resume an existing account in the tab that started this trip.
         // The app must verify that exact owner with Apple before persistence.
         const resume = JSON.parse(sessionStorage.getItem("arbor.web.apple-resume.v1") || "null");
-        const ownerBound = (!document.referrer || document.referrer === new URL("./", location.href).href) &&
+        const referrer = document.referrer && new URL(document.referrer);
+        const ownerBound = (!referrer || referrer.origin === location.origin ||
+          ["https://idmsa.apple.com", "https://account.apple.com", "https://appleid.apple.com"].includes(referrer.origin)) &&
           resume?.startedAt === startedAt && typeof resume.owner === "string" && !!resume.owner.trim();
-        if (age >= 0 && age <= 600000 && (fromApple || ownerBound) && !fragment && tokens.length === 1 &&
-            token && token.length <= 4096 && !/[\s\u0000-\u001f\u007f]/.test(token)) {
+        if (age >= 0 && age <= 600000 && (fromApple || ownerBound) && valid) {
           sessionStorage.setItem("arbor.web.apple-redirect-return", JSON.stringify({ startedAt, token, receivedAt: Date.now(), expectedOwner: fromApple ? null : resume.owner }));
           location.replace("./");
         } else {

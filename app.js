@@ -14916,6 +14916,9 @@
     $("welcome-auth-description").textContent = $("apple-same-tab").hidden
       ? "Use the Apple Account for these notes. Switching accounts clears this browser’s saved copy."
       : "Use the Apple Account for these notes. Your edits stay in this browser while you reconnect.";
+    if (!$("apple-reconnect-window").hidden) {
+      $("apple-handoff-hint").textContent = "If Apple brings you back here, use a new window to keep Arbor open.";
+    }
     const returnButton = $("welcome-retry");
     returnButton.dataset.action = "return-to-cache";
     returnButton.textContent = "Back to saved notes";
@@ -14988,7 +14991,7 @@
         interruptedAppleSignIn = false;
         reconnectPosition = applePosition();
         showReconnectStep();
-        setWelcomeStatus("Apple sign-in didn’t finish. Try again or return to the notes saved in this browser.", false);
+        setWelcomeStatus("The browser didn’t return a usable sign-in. Use the new window option to reconnect.", false);
       } else if (state.paintedFromCache) {
         showCachedSignInFailure("This browser is not signed in to iCloud. These notes are the unencrypted copy saved in this browser. Sign in again to reconnect.");
       } else {
@@ -15009,6 +15012,7 @@
   }
 
   const appleHandoff = window.ArborAppleHandoff;
+  let cancelReconnectWindow;
   let appleDeparture, interruptedAppleSignIn = false, lastEditorPosition, resumePosition, reconnectPosition;
 
   function updateAppleControl() {
@@ -15016,12 +15020,14 @@
     const sameTab = appleHandoff?.canRedirect() && pendingSharedInvite === null;
     $("apple-same-tab").hidden = !sameTab;
     $("apple-sign-in-button").hidden = sameTab;
+    $("apple-reconnect-window").hidden = !sameTab || !state.paintedFromCache || !browserLibraryOwner();
     $("apple-handoff-hint").textContent = sameTab
       ? "You’ll go to Apple in this tab, then return to Arbor."
       : "Apple will open in a separate window to keep this page available.";
   }
 
   function cancelAppleDeparture() {
+    cancelReconnectWindow?.();
     appleDeparture?.abort();
     appleDeparture = null;
     $("apple-same-tab").disabled = false;
@@ -15128,6 +15134,74 @@
     });
   }
 
+  // Keep the original document alive through authorization. The callback
+  // must come from the exact top-level window opened by this click, after
+  // it has returned to our callback page and scrubbed its address.
+  function enableReconnectWindow(verify) {
+    const button = $("apple-reconnect-window");
+    const callback = new URL("./auth-callback.html", document.baseURI);
+    button.addEventListener("click", async event => {
+      const session = state.accountSession;
+      const owner = browserLibraryOwner();
+      const transport = state.arborCloudKitTransport;
+      if (!event.isTrusted || button.hidden || appleDeparture || cancelReconnectWindow ||
+          !owner || !state.paintedFromCache || state.user || state.database || !appleHandoff.canRedirect()) return;
+      if (transport.hasToken()) {
+        setWelcomeStatus("Your session changed. Return to saved notes and retry the connection.", false);
+        return;
+      }
+      const popup = window.open("about:blank", "_blank", "popup,width=540,height=720");
+      if (!popup) {
+        setWelcomeStatus("The browser blocked the new window. Allow pop-ups for Arbor or continue in this tab.", false);
+        return;
+      }
+      const controller = new AbortController();
+      const expires = Date.now() + 600000;
+      const timeout = setTimeout(() => controller.abort(), 15000);
+      const current = () => session === state.accountSession && owner === browserLibraryOwner() &&
+        !state.user && !state.database && !transport.hasToken() && Date.now() < expires;
+      const poll = setInterval(() => {
+        if (!popup.closed && current()) return;
+        cancel();
+        if (session === state.accountSession && !state.user) setWelcomeStatus("Sign-in stopped. You can try again.", false);
+      }, 500);
+      const cancel = cancelReconnectWindow = () => {
+        clearInterval(poll);
+        clearTimeout(timeout);
+        controller.abort();
+        delete window.arborFinishReconnect;
+        cancelReconnectWindow = null;
+        button.disabled = false;
+        $("apple-same-tab").disabled = false;
+      };
+      button.disabled = true;
+      $("apple-same-tab").disabled = true;
+      setWelcomeStatus("Finish signing in with Apple in the new window.", true);
+      try {
+        const url = await appleHandoff.appleChallenge(config, controller.signal);
+        if (cancelReconnectWindow !== cancel) return;
+        if (!current() || popup.closed || controller.signal.aborted) throw Error();
+        window.arborFinishReconnect = (source, token) => {
+          if (source !== popup || source.top !== source || source.opener !== window ||
+              source.location.href !== callback.href || !current() || cancelReconnectWindow !== cancel ||
+              typeof token !== "string" || !token || token.length > 4096 || /[\s\u0000-\u001f\u007f]/.test(token)) return false;
+          cancel();
+          $("welcome-auth").hidden = true;
+          $("welcome-retry").hidden = true;
+          setWelcomeStatus("Checking your Apple Account…", true);
+          verify(token, { ...(reconnectPosition || applePosition()), owner });
+          return true;
+        };
+        popup.location.replace(url);
+      } catch {
+        if (cancelReconnectWindow !== cancel) return;
+        cancel();
+        if (!popup.closed) popup.close();
+        setWelcomeStatus("Couldn’t reach Apple. Check your connection and try again.", false);
+      } finally { clearTimeout(timeout); }
+    });
+  }
+
   // CloudKit JS opens a new window synchronously from its sign-in control.
   // That window inherits a copy of this origin's sessionStorage. Remove the
   // opener's copy after the click, keeping the expected nonce only in memory.
@@ -15207,7 +15281,15 @@
           };
         }
         state.arborCloudKitTransport = window.ArborCloudKitWebServices.createCloudKitAuthTransport({
-          containerIdentifier: container, tokenStore: redirectReturn?.store || store
+          containerIdentifier: container,
+          tokenStore: {
+            getToken(key) { return (redirectReturn?.store || store).getToken(key); },
+            putToken(key, value) { (redirectReturn?.store || store).putToken(key, value); }
+          }
+        });
+        enableReconnectWindow((token, resume) => {
+          redirectReturn = { resume, store: appleHandoff.isolateReturn(store, container, token) };
+          void restoreAppleSession(false, redirectReturn);
         });
       }
       CloudKit.configure({

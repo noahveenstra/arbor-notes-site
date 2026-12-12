@@ -63,7 +63,7 @@
   <script src="./auto-filing-preference.js" data-required-global="ArborAutoFilingPreference" defer></script>
   <script src="./home-greeting.js?v=rail-polish-066" data-required-global="ArborHomeGreeting" defer></script>
   <script src="./capture-writing.js?v=arb-512" defer></script>
-  <script src="./app-bootstrap.js?v=icloud-reconnect" defer></script>
+  <script src="./app-bootstrap.js?v=icloud-window" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -96,6 +96,7 @@
         </details>
         <div class="welcome-auth" id="welcome-auth" hidden>
           <button class="welcome-action" id="apple-same-tab" type="button" hidden>Continue with Apple</button>
+          <button class="welcome-secondary" id="apple-reconnect-window" type="button" hidden>Open Apple in a new window</button>
           <div id="apple-sign-in-button" hidden></div>
           <p id="apple-handoff-hint" class="welcome-status"></p>
         </div>

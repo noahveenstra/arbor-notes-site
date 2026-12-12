@@ -1,6 +1,12 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.2.13";
+export const WEB_VERSION = "0.2.14";
 export const releaseNotes = [
+  {
+    version: "0.2.14", date: "2026-12-12",
+    Fixed: [
+      "If Apple sign-in takes you back to setup, choose Open Apple in a new window. Arbor keeps your workspace open while it verifies your account."
+    ],
+  },
   {
     version: "0.2.13", date: "2026-12-12",
     Fixed: [

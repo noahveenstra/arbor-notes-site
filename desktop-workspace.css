@@ -819,8 +819,7 @@
     font: 650 14px/1 var(--font-sans);
   }
   #sidebar .settings-avatar {
-    inline-size: var(--footer-art-size);
-    block-size: var(--footer-art-size);
+    --account-icon-size: min(28px, var(--account-control-size));
   }
 
   .workspace-surface {

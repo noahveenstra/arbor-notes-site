@@ -1,6 +1,10 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.2.14";
+export const WEB_VERSION = "0.2.15";
 export const releaseNotes = [
+  {
+    version: "0.2.15", date: "2026-12-12",
+    Improved: ["Your profile icon is slightly larger at the bottom of the desktop sidebar."],
+  },
   {
     version: "0.2.14", date: "2026-12-12",
     Fixed: [

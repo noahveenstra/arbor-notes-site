@@ -10285,16 +10285,17 @@
     if (fontChange && runs.every(run => inspectorFont(run) === font)) return;
     const remove = fontChange ? !font : style === "clear" || runs.every(run => run.node.parentElement.closest(selector));
     const rich = fontChange || style === "underline" || style === "highlight";
-    const parts = bodyMarkdownParts(body);
-    const previousMarkdown = parts.noteText;
-    if (rich && state.nativeSchema) return;
+    const structured = Boolean(activeRichNote || sharedPage?.rich);
+    const parts = structured ? null : bodyMarkdownParts(body);
+    const previousMarkdown = parts?.noteText || "";
+    if (!structured && rich && state.nativeSchema) return;
     if (!remove && style === "code" && runs.some(run => run.node.data.slice(run.start, run.end).includes("`"))) {
       showToast("Select text without backticks to format it as inline code.", true);
       return;
     }
     const startBlock = editorBlockForNode(body, range.startContainer);
     const endBlock = editorBlockForNode(body, range.endContainer);
-    const selectedParts = parts.parts.filter(part => range.intersectsNode(part.node));
+    const selectedParts = parts ? parts.parts.filter(part => range.intersectsNode(part.node)) : [];
     if (selectedParts.some(part => insideTypedFence(previousMarkdown.slice(0, part.start)) ||
         /^ {0,3}(?:`{3,}|~{3,})/m.test(part.markdown)) ||
         (startBlock === body && endBlock === body && /^ {0,3}(?:`{3,}|~{3,})/m.test(previousMarkdown))) {
@@ -10317,8 +10318,8 @@
     body.focus({ preventScroll: true });
     live.removeAllRanges();
     live.addRange(range);
-    const before = captureEditorHistorySnapshot({ editorBodyChanged: true });
-    const original = body.cloneNode(true);
+    const before = structured ? null : captureEditorHistorySnapshot({ editorBodyChanged: true });
+    const original = structured ? null : body.cloneNode(true);
 
     for (const run of runs) {
       if (!remove && (fontChange ? inspectorFont(run) === font : run.node.parentElement.closest(selector))) continue;
@@ -10329,12 +10330,13 @@
       else if (style === "code") stripInspectorMarks(text, INSPECTOR_INLINE_MARKS);
       if (!remove) addInspectorMark(text, style, font);
     }
-    if (fontChange && !remove) {
-      body.dataset.richFooter = footer ? footer.replace(RICH_FOOTER, RICH_FONT_FOOTER) : "\n" + RICH_FONT_FOOTER;
-    } else if (rich && !remove && !footer) body.dataset.richFooter = "\n" + RICH_FOOTER;
-    const nextMarkdown = bodyMarkdown(body);
-    const changed = nextMarkdown !== previousMarkdown;
-    const supported = !changed || inspectorMarkdownText(nextMarkdown) === inspectorMarkdownText(previousMarkdown);
+    if (!structured && !remove && rich) {
+      if (fontChange) body.dataset.richFooter = footer ? footer.replace(RICH_FOOTER, RICH_FONT_FOOTER) : "\n" + RICH_FONT_FOOTER;
+      else if (!footer) body.dataset.richFooter = "\n" + RICH_FOOTER;
+    }
+    const nextMarkdown = structured ? null : bodyMarkdown(body);
+    const changed = structured || nextMarkdown !== previousMarkdown;
+    const supported = structured || !changed || inspectorMarkdownText(nextMarkdown) === inspectorMarkdownText(previousMarkdown);
     if (!supported) {
       body.dataset.richFooter = original.dataset.richFooter || "";
       body.replaceChildren(...original.childNodes);
@@ -10343,12 +10345,85 @@
     restoreEditorTextSelection(body, offsets);
     rememberInspectorSelection();
     syncAboutFormatting();
-    if (before && changed && supported) {
+    if ((structured || before) && changed && supported) {
       scheduleSave(true, { label, groupKey: null, before });
       scheduleProofreading(body);
       scheduleCascadeProofreading(body, 1000);
       renderAboutPanel();
     }
+  }
+
+  // Browser list commands can fire input before the checklist has its boxes.
+  // Save the finished command once, separately from surrounding typing.
+  let formattingShortcut = false;
+  const pendingUnderline = new WeakSet();
+
+  function applyFormattingShortcut(body, binding) {
+    const selection = window.getSelection();
+    if (!selection?.rangeCount || !body.contains(selection.getRangeAt(0).commonAncestorContainer)) return;
+    const range = selection.getRangeAt(0);
+    const { command, label } = binding;
+    const structured = Boolean(activeRichNote || sharedPage?.rich);
+    if (INSPECTOR_MARKS[command] || command === "clear") {
+      if (!range.collapsed) {
+        applyInspectorFormatting(command, label);
+        return;
+      }
+      if (!["bold", "italic", "underline", "strike"].includes(command)) {
+        showToast("Select text to use " + label + ".");
+        return;
+      }
+      if (command === "underline" && !structured && !body.dataset.richFooter) {
+        if (state.nativeSchema || /<\/?(?:u|mark)(?:[\s>])|<!-- arbor-format:/.test(bodyMarkdown(body))) {
+          showToast("This note can’t save underline without changing its text.", true);
+          return;
+        }
+      }
+      document.execCommand(command === "strike" ? "strikeThrough" : command, false);
+      if (command === "underline" && !structured && !body.dataset.richFooter) {
+        if (document.queryCommandState("underline")) pendingUnderline.add(body);
+        else pendingUnderline.delete(body);
+      }
+      return;
+    }
+    let href;
+    let unlink = false;
+    if (command === "link") {
+      const runs = editorTextRuns(range);
+      if (!runs.length || !range.toString().trim() ||
+          editorBlockForNode(body, range.startContainer) !== editorBlockForNode(body, range.endContainer) ||
+          runs.some(run => run.node.parentElement.closest("pre, code, [contenteditable=false]"))) {
+        showToast("Select text in one paragraph to add or remove a link.");
+        return;
+      }
+      unlink = runs.every(run => run.node.parentElement.closest("a"));
+      if (!unlink) {
+        if (runs.some(run => run.node.parentElement.closest("a"))) {
+          showToast("Select just the existing link to remove it first.");
+          return;
+        }
+        const value = window.prompt("Link address", "https://");
+        if (value === null) return;
+        href = safeMarkdownHref(value);
+        if (!href || !/^(?:https?:\/\/|mailto:|tel:).+/i.test(href) ||
+            (!structured && (/[()<>]/.test(href) || /[[\]]/.test(range.toString())))) {
+          showToast("Use a valid web, email or telephone link.", true);
+          return;
+        }
+      }
+    }
+    const before = structured ? null : captureEditorHistorySnapshot({ editorBodyChanged: true });
+    formattingShortcut = true;
+    try {
+      if (command === "link") document.execCommand(unlink ? "unlink" : "createLink", false, href);
+      else if (["p", "h1", "h2"].includes(command)) {
+        const current = editorBlockForNode(body, selection.anchorNode);
+        applyRichFormat("heading", current.matches(command) ? "p" : command);
+      } else applyRichFormat(command);
+    } finally {
+      formattingShortcut = false;
+    }
+    scheduleSave(true, { label, groupKey: null, before });
   }
 
   let savedFormattingSelection = null;
@@ -10432,7 +10507,7 @@
       else { try { range.surroundContents(code); } catch (_) { document.execCommand("insertHTML", false, "<code>" + escapeHTML(selection.toString()) + "</code>"); } }
       selection.removeAllRanges(); const updated = document.createRange(); updated.selectNodeContents(code); selection.addRange(updated);
     } else document.execCommand(command, false);
-    scheduleSave();
+    if (!formattingShortcut) scheduleSave();
     syncHeadingLevelControl();
   }
 
@@ -10524,6 +10599,12 @@
     const markdownTyping = trackMarkdownTyping(body);
     let preserveHeadingWhenEmpty = false;
     const onInput = function (event) {
+      if (formattingShortcut) return;
+      // Enable rich Markdown only once underlined text actually exists.
+      if (pendingUnderline.has(body) && !event.isComposing) {
+        pendingUnderline.delete(body);
+        if (!body.dataset.richFooter && body.querySelector("u")) body.dataset.richFooter = "\n" + RICH_FOOTER;
+      }
       clearTypedPairCaret(body, false);
       const emptyNewTitle = body.querySelector('[data-arbor-empty-new-note-heading="true"]');
       if (emptyNewTitle) {
@@ -21145,13 +21226,26 @@
       return;
     }
     const target = event.target;
+    const editor = target?.id === "note-body" && target.isContentEditable && !surfaceBlocksCommands();
     const id = api.matchArborShortcut(event, {
+      editor,
       applePlatform: api.usesCommandModifier((navigator.platform || "") + " " + (navigator.userAgent || "")),
       bindings: state.shortcutBindings,
       typing: isTypingTarget(target),
       listNavigation: listNavigationAllowed(target)
     });
-    if (!id) return;
+    if (!id) {
+      // A remapped command must not fall through to the browser's own B/I/U binding.
+      if (editor && !event.isComposing && !event.altKey && !event.shiftKey &&
+          (shortcutPlatformIsApple() ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) &&
+          ["KeyB", "KeyI", "KeyU"].includes(event.code)) event.preventDefault();
+      return;
+    }
+    if (editor && id.startsWith("format-")) {
+      event.preventDefault();
+      if (!event.repeat) applyFormattingShortcut(target, state.shortcutBindings.find(item => item.id === id));
+      return;
+    }
     if (id === "undo" || id === "redo") {
       const target = event.target;
       if (sharedPage && (target?.id === "note-title" || target?.closest?.("#note-body"))) {

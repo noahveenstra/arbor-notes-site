@@ -2,6 +2,12 @@
 // The Mac menu audit lives in README.md. This module only decides which
 // action a key event names. It does not touch the DOM.
 
+function editorBinding(command, label, key, modifiers = {}) {
+  const code = { "`": "Backquote", "\\": "Backslash" }[key] ||
+    (/^[0-9]$/.test(key) ? "Digit" + key : "Key" + key.toUpperCase());
+  return { id: "format-" + command, command, label, key, code, typing: "allow", repeat: false, help: "editor", ...modifiers };
+}
+
 export const SHORTCUT_BINDINGS = [
   { id: "new-note", label: "New note", key: "p", code: "KeyP", alt: true, shift: false, appleShift: true, typing: "allow", repeat: false, help: "primary" },
   { id: "new-folder", label: "New folder", key: "g", code: "KeyG", alt: true, shift: false, appleShift: true, typing: "allow", repeat: false, help: "primary" },
@@ -15,7 +21,22 @@ export const SHORTCUT_BINDINGS = [
   { id: "list-previous", label: "Previous note", key: "ArrowUp", code: "ArrowUp", plain: true, typing: "block", repeat: true, help: "primary" },
   { id: "list-next", label: "Next note", key: "ArrowDown", code: "ArrowDown", plain: true, typing: "block", repeat: true, help: "primary" },
   { id: "open-note", label: "Open note", key: "Enter", code: "Enter", alsoCodes: ["NumpadEnter"], plain: true, typing: "block", repeat: false, help: "primary" },
-  { id: "dismiss", label: "Close or cancel", key: "Escape", code: "Escape", plain: true, typing: "allow", repeat: false, help: "primary" }
+  { id: "dismiss", label: "Close or cancel", key: "Escape", code: "Escape", plain: true, typing: "allow", repeat: false, help: "primary" },
+  // Existing app shortcuts (including saved custom bindings) take precedence.
+  editorBinding("bold", "Bold", "b"),
+  editorBinding("italic", "Italic", "i"),
+  editorBinding("underline", "Underline", "u"),
+  editorBinding("strike", "Strikethrough", "x", { shift: true }),
+  editorBinding("code", "Inline code", "`"),
+  editorBinding("highlight", "Highlight", "h", { shift: true }),
+  editorBinding("link", "Add or remove link", "k", { shift: true }),
+  editorBinding("clear", "Clear formatting", "\\"),
+  editorBinding("p", "Normal text", "0", { alt: true }),
+  editorBinding("h1", "Heading 1", "1", { alt: true }),
+  editorBinding("h2", "Heading 2", "2", { alt: true }),
+  editorBinding("insertOrderedList", "Numbered list", "7", { shift: true }),
+  editorBinding("insertUnorderedList", "Bulleted list", "8", { shift: true }),
+  editorBinding("checklist", "Checklist", "9", { shift: true })
 ];
 
 export function usesCommandModifier(platform) {
@@ -97,13 +118,13 @@ export function validateShortcut(id, candidate, bindings, applePlatform) {
   if (candidate.plain && !base.plain) return "This command needs a modifier so it does not interrupt typing.";
   const key = candidate.key.toLowerCase();
   const browserKeys = new Set(["a", "d", "e", "f", "g", "h", "j", "k", "l", "n", "o", "p", "r", "s", "t", "u", "w", "x", "y", ",", ".", "/"]);
-  if (!candidate.plain && !candidate.alt && browserKeys.has(key) && !((id === "undo" && key === "z" && !candidate.shift) || (id === "redo" && key === "z" && candidate.shift))) {
+  const editorDefault = base.command && base.code === candidate.code && Boolean(base.shift) === Boolean(candidate.shift);
+  if (!editorDefault && !candidate.plain && !candidate.alt && browserKeys.has(key) && !((id === "undo" && key === "z" && !candidate.shift) || (id === "redo" && key === "z" && candidate.shift))) {
     return "That combination is reserved by common browser or system commands. Add Option/Alt or choose another key.";
   }
   const collision = (Array.isArray(bindings) ? bindings : SHORTCUT_BINDINGS).find(function (binding) {
     return binding.id !== id
       && Boolean(binding.plain) === Boolean(candidate.plain)
-      && String(binding.key).toLowerCase() === key
       && String(binding.code) === String(candidate.code)
       && Boolean(binding.alt) === Boolean(candidate.alt)
       && bindingShift(binding, applePlatform) === Boolean(candidate.shift);
@@ -124,6 +145,7 @@ export function matchArborShortcut(event, context) {
   const bindings = Array.isArray(ctx.bindings) ? ctx.bindings : SHORTCUT_BINDINGS;
   for (let index = 0; index < bindings.length; index += 1) {
     const binding = bindings[index];
+    if (binding.command && !ctx.editor) continue;
     if (binding.plain) {
       if (event.metaKey || event.ctrlKey || alt || shift) continue;
     } else if (!primary || alt !== Boolean(binding.alt) || shift !== bindingShift(binding, apple)) {
@@ -131,7 +153,7 @@ export function matchArborShortcut(event, context) {
     }
     const matched = hasCode ? codeMatches(event, binding) : keyMatches(event, binding);
     if (!matched) continue;
-    if (event.repeat && !binding.repeat) return null;
+    if (event.repeat && !binding.repeat && !binding.command) return null;
     if (ctx.typing && binding.typing === "block") return null;
     if (binding.plain && binding.id !== "dismiss" && ctx.listNavigation === false) return null;
     return binding.id;

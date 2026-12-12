@@ -1,6 +1,12 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.84";
+export const WEB_VERSION = "0.1.85";
 export const releaseNotes = [
+  {
+    version: "0.1.85", date: "2026-12-11",
+    New: [
+      "Use Command on Mac or Control on Windows and Linux with B, I or U to toggle bold, italic or underline. Find more formatting commands in Keyboard shortcuts and customize them in Settings."
+    ],
+  },
   {
     version: "0.1.84", date: "2026-12-11",
     Improved: [

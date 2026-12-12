@@ -40,7 +40,7 @@
   <link rel="stylesheet" href="./shortcuts.css?v=arb-501-capture">
   <link rel="stylesheet" href="./desktop-workspace.css?v=arb-508">
   <script src="./cloudkit-config.js?v=arb-215-popup-20261128-b" data-required-global="ARBOR_CLOUDKIT_CONFIG"></script>
-  <script type="module" src="./shortcuts.js?v=arb-445-recall-20261204" data-required-global="ArborShortcuts"></script>
+  <script type="module" src="./shortcuts.js?v=arb-509" data-required-global="ArborShortcuts"></script>
   <script src="./markdown.js?v=arb-264-list-spacing" data-required-global="ArborMarkdown" defer></script>
   <script type="module" src="./markdown-typing-ui.mjs?v=arb-484-writing-sync"></script>
   <script src="./personal-dictionary.js?v=arb-112-dictionary-contract-20261120-a" defer></script>
@@ -59,7 +59,7 @@
   <script src="./launch-library.js?v=arb-14-edit-journal" data-required-global="ArborLaunchLibrary" defer></script>
   <script src="./auto-filing-preference.js" data-required-global="ArborAutoFilingPreference" defer></script>
   <script src="./home-greeting.js?v=rail-polish-066" data-required-global="ArborHomeGreeting" defer></script>
-  <script src="./app-bootstrap.js?v=arb-508" defer></script>
+  <script src="./app-bootstrap.js?v=arb-509" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -413,16 +413,16 @@
           </article>
         </div>
         <div class="editor-formatting-tools" id="editor-formatting-tools" role="toolbar" aria-label="Text formatting">
-          <button type="button" data-rich-format="bold" data-shortcut-tooltip data-tooltip-label="Bold" data-tooltip-apple-keys="Meta+B" data-tooltip-other-keys="Control+B" data-tooltip-apple-display="⌘B" data-tooltip-other-display="Ctrl+B" aria-label="Bold selected text" aria-keyshortcuts="Meta+B"><strong>B</strong></button>
-          <button type="button" data-rich-format="italic" data-shortcut-tooltip data-tooltip-label="Italic" data-tooltip-apple-keys="Meta+I" data-tooltip-other-keys="Control+I" data-tooltip-apple-display="⌘I" data-tooltip-other-display="Ctrl+I" aria-label="Italicize selected text" aria-keyshortcuts="Meta+I"><em>I</em></button>
-          <button type="button" data-rich-format="code" data-shortcut-tooltip data-tooltip-label="Code" aria-label="Format selected text as code"><code>&lt;/&gt;</code></button>
-          <button type="button" data-rich-format="strikeThrough" data-shortcut-tooltip data-tooltip-label="Strikethrough" aria-label="Strikethrough"><s>S</s></button>
-          <button class="editor-heading-button" type="button" data-rich-format="heading" data-heading-level="h1" data-shortcut-tooltip data-tooltip-label="Heading 1" aria-label="Heading 1" aria-pressed="false">H1</button>
-          <button class="editor-heading-button" type="button" data-rich-format="heading" data-heading-level="h2" data-shortcut-tooltip data-tooltip-label="Heading 2" aria-label="Heading 2" aria-pressed="false">H2</button>
+          <button type="button" data-rich-format="bold" data-shortcut-tooltip data-tooltip-shortcut-id="format-bold" data-tooltip-label="Bold" aria-label="Bold selected text"><strong>B</strong></button>
+          <button type="button" data-rich-format="italic" data-shortcut-tooltip data-tooltip-shortcut-id="format-italic" data-tooltip-label="Italic" aria-label="Italicize selected text"><em>I</em></button>
+          <button type="button" data-rich-format="code" data-shortcut-tooltip data-tooltip-shortcut-id="format-code" data-tooltip-label="Code" aria-label="Format selected text as code"><code>&lt;/&gt;</code></button>
+          <button type="button" data-rich-format="strikeThrough" data-shortcut-tooltip data-tooltip-shortcut-id="format-strike" data-tooltip-label="Strikethrough" aria-label="Strikethrough"><s>S</s></button>
+          <button class="editor-heading-button" type="button" data-rich-format="heading" data-heading-level="h1" data-shortcut-tooltip data-tooltip-shortcut-id="format-h1" data-tooltip-label="Heading 1" aria-label="Heading 1" aria-pressed="false">H1</button>
+          <button class="editor-heading-button" type="button" data-rich-format="heading" data-heading-level="h2" data-shortcut-tooltip data-tooltip-shortcut-id="format-h2" data-tooltip-label="Heading 2" aria-label="Heading 2" aria-pressed="false">H2</button>
           <span class="format-divider" aria-hidden="true"></span>
-          <button type="button" data-rich-format="insertUnorderedList" data-shortcut-tooltip data-tooltip-label="Bulleted list" aria-label="Bulleted list">•</button>
-          <button type="button" data-rich-format="insertOrderedList" data-shortcut-tooltip data-tooltip-label="Numbered list" aria-label="Numbered list">1.</button>
-          <button type="button" data-rich-format="checklist" data-shortcut-tooltip data-tooltip-label="Checklist" aria-label="Checklist">☑</button>
+          <button type="button" data-rich-format="insertUnorderedList" data-shortcut-tooltip data-tooltip-shortcut-id="format-insertUnorderedList" data-tooltip-label="Bulleted list" aria-label="Bulleted list">•</button>
+          <button type="button" data-rich-format="insertOrderedList" data-shortcut-tooltip data-tooltip-shortcut-id="format-insertOrderedList" data-tooltip-label="Numbered list" aria-label="Numbered list">1.</button>
+          <button type="button" data-rich-format="checklist" data-shortcut-tooltip data-tooltip-shortcut-id="format-checklist" data-tooltip-label="Checklist" aria-label="Checklist">☑</button>
           <button class="editor-insert-trigger" id="editor-insert-trigger" type="button" aria-label="Insert block" aria-haspopup="menu" aria-controls="editor-insert-menu" aria-expanded="false">+</button>
         </div>
         <div class="editor-insert-menu" id="editor-insert-menu" role="menu" aria-label="Insert block" aria-hidden="true" hidden inert>

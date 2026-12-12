@@ -1,6 +1,13 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.75";
+export const WEB_VERSION = "0.1.76";
 export const releaseNotes = [
+  {
+    version: "0.1.76", date: "2026-12-11",
+    Improved: [
+      "Settings groups related controls together. Use quick links on desktop or search for a setting in your own words.",
+      "Select the info icon beside a setting to see how it works. Enabled switches now use your accent color."
+    ],
+  },
   {
     version: "0.1.75", date: "2026-12-11",
     Improved: [

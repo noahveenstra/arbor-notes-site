@@ -19979,6 +19979,10 @@
         modal.querySelector(".settings-window").classList.remove("is-release-notes");
       }
       clearSettingsSearch();
+      modal.querySelectorAll('.setting-help[aria-expanded="true"]').forEach(button => {
+        $(button.getAttribute("aria-controls")).hidden = true;
+        button.setAttribute("aria-expanded", "false");
+      });
       frame.inert = false;
       popFocus($("settings-open"));
       if (typeof afterClose === "function") afterClose();
@@ -21950,6 +21954,35 @@
     $("settings-modal").addEventListener("click", function (event) {
       if (event.target === $("settings-modal")) closeSettings();
     });
+    // Keep explanations next to their labels without making the help button
+    // part of the checkbox label or changing its value.
+    document.querySelectorAll("#settings-content [data-setting-help]").forEach(function (help) {
+      const copy = help.closest(".settings-setting-copy");
+      const title = copy ? copy.firstElementChild : help.closest(".settings-group").querySelector("h3");
+      const button = document.createElement("button");
+      button.className = "setting-help";
+      button.type = "button";
+      button.setAttribute("aria-label", "About " + title.textContent.trim());
+      button.setAttribute("aria-controls", help.id);
+      button.setAttribute("aria-expanded", "false");
+      button.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.5v3.25M8 5.15v.1"/></svg>';
+      help.hidden = true;
+      const line = document.createElement(copy ? "span" : "div");
+      line.className = "setting-name";
+      title.before(line);
+      line.append(title, button);
+      button.addEventListener("click", function () {
+        help.hidden = !help.hidden;
+        button.setAttribute("aria-expanded", String(!help.hidden));
+      });
+      button.addEventListener("keydown", function (event) {
+        if (event.key !== "Escape" || help.hidden) return;
+        event.stopPropagation();
+        event.preventDefault();
+        button.click();
+      });
+    });
+
     function activateSettingsSection(button) {
       const section = button.dataset.settingsSection;
       document.querySelectorAll("[data-settings-section]").forEach(function (item) {
@@ -21963,8 +21996,8 @@
         document.querySelectorAll("[data-settings-page]").forEach(function (page) {
           page.hidden = page !== activePage;
         });
-        $("settings-content").scrollTop = 0;
       }
+      $("settings-content").scrollTop = 0;
       clearSettingsSearch();
       if (section === "account") refreshAccountProfile();
       if (section === "writing") refreshWritingPreferences();
@@ -22013,13 +22046,24 @@
     function focusSettingTarget(target) {
       if (!target) return;
       target.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-      const focusable = focusableIn(target)[0];
+      const focusable = focusableIn(target).find(item => !item.matches(".setting-help"));
       if (focusable) focusable.focus({ preventScroll: true });
       else {
         target.tabIndex = -1;
         target.focus({ preventScroll: true });
       }
     }
+    function jumpToSetting(target) {
+      const section = target.closest("[data-settings-page]").dataset.settingsPage;
+      const tab = allSettingsTabs.find(button => button.dataset.settingsSection === section);
+      if (!tab || tab.hidden) return;
+      activateSettingsSection(tab);
+      if (compactSettings.matches) tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+      window.requestAnimationFrame(() => focusSettingTarget(target));
+    }
+    document.querySelectorAll("[data-settings-jump]").forEach(button => {
+      button.addEventListener("click", () => jumpToSetting($(button.dataset.settingsJump)));
+    });
     function renderSettingsSearch() {
       if (!settingsSearch || !settingsSearchResults) return;
       const query = settingsSearch.value.trim().toLowerCase();
@@ -22027,20 +22071,23 @@
       settingsSearchResults.hidden = !query;
       if (settingsSectionsNav) settingsSectionsNav.hidden = Boolean(query);
       if (!query) return;
-      const matches = Array.from(document.querySelectorAll("[data-setting-label]"))
-        .filter(function (item) {
-          const page = item.closest("[data-settings-page]");
-          const tab = page && allSettingsTabs.find(function (button) { return button.dataset.settingsSection === page.dataset.settingsPage; });
-          return !item.hidden && (!page || !tab || !tab.hidden);
-        })
-        .map(function (item) {
-          const page = item.closest("[data-settings-page]");
-          const section = page && page.dataset.settingsPage;
-          const tab = allSettingsTabs.find(function (button) { return button.dataset.settingsSection === section; });
-          const category = tab ? tab.textContent.trim() : "Settings";
-          const text = [item.dataset.settingLabel, item.dataset.settingSearch, category].join(" ").toLowerCase();
-          return text.includes(query) ? { item: item, section: section, category: category, label: item.dataset.settingLabel } : null;
-        }).filter(Boolean).slice(0, 10);
+      const terms = query.split(/\s+/);
+      const matches = [];
+      for (const item of document.querySelectorAll("#settings-content [data-setting-label]")) {
+        const section = item.closest("[data-settings-page]").dataset.settingsPage;
+        const tab = allSettingsTabs.find(button => button.dataset.settingsSection === section);
+        if (!tab || tab.hidden || item.hidden) continue;
+        const category = tab.textContent.trim();
+        const label = item.dataset.settingLabel;
+        const group = item.closest(".settings-group")?.querySelector("h3")?.textContent;
+        const text = [label, item.dataset.settingSearch, category, group,
+          item.querySelector(".setting-name")?.textContent, item.querySelector("[data-setting-help]")?.textContent
+        ].join(" ").toLowerCase();
+        if (!terms.every(term => text.includes(term))) continue;
+        const rank = label.toLowerCase().startsWith(query) ? 0 : label.toLowerCase().includes(query) ? 1 : 2;
+        matches.push({ item, category, label, rank });
+      }
+      matches.sort((a, b) => a.rank - b.rank);
       if (!matches.length) {
         const empty = document.createElement("p");
         empty.className = "settings-search-empty";
@@ -22057,11 +22104,7 @@
         const category = document.createElement("small");
         category.textContent = match.category;
         result.append(title, category);
-        result.addEventListener("click", function () {
-          const tab = allSettingsTabs.find(function (button) { return button.dataset.settingsSection === match.section; });
-          if (tab) activateSettingsSection(tab);
-          window.requestAnimationFrame(function () { focusSettingTarget(match.item); });
-        });
+        result.addEventListener("click", () => jumpToSetting(match.item));
         settingsSearchResults.appendChild(result);
       });
     }
@@ -22073,7 +22116,7 @@
         if (first) { event.preventDefault(); first.focus(); }
       } else if (event.key === "Enter") {
         const results = settingsSearchResults.querySelectorAll(".settings-search-result");
-        if (results.length === 1) { event.preventDefault(); results[0].click(); }
+        if (results.length) { event.preventDefault(); results[0].click(); }
       }
     });
     settingsSearchResults.addEventListener("keydown", function (event) {

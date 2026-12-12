@@ -35,7 +35,7 @@
   <link rel="stylesheet" href="./styles.css?v=full-setup">
   <link rel="stylesheet" href="./ui.css?v=note-controls">
   <link rel="stylesheet" href="./arbor-view.css">
-  <link rel="stylesheet" href="./settings.css?v=arb-488-review">
+  <link rel="stylesheet" href="./settings.css?v=settings-navigation">
   <link rel="stylesheet" href="./pwa.css?v=reliable-update-banner">
   <link rel="stylesheet" href="./shortcuts.css?v=arb-305-recall-toolbar">
   <link rel="stylesheet" href="./desktop-workspace.css?v=web-navigation">
@@ -59,7 +59,7 @@
   <script src="./launch-library.js?v=arb-14-edit-journal" data-required-global="ArborLaunchLibrary" defer></script>
   <script src="./auto-filing-preference.js" data-required-global="ArborAutoFilingPreference" defer></script>
   <script src="./home-greeting.js?v=rail-polish-066" data-required-global="ArborHomeGreeting" defer></script>
-  <script src="./app-bootstrap.js?v=note-controls" defer></script>
+  <script src="./app-bootstrap.js?v=settings-navigation" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -753,46 +753,32 @@
           </button>
           <button id="settings-tab-keyboard" type="button" role="tab" aria-selected="false" aria-controls="settings-page-keyboard" tabindex="-1" data-settings-section="keyboard">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M7 9h.01M10 9h.01M13 9h.01M16 9h.01M7 12h.01M10 12h.01M13 12h.01M16 12h.01M8 15h8"></path></svg>
-            <span>Keyboard &amp; Mouse</span>
+            <span>Shortcuts</span>
           </button>
+        </nav>
+        <nav class="settings-links" aria-label="Quick links">
+          <h3>Quick links</h3>
+          <button type="button" data-settings-jump="settings-transfer"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 16V4m-4 4 4-4 4 4m4-4v12m-4-4 4 4 4-4"/></svg>Import &amp; export</button>
+          <button type="button" data-settings-jump="settings-dictionary"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 15V5a2 2 0 0 1 2-2h10v14H6a2 2 0 0 1 0-4h10M8 7h4"/></svg>Personal dictionary</button>
+          <button type="button" data-settings-jump="settings-privacy"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="8" width="12" height="9" rx="2"/><path d="M7 8V6a3 3 0 0 1 6 0v2m-3 4v1"/></svg>Data &amp; privacy</button>
+          <button type="button" data-settings-jump="settings-updates"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 4v5h-5M4 16v-5h5M4 7a6.5 6.5 0 0 1 12 2M4 11a6.5 6.5 0 0 0 12 2"/></svg>App updates</button>
         </nav>
       </aside>
       <div class="settings-content" id="settings-content">
         <section id="settings-page-general" class="settings-page" role="tabpanel" aria-labelledby="settings-tab-general" data-settings-page="general">
-          <header class="settings-page-heading"><h1>General</h1><p>Shape how notes open and how your library is arranged.</p></header>
+          <header class="settings-page-heading"><h1>General</h1></header>
           <div class="settings-group">
-            <h3>App Updates</h3>
+            <h3>Workspace</h3>
             <div class="settings-card">
-              <div class="settings-setting-row" id="pwa-settings-update" data-setting-label="App Updates" data-setting-search="arbor web check for updates reload version build">
-                <div class="settings-setting-copy">
-                  <span>Arbor Web <span id="pwa-settings-version"></span></span>
-                  <small><span id="pwa-status-icon" aria-hidden="true"></span><span id="pwa-settings-update-status" role="status">Arbor checks for updates automatically.</span></small>
-                </div>
-                <button type="button" class="settings-row-action" id="pwa-settings-check" disabled>Check for Updates</button>
-              </div>
-              <div class="settings-setting-row" data-setting-label="Release Notes" data-setting-search="read release notes version history what changed">
-                <div class="settings-setting-copy"><span>Release Notes</span></div>
-                <button type="button" class="settings-row-action" id="release-notes-open" aria-label="Read Release Notes">Read Notes</button>
-              </div>
-            </div>
-          </div>
-          <div class="settings-group">
-            <h3>Window</h3>
-            <div class="settings-card">
-              <div class="settings-setting-row" data-setting-label="Tabs" data-setting-search="tabs open notes in tabs keep multiple notes open">
-                <div class="settings-setting-copy"><span id="settings-label-tabs">Tabs</span><small id="settings-help-tabs">Keep more than one note open at a time.</small></div>
+              <div class="settings-setting-row" data-setting-label="Note tabs" data-setting-search="tabs open notes in tabs keep multiple notes open">
+                <div class="settings-setting-copy"><span id="settings-label-tabs">Note tabs</span><small data-setting-help id="settings-help-tabs">Keep multiple notes open in the editor.</small></div>
                 <div class="settings-segment" role="radiogroup" aria-labelledby="settings-label-tabs" aria-describedby="settings-help-tabs">
                   <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="tabs" data-setting-value="enabled">Enabled</button>
                   <button type="button" role="radio" aria-checked="true" tabindex="0" data-setting-group="tabs" data-setting-value="disabled">Disabled</button>
                 </div>
               </div>
-            </div>
-          </div>
-          <div class="settings-group">
-            <h3>Note list</h3>
-            <div class="settings-card">
               <div class="settings-setting-row" data-setting-label="Sort notes by" data-setting-search="sort order manual created creation date modified last edited title alphabetical newest oldest">
-                <div class="settings-setting-copy"><label for="note-sort-order">Sort notes by</label><small>Manual order syncs across this iCloud account. New notes appear at the top of their folder. Drag to reorder, or press Option+↑/↓ (Alt+↑/↓ on other keyboards).</small></div>
+                <div class="settings-setting-copy"><label for="note-sort-order">Sort notes by</label><small data-setting-help id="settings-sort-help">Manual order syncs across this iCloud account. New notes appear at the top of their folder. Drag to reorder, or press Option+↑/↓ (Alt+↑/↓ on other keyboards).</small></div>
                 <select id="note-sort-order" aria-label="Sort notes by">
                   <option value="manual">Manual</option>
                   <option value="created-newest">Created · newest first</option>
@@ -815,58 +801,61 @@
                   <option value="6">Saturday</option>
                 </select>
               </div>
-              <label class="settings-setting-row settings-toggle-row" for="settings-show-breadcrumbs" data-setting-label="Note breadcrumbs" data-setting-search="breadcrumbs note location folder path editor">
-                <span class="settings-setting-copy"><strong id="settings-show-breadcrumbs-label">Show note breadcrumbs</strong><small id="settings-show-breadcrumbs-help">Show the folder path and note title above the editor.</small></span>
-                <input id="settings-show-breadcrumbs" type="checkbox" aria-labelledby="settings-show-breadcrumbs-label" aria-describedby="settings-show-breadcrumbs-help" checked>
-              </label>
-            </div>
-          </div>
-          <div class="settings-group">
-            <h3>Arbors</h3>
-            <div class="settings-card">
-              <label class="settings-setting-row settings-toggle-row" data-setting-label="Arbors Beta" data-setting-search="arbors beta topics active notes" for="settings-arbors-beta">
-                <span class="settings-setting-copy"><strong>Arbors Beta</strong><small id="settings-arbors-beta-description">Find themes in your active notes and save passages to Arbors. Archived notes are always excluded.</small></span>
-                <input id="settings-arbors-beta" type="checkbox" aria-label="Arbors Beta" aria-describedby="settings-arbors-beta-description">
-              </label>
+              <div class="settings-setting-row settings-toggle-row" data-setting-label="Note breadcrumbs" data-setting-search="breadcrumbs note location folder path editor"><span class="settings-setting-copy"><label for="settings-show-breadcrumbs"><strong id="settings-show-breadcrumbs-label">Show note breadcrumbs</strong></label><small data-setting-help id="settings-show-breadcrumbs-help">Show the folder path and title above the editor.</small></span>
+                <input id="settings-show-breadcrumbs" type="checkbox" aria-labelledby="settings-show-breadcrumbs-label" aria-describedby="settings-show-breadcrumbs-help" checked></div>
+              <div class="settings-setting-row settings-toggle-row" data-setting-label="Arbors Beta" data-setting-search="arbors beta topics active notes"><span class="settings-setting-copy"><label for="settings-arbors-beta"><strong>Arbors Beta</strong></label><small data-setting-help id="settings-arbors-beta-description">Find themes in your active notes and save passages to Arbors. Archived notes are always excluded.</small></span>
+                <input id="settings-arbors-beta" type="checkbox" aria-label="Arbors Beta" aria-describedby="settings-arbors-beta-description"></div>
             </div>
           </div>
           <div class="settings-group">
             <h3>Organization</h3>
             <div class="settings-card">
-              <label class="settings-toggle-row" for="settings-auto-filing-enabled" data-setting-label="Automatic filing" data-setting-search="auto file filing notes folders unfiled organization">
-                <span><strong>Automatically file new notes</strong><small>Move new unfiled notes into an existing folder when the match is clear.</small></span>
-                <input id="settings-auto-filing-enabled" type="checkbox" checked aria-describedby="auto-filing-settings-status">
-              </label>
-              <p class="settings-description" id="auto-filing-settings-status" role="status" aria-live="polite">Turning this off stops automatic filing. Separately confirmed manual reorganization remains available.</p>
-              <label class="settings-toggle-row" data-folder-suggestions for="settings-suggest-folders" data-setting-label="Suggest folders" hidden>
-                <span><strong>Suggest folders</strong><small>Review groups of related notes in Unfiled. You choose which notes to file and when to create the folder.</small></span>
-                <input id="settings-suggest-folders" type="checkbox">
-              </label>
-              <div class="settings-actions"><button id="use-auto-filing-on-account" type="button" hidden>Use on all devices</button><button id="settings-reorganize" type="button">Reorganize Library…</button></div>
+              <div class="settings-setting-row settings-toggle-row" data-setting-label="Automatic filing" data-setting-search="auto file filing notes folders unfiled organization"><span class="settings-setting-copy"><label for="settings-auto-filing-enabled"><strong>Automatically file new notes</strong></label><small data-setting-help id="settings-filing-help">Move new unfiled notes into an existing folder when the match is clear.</small></span>
+                <input id="settings-auto-filing-enabled" type="checkbox" checked aria-describedby="auto-filing-settings-status"></div>
+              <p class="settings-description" id="auto-filing-settings-status" role="status" aria-live="polite"></p>
+              <div class="settings-setting-row settings-toggle-row" data-folder-suggestions data-setting-label="Suggest folders" hidden><span class="settings-setting-copy"><label for="settings-suggest-folders"><strong>Suggest folders</strong></label><small data-setting-help id="settings-suggest-help">Review groups of related notes in Unfiled. You choose which notes to file and when to create the folder.</small></span>
+                <input id="settings-suggest-folders" type="checkbox"></div>
+              <div class="settings-setting-row" data-setting-label="Reorganize Library" data-setting-search="manual filing existing notes review"><span>Existing notes</span><div class="settings-actions"><button id="use-auto-filing-on-account" type="button" hidden>Use on all devices</button><button id="settings-reorganize" type="button">Reorganize Library…</button></div></div>
               <div class="filing-actions" id="filing-preview" aria-live="polite" hidden></div>
               <div class="filing-actions" id="import-filing-result" aria-live="polite" hidden></div>
             </div>
           </div>
-          <div class="settings-group">
-            <h3>Markdown files</h3>
+          <div class="settings-group" id="settings-transfer">
+            <h3>Import &amp; export</h3>
             <div class="settings-card">
               <div class="settings-setting-row" data-setting-label="Import Markdown" data-setting-search="files choose markdown import">
-                <div class="settings-setting-copy"><span>Import Markdown</span><small>Each UTF-8 .md or .markdown file becomes a note in the selected folder. Its filename supplies the title.</small></div>
+                <div class="settings-setting-copy"><span>Import Markdown</span><small data-setting-help id="settings-import-help">Each UTF-8 .md or .markdown file becomes a note in the selected folder. Its filename supplies the title.</small></div>
                 <button type="button" id="import-markdown">Choose files…</button>
                 <input type="file" id="import-markdown-files" accept=".md,.markdown" multiple hidden>
               </div>
               <div class="settings-setting-row" data-setting-label="Import notes-exporter folder" data-setting-search="Apple Notes metadata manifest import folder dates">
-                <div class="settings-setting-copy"><div class="settings-field-label">Import notes-exporter folder</div><small>Preview a verified notes-exporter v1 folder. Arbor keeps source dates and folder identity where supported.</small></div>
+                <div class="settings-setting-copy"><div class="settings-field-label">Import notes-exporter folder</div><small data-setting-help id="settings-exporter-help">Preview a verified notes-exporter v1 folder. Arbor keeps source dates and folder identity where supported.</small></div>
                 <button type="button" id="import-notes-exporter">Choose folder…</button>
                 <input type="file" id="import-notes-exporter-files" webkitdirectory directory multiple hidden>
               </div>
               <div class="settings-setting-row" data-setting-label="Export open note" data-setting-search="markdown file download">
-                <div class="settings-setting-copy"><span>Export open note</span><small>Download the note body as a Markdown file.</small></div>
+                <div class="settings-setting-copy"><span>Export open note</span></div>
                 <button type="button" id="export-note-markdown">Download .md</button>
               </div>
               <div class="settings-setting-row" data-setting-label="Export selected folder" data-setting-search="markdown files zip download">
-                <div class="settings-setting-copy"><span>Export selected folder</span><small>Download this folder and its subfolders as a ZIP of Markdown files.</small></div>
+                <div class="settings-setting-copy"><span>Export selected folder</span><small data-setting-help id="settings-zip-help">Includes subfolders. Each note is a Markdown file.</small></div>
                 <button type="button" id="export-folder-markdown">Download ZIP</button>
+              </div>
+            </div>
+          </div>
+          <div class="settings-group" id="settings-updates">
+            <h3>App Updates</h3>
+            <div class="settings-card">
+              <div class="settings-setting-row" id="pwa-settings-update" data-setting-label="App Updates" data-setting-search="arbor web check for updates reload version build">
+                <div class="settings-setting-copy">
+                  <span>Arbor Web <span id="pwa-settings-version"></span></span>
+                  <small><span id="pwa-status-icon" aria-hidden="true"></span><span id="pwa-settings-update-status" role="status">Arbor checks for updates automatically.</span></small>
+                </div>
+                <button type="button" class="settings-row-action" id="pwa-settings-check" disabled>Check for Updates</button>
+              </div>
+              <div class="settings-setting-row" data-setting-label="Release Notes" data-setting-search="read release notes version history what changed">
+                <div class="settings-setting-copy"><span>Release Notes</span></div>
+                <button type="button" class="settings-row-action" id="release-notes-open" aria-label="Read Release Notes">Read Notes</button>
               </div>
             </div>
           </div>
@@ -902,33 +891,28 @@
         </section>
 
         <section id="settings-page-appearance" class="settings-page" role="tabpanel" aria-labelledby="settings-tab-appearance" data-settings-page="appearance" hidden>
-          <header class="settings-page-heading"><h1>Appearance</h1><p>Make Arbor comfortable to read and write in.</p></header>
+          <header class="settings-page-heading"><h1>Appearance</h1></header>
           <div class="settings-group">
-            <h3>Light and dark</h3>
+            <h3>Interface</h3>
             <div class="settings-card">
               <div class="settings-setting-row settings-theme-row" data-setting-label="Color theme" data-setting-search="appearance light dark system automatic theme">
-                <div class="settings-setting-copy"><span id="settings-label-theme">Appearance</span><small id="settings-help-theme">Choose a look or follow your device.</small></div>
-                <div class="settings-theme-options settings-segment" role="radiogroup" aria-labelledby="settings-label-theme" aria-describedby="settings-help-theme">
-                  <button type="button" role="radio" aria-checked="true" tabindex="0" data-setting-group="theme" data-setting-value="system"><span class="theme-preview theme-preview-system" aria-hidden="true"><i></i><b></b></span><span>System</span></button>
-                  <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="theme" data-setting-value="dark"><span class="theme-preview theme-preview-dark" aria-hidden="true"><i></i><b></b></span><span>Dark</span></button>
-                  <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="theme" data-setting-value="light"><span class="theme-preview theme-preview-light" aria-hidden="true"><i></i><b></b></span><span>Light</span></button>
+                <div class="settings-setting-copy"><span id="settings-label-theme">Theme</span></div>
+                <div class="settings-theme-options settings-segment" role="radiogroup" aria-labelledby="settings-label-theme">
+                  <button type="button" role="radio" aria-checked="true" tabindex="0" data-setting-group="theme" data-setting-value="system"><span class="theme-preview theme-preview-system" aria-hidden="true"></span><span>System</span></button>
+                  <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="theme" data-setting-value="dark"><span class="theme-preview theme-preview-dark" aria-hidden="true"></span><span>Dark</span></button>
+                  <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="theme" data-setting-value="light"><span class="theme-preview theme-preview-light" aria-hidden="true"></span><span>Light</span></button>
                 </div>
               </div>
-            </div>
-          </div>
-          <div class="settings-group">
-            <h3>Workspace</h3>
-            <div class="settings-card">
-              <div class="settings-setting-row" data-setting-label="Primary Color" data-setting-search="accent cobalt purple sienna rose teal">
-                <div class="settings-setting-copy"><label for="settings-accent">Primary Color</label><small>Choose an accent for workspace controls.</small></div>
+              <div class="settings-setting-row" data-setting-label="Accent color" data-setting-search="primary color accent cobalt purple sienna rose teal">
+                <div class="settings-setting-copy"><label for="settings-accent">Accent color</label></div>
                 <select id="settings-accent"><option value="teal">Teal</option><option value="cobalt">Cobalt</option><option value="purple">Purple</option><option value="sienna">Sienna</option><option value="rose">Rose</option></select>
               </div>
               <div class="settings-setting-row" data-setting-label="Workspace setup" data-setting-search="onboarding personalization starter look import wizard">
-                <div class="settings-setting-copy"><span>Workspace setup</span><small>Revisit import and preview your workspace settings.</small></div>
+                <div class="settings-setting-copy"><span>Workspace setup</span><small data-setting-help id="settings-setup-help">Revisit import and preview your workspace settings.</small></div>
                 <button id="settings-open-setup" type="button">Open setup</button>
               </div>
               <div class="settings-setting-row" data-setting-label="UI scale" data-setting-search="zoom interface size workspace density make the app larger or smaller">
-                <div class="settings-setting-copy"><span id="settings-label-uiScale">UI scale</span><small id="settings-help-uiScale">100% is the default workspace size. This setting stays in this browser.</small></div>
+                <div class="settings-setting-copy"><span id="settings-label-uiScale">UI scale</span><small data-setting-help id="settings-help-uiScale">Changes the whole workspace in this browser.</small></div>
                 <div class="settings-segment" role="radiogroup" aria-labelledby="settings-label-uiScale" aria-describedby="settings-help-uiScale">
                   <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="uiScale" data-setting-value="80">80%</button>
                   <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="uiScale" data-setting-value="90">90%</button>
@@ -938,11 +922,46 @@
               </div>
             </div>
           </div>
+          <div class="settings-group">
+            <h3>Reading</h3>
+            <div class="settings-card">
+              <div class="settings-setting-row" data-setting-label="Header font" data-setting-search="header title typeface sans serif mono pixel font averia">
+                <div class="settings-setting-copy"><span id="settings-label-headerFont">Header font</span></div>
+                <div class="settings-font-picker">
+                  <div class="settings-segment" id="settings-header-font" role="radiogroup" aria-labelledby="settings-label-headerFont"></div>
+                  <div class="settings-segment note-font-variants" id="settings-header-font-variants" role="radiogroup" aria-label="Averia Serif Libre header variants" hidden></div>
+                </div>
+              </div>
+              <div class="settings-setting-row" data-setting-label="Body font" data-setting-search="body text typeface sans serif mono pixel font averia">
+                <div class="settings-setting-copy"><span id="settings-label-bodyFont">Body font</span></div>
+                <div class="settings-font-picker">
+                  <div class="settings-segment" id="settings-body-font" role="radiogroup" aria-labelledby="settings-label-bodyFont"></div>
+                  <div class="settings-segment note-font-variants" id="settings-body-font-variants" role="radiogroup" aria-label="Averia Serif Libre body variants" hidden></div>
+                </div>
+              </div>
+              <div class="settings-setting-row" data-setting-label="Note text size" data-setting-search="font size text size smaller larger">
+                <div class="settings-setting-copy"><span id="settings-label-textSize">Note text size</span></div>
+                <div class="settings-segment" role="radiogroup" aria-labelledby="settings-label-textSize">
+                  <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="textSize" data-setting-value="xsmall" aria-label="Extra small">XS</button><button type="button" role="radio" aria-checked="true" tabindex="0" data-setting-group="textSize" data-setting-value="small" aria-label="Small">S</button><button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="textSize" data-setting-value="medium" aria-label="Medium">M</button><button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="textSize" data-setting-value="large" aria-label="Large">L</button><button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="textSize" data-setting-value="xlarge" aria-label="Extra large">XL</button>
+                </div>
+              </div>
+              <div class="settings-setting-row" data-setting-label="Margins" data-setting-search="margins page width line length condensed compact roomy spacious">
+                <div class="settings-setting-copy"><span id="settings-label-margins">Margins</span></div>
+                <div class="settings-segment settings-margin-segment" role="radiogroup" aria-labelledby="settings-label-margins">
+                  <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="margins" data-setting-value="condensed">Condensed</button><button type="button" role="radio" aria-checked="true" tabindex="0" data-setting-group="margins" data-setting-value="compact">Compact</button><button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="margins" data-setting-value="normal">Normal</button><button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="margins" data-setting-value="roomy">Roomy</button><button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="margins" data-setting-value="spacious">Spacious</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="settings-group">
+            <h3>Preview</h3>
+            <div class="settings-card settings-note-preview" id="settings-note-preview" aria-label="Note appearance preview"><h2>Weekend notes</h2><p>Take the long way home. Stop at the bookshop and make time to read something new.</p></div>
+          </div>
           <div class="settings-group" data-setting-label="Interface material" data-setting-search="classic original liquid glass material regular clear tinted frost opacity refraction refractive index bezel thickness dispersion lighting motion preview">
             <h3>Interface material</h3>
             <div class="settings-card">
               <div class="settings-setting-row">
-                <div class="settings-setting-copy"><span id="settings-material-label">Style</span><small id="settings-material-help">Applies to tabs, menus, proofreading, Recall results, and About this Note. Saved in this browser.</small></div>
+                <div class="settings-setting-copy"><span id="settings-material-label">Style</span><small data-setting-help id="settings-material-help">Applies to tabs, menus, proofreading, Recall results, and About this Note. Saved in this browser.</small></div>
                 <div class="settings-segment" role="radiogroup" aria-labelledby="settings-material-label" aria-describedby="settings-material-help">
                   <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="interfaceMaterial" data-setting-value="classic">Classic</button>
                   <button type="button" role="radio" aria-checked="true" tabindex="0" data-setting-group="interfaceMaterial" data-setting-value="glass">Liquid Glass</button>
@@ -1020,64 +1039,29 @@
               </details>
             </div>
           </div>
-          <div class="settings-group">
-            <h3>Reading</h3>
-            <div class="settings-card">
-              <div class="settings-setting-row" data-setting-label="Header font" data-setting-search="header title typeface sans serif mono pixel font averia">
-                <div class="settings-setting-copy"><span id="settings-label-headerFont">Header font</span><small id="settings-help-headerFont">Used for note titles.</small></div>
-                <div class="settings-font-picker">
-                  <div class="settings-segment" id="settings-header-font" role="radiogroup" aria-labelledby="settings-label-headerFont" aria-describedby="settings-help-headerFont"></div>
-                  <div class="settings-segment note-font-variants" id="settings-header-font-variants" role="radiogroup" aria-label="Averia Serif Libre header variants" hidden></div>
-                </div>
-              </div>
-              <div class="settings-setting-row" data-setting-label="Body font" data-setting-search="body text typeface sans serif mono pixel font averia">
-                <div class="settings-setting-copy"><span id="settings-label-bodyFont">Body font</span><small id="settings-help-bodyFont">Used for note text.</small></div>
-                <div class="settings-font-picker">
-                  <div class="settings-segment" id="settings-body-font" role="radiogroup" aria-labelledby="settings-label-bodyFont" aria-describedby="settings-help-bodyFont"></div>
-                  <div class="settings-segment note-font-variants" id="settings-body-font-variants" role="radiogroup" aria-label="Averia Serif Libre body variants" hidden></div>
-                </div>
-              </div>
-              <div class="settings-setting-row" data-setting-label="Note text size" data-setting-search="font size text size smaller larger">
-                <div class="settings-setting-copy"><span id="settings-label-textSize">Note text size</span><small id="settings-help-textSize">Set the base size for note text.</small></div>
-                <div class="settings-segment" role="radiogroup" aria-labelledby="settings-label-textSize" aria-describedby="settings-help-textSize">
-                  <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="textSize" data-setting-value="xsmall" aria-label="Extra small">XS</button><button type="button" role="radio" aria-checked="true" tabindex="0" data-setting-group="textSize" data-setting-value="small" aria-label="Small">S</button><button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="textSize" data-setting-value="medium" aria-label="Medium">M</button><button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="textSize" data-setting-value="large" aria-label="Large">L</button><button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="textSize" data-setting-value="xlarge" aria-label="Extra large">XL</button>
-                </div>
-              </div>
-              <div class="settings-setting-row" data-setting-label="Margins" data-setting-search="margins page width line length condensed compact roomy spacious">
-                <div class="settings-setting-copy"><span id="settings-label-margins">Margins</span><small id="settings-help-margins">Set the width of your note.</small></div>
-                <div class="settings-segment settings-margin-segment" role="radiogroup" aria-labelledby="settings-label-margins" aria-describedby="settings-help-margins">
-                  <button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="margins" data-setting-value="condensed">Condensed</button><button type="button" role="radio" aria-checked="true" tabindex="0" data-setting-group="margins" data-setting-value="compact">Compact</button><button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="margins" data-setting-value="normal">Normal</button><button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="margins" data-setting-value="roomy">Roomy</button><button type="button" role="radio" aria-checked="false" tabindex="-1" data-setting-group="margins" data-setting-value="spacious">Spacious</button>
-                </div>
-              </div>
-            </div>
-          </div>
-          <div class="settings-group">
-            <h3>Preview</h3>
-            <div class="settings-card settings-note-preview" id="settings-note-preview" aria-label="Note appearance preview"><h2>Weekend notes</h2><p>Take the long way home. Stop at the bookshop and make time to read something new.</p></div>
-          </div>
         </section>
 
         <section id="settings-page-writing" class="settings-page" role="tabpanel" aria-labelledby="settings-tab-writing" data-settings-page="writing" hidden>
-          <header class="settings-page-heading"><h1>Writing</h1><p>Choose how Arbor helps while you write.</p></header>
+          <header class="settings-page-heading"><h1>Writing</h1></header>
           <div class="settings-group">
             <h3>Typing</h3>
             <div class="settings-card">
-              <label class="settings-setting-row settings-toggle-row" for="proofreading-autocorrect" data-setting-label="Auto-correct spelling" data-setting-search="autocorrect spelling correct typos as you type"><span class="settings-setting-copy"><strong id="proofreading-autocorrect-label">Auto-correct high-confidence spelling</strong><small id="proofreading-autocorrect-help">Fix likely typos and missing apostrophes in common contractions when you finish a word.</small></span><input id="proofreading-autocorrect" type="checkbox" aria-labelledby="proofreading-autocorrect-label" aria-describedby="proofreading-autocorrect-help" checked></label>
-              <label class="settings-setting-row settings-toggle-row" for="proofreading-sentence-capitalization" data-setting-label="Capitalization suggestions" data-setting-search="capitalize names first word sentence proper nouns i"><span class="settings-setting-copy"><strong id="proofreading-sentence-capitalization-label">Capitalize sentences and the word I</strong><small id="proofreading-sentence-capitalization-help">Automatically capitalize sentence starts and the pronoun I when you finish a word. Name suggestions use a local model (about 97 MB).</small></span><input id="proofreading-sentence-capitalization" type="checkbox" aria-labelledby="proofreading-sentence-capitalization-label" aria-describedby="proofreading-sentence-capitalization-help" checked></label>
-              <label class="settings-setting-row settings-toggle-row" for="proofreading-grammar-suggestions" data-setting-label="Grammar and phrasing suggestions" data-setting-search="grammar check grammar as i write suggestions clarity wording style"><span class="settings-setting-copy"><strong id="proofreading-grammar-suggestions-label">Check grammar as I write</strong><small id="proofreading-grammar-suggestions-help">Underlines update as you write. Dashed underlines suggest optional wording changes. Select a suggestion to apply it. The first check downloads about 137 MB onto this device from Arbor (about 21 MB for Harper and about 116 MB for a grammar model). If the writing model is not already on this device, that is about 97 MB more. The note stays in this browser and is not sent anywhere.</small></span><input id="proofreading-grammar-suggestions" type="checkbox" aria-labelledby="proofreading-grammar-suggestions-label" aria-describedby="proofreading-grammar-suggestions-help" checked></label>
+              <div class="settings-setting-row settings-toggle-row" data-setting-label="Auto-correct spelling" data-setting-search="autocorrect spelling check correct typos as you type"><span class="settings-setting-copy"><label for="proofreading-autocorrect"><strong id="proofreading-autocorrect-label">Auto-correct spelling</strong></label><small data-setting-help id="proofreading-autocorrect-help">Fix likely typos and missing apostrophes in common contractions when you finish a word.</small></span><input id="proofreading-autocorrect" type="checkbox" aria-labelledby="proofreading-autocorrect-label" aria-describedby="proofreading-autocorrect-help" checked></div>
+              <div class="settings-setting-row settings-toggle-row" data-setting-label="Capitalization suggestions" data-setting-search="capitalize names first word sentence proper nouns i"><span class="settings-setting-copy"><label for="proofreading-sentence-capitalization"><strong id="proofreading-sentence-capitalization-label">Capitalize sentences and the word I</strong></label><small data-setting-help id="proofreading-sentence-capitalization-help">Automatically capitalize sentence starts and the pronoun I when you finish a word. Name suggestions use a local model (about 97 MB).</small></span><input id="proofreading-sentence-capitalization" type="checkbox" aria-labelledby="proofreading-sentence-capitalization-label" aria-describedby="proofreading-sentence-capitalization-help" checked></div>
+              <div class="settings-setting-row settings-toggle-row" data-setting-label="Grammar and phrasing suggestions" data-setting-search="grammar check grammar as i write suggestions clarity wording style"><span class="settings-setting-copy"><label for="proofreading-grammar-suggestions"><strong id="proofreading-grammar-suggestions-label">Check grammar as I write</strong></label><small data-setting-help id="proofreading-grammar-suggestions-help">Underlines update as you write. Dashed underlines suggest optional wording changes. Select a suggestion to apply it. The first check downloads about 137 MB onto this device from Arbor (about 21 MB for Harper and about 116 MB for a grammar model). If the writing model is not already on this device, that is about 97 MB more. The note stays in this browser and is not sent anywhere.</small></span><input id="proofreading-grammar-suggestions" type="checkbox" aria-labelledby="proofreading-grammar-suggestions-label" aria-describedby="proofreading-grammar-suggestions-help" checked></div>
             </div>
           </div>
           <p class="settings-description" id="writing-preferences-sync-status" role="status">Sign in to sync writing preferences across your devices.</p>
           <div class="settings-group" data-setting-label="Markdown typing shortcuts" data-setting-search="markdown typing triggers lists bullets numbers headings quotes bold italic inline code strikethrough underline highlights checklist reset">
             <h3>Markdown typing shortcuts</h3>
-            <p class="settings-description">Choose what you type to format your notes. Shortcuts follow your Apple Account on devices that support them.</p>
+            <p class="settings-description" data-setting-help id="settings-markdown-help">Choose what you type to format your notes. Shortcuts follow your Apple Account on devices that support them.</p>
             <form class="settings-card" id="markdown-typing-form" hidden>
               <div class="settings-setting-row">
-                <div class="settings-setting-copy"><label for="markdown-typing-rule">Shortcut</label><small id="markdown-typing-availability"></small></div>
+                <div class="settings-setting-copy"><label for="markdown-typing-rule">Shortcut</label><small data-setting-help id="markdown-typing-availability"></small></div>
                 <select id="markdown-typing-rule" aria-describedby="markdown-typing-availability"></select>
               </div>
               <div class="settings-setting-row">
-                <div class="settings-setting-copy"><label for="markdown-typing-trigger">Typing trigger</label><small id="markdown-typing-hint"></small></div>
+                <div class="settings-setting-copy"><label for="markdown-typing-trigger">Typing trigger</label><small data-setting-help id="markdown-typing-hint"></small></div>
                 <input id="markdown-typing-trigger" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="markdown-typing-hint">
               </div>
               <label class="settings-setting-row settings-toggle-row" for="markdown-typing-enabled"><strong class="settings-setting-copy">Enable shortcut</strong><input id="markdown-typing-enabled" type="checkbox"></label>
@@ -1089,11 +1073,11 @@
             </form>
             <p class="settings-description settings-shortcut-note" id="markdown-typing-status" role="status">Typing shortcut settings are unavailable in this browser.</p>
           </div>
-          <div class="settings-group">
+          <div class="settings-group" id="settings-dictionary">
             <h3>Personal dictionary</h3>
             <div class="settings-card settings-dictionary-card" data-setting-label="Personal dictionary" data-setting-search="dictionary add words saved words ignore spelling across devices icloud">
-              <p class="settings-description">Arbor checks spelling on this device with its built-in English dictionary. Add names and specialized words below. Your additions sync through your private iCloud account.</p>
-              <div class="personal-dictionary-add-row"><input id="personal-dictionary-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="120" aria-label="Word to add to personal dictionary"><button id="personal-dictionary-add" type="button">Add</button></div>
+              <p class="settings-description" data-setting-help id="settings-dictionary-help">Arbor checks spelling on this device with its built-in English dictionary. Add names and specialized words below. Your additions sync through your private iCloud account.</p>
+              <div class="personal-dictionary-add-row"><input id="personal-dictionary-input" type="text" placeholder="Add a word" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="120" aria-label="Word to add to personal dictionary"><button id="personal-dictionary-add" type="button">Add</button></div>
               <p class="personal-dictionary-status" id="personal-dictionary-status" role="status" aria-live="polite">Sign in to sync your dictionary.</p>
               <ul class="personal-dictionary-entries" id="personal-dictionary-entries" aria-label="Personal dictionary words"></ul>
             </div>
@@ -1101,7 +1085,7 @@
           <div class="settings-group">
             <h3>Learned preferences</h3>
             <div class="settings-card settings-dictionary-card" data-setting-label="Learned proofreading preferences" data-setting-search="ignore proofreading learned muted suggestions reset">
-              <p class="settings-description">When you ignore a suggestion, Arbor remembers the marked text and a short excerpt on either side so it can recognize the occurrence. Ignored words and counts of accepted or dismissed suggestions by kind also stay in this browser, in IndexedDB (<code>arbor-web-proofreading-learning</code>). These preferences stay on this device. Reset clears them. Signing out deletes the database.</p>
+              <p class="settings-description" data-setting-help id="settings-learning-help">When you ignore a suggestion, Arbor remembers the marked text and a short excerpt on either side so it can recognize the occurrence. Ignored words and counts of accepted or dismissed suggestions by kind also stay in this browser, in IndexedDB (<code>arbor-web-proofreading-learning</code>). These preferences stay on this device. Reset clears them. Signing out deletes the database.</p>
               <ul class="personal-dictionary-entries" id="proofreading-learning-entries" aria-label="Learned proofreading preferences"></ul>
               <button id="proofreading-learning-reset" type="button">Reset learned preferences</button>
             </div>
@@ -1109,7 +1093,7 @@
         </section>
 
         <section id="settings-page-library" class="settings-page" role="tabpanel" aria-labelledby="settings-tab-library" data-settings-page="library" hidden>
-          <header class="settings-page-heading"><h1>Library</h1><p>Convert your legacy notes to Flagship in one step.</p></header>
+          <header class="settings-page-heading"><h1>Library</h1></header>
           <div class="settings-group">
             <h3>Convert legacy notes to Flagship</h3>
             <div class="settings-card flagship-migration-card" id="flagship-migration-controls">
@@ -1126,14 +1110,14 @@
         </section>
 
         <section id="settings-page-account" class="settings-page" role="tabpanel" aria-labelledby="settings-tab-account" data-settings-page="account" hidden>
-          <header class="settings-page-heading"><h1>Account</h1><p>Your Apple account and how Arbor handles this browser’s data.</p></header>
+          <header class="settings-page-heading"><h1>Account</h1></header>
           <div class="settings-group">
             <h3>Profile</h3>
             <div class="settings-card">
               <form id="settings-profile-name" class="settings-setting-row" data-setting-label="Name" data-setting-search="name profile display name">
                 <div class="settings-setting-copy">
                   <label for="settings-display-name">Name</label>
-                  <small id="settings-display-name-note">Saved privately in iCloud for greetings and future note versions. When you save a name here, its words are added to your personal dictionary.</small>
+                  <small data-setting-help id="settings-display-name-note">Saved privately in iCloud for greetings and future note versions. When you save a name here, its words are added to your personal dictionary.</small>
                   <small id="settings-display-name-status" role="status"></small>
                 </div>
                 <div class="settings-actions">
@@ -1144,7 +1128,6 @@
               <div class="settings-setting-row" id="settings-profile-photo" data-setting-label="Profile photo" data-setting-search="profile photo picture avatar upload">
                 <div class="settings-setting-copy">
                   <span>Profile photo</span>
-                  <small>Saved privately in iCloud.</small>
                   <small id="settings-profile-photo-status" role="status"></small>
                 </div>
                 <div class="settings-actions settings-profile-photo-actions">
@@ -1163,17 +1146,17 @@
             <div class="settings-card" id="recovered-edit-list"></div>
           </div>
           <div class="settings-group">
-            <h3>Plan</h3>
-            <div class="settings-card"><div class="settings-setting-row" data-setting-label="Billing" data-setting-search="billing plan upgrade subscription"><div class="settings-setting-copy"><span>Plan</span><small>Billing is not available in the web client yet.</small></div><span class="settings-plan">Free</span></div></div>
+            <h3>Subscription</h3>
+            <div class="settings-card"><div class="settings-setting-row" data-setting-label="Billing" data-setting-search="billing plan upgrade subscription"><div class="settings-setting-copy"><span>Current plan</span><small data-setting-help id="settings-billing-help">Billing is unavailable on the web.</small></div><span class="settings-plan">Free</span></div></div>
           </div>
           <div class="settings-group">
             <h3>Data &amp; privacy</h3>
-            <details class="settings-card settings-data-disclosure" data-setting-label="Data and privacy" data-setting-search="privacy data stored notes local browser icloud cloudkit sign out cache model encryption advanced data protection adp">
+            <details id="settings-privacy" class="settings-card settings-data-disclosure" data-setting-label="Data and privacy" data-setting-search="privacy data stored notes local browser icloud cloudkit sign out cache model encryption advanced data protection adp">
               <summary>How Arbor handles your data</summary>
               <p>Apple encrypts your notes in transit and on its servers. Most note text is stored in standard iCloud fields. Apple holds the keys and can read text in those fields. Arbor reads it on this device so you can view and edit your notes with Recall.</p>
               <p>Advanced Data Protection adds end-to-end encryption to eligible CloudKit fields. Arbor’s standard note fields keep their usual protection when you turn it on. Larger notes can be saved as files in iCloud. Arbor has not verified their end-to-end protection. You manage this setting in your Apple Account. <a href="https://support.apple.com/en-us/108756" target="_blank" rel="noopener noreferrer">Read Apple’s guide to Advanced Data Protection</a>.</p>
               <p>Arbor reads and writes notes, proofreading dictionary entries, and keyboard shortcut preferences in the Apple account you sign in with. Shortcut preferences contain Arbor command names and key combinations, not note content. The automatic-filing preference stays on this browser for the current Apple Account and does not sync. Signing out of this browser removes notes, metadata, dictionary entries, shortcut preferences, the automatic-filing preference, and Recall data cached here. The app shell and Arbor’s public Recall model stay on this device. They do not include your notes. Notes and dictionary entries stored in iCloud stay in iCloud.</p>
-              <p>The name in Settings stays in this browser. It is not written to iCloud. Each word of that name is added to the proofreading dictionary, and those dictionary entries sync with the Apple Account you sign in with. A note’s revision history on this browser keeps the name you were using when that revision was saved.</p>
+              <p>When signed in, the display name you save syncs through your private iCloud account. Its words are added to your synced dictionary. Earlier note versions keep the name used when they were saved.</p>
               <p>The text of your notes is downloaded to this browser and stored unencrypted. Attachments and audio load when needed. Signing out deletes that cache. It does not delete your iCloud notes. Unfinished Quick Captures and pending editor changes are stored unencrypted here until they save or you sign out. Note versions are also stored unencrypted in this browser and clear on sign-out. Arbor syncs note versions through an encrypted field in your private iCloud database when available. Clearing site data or running low on storage can erase an edit before it reaches iCloud. Safari can also clear a site's data after seven days of Safari use without interaction with the site.</p>
               <p>Ignoring a proofreading suggestion stores the marked text and a short excerpt on either side in this browser. Ignored words and counts of accepted or dismissed suggestions also stay on this device, in the IndexedDB database <code>arbor-web-proofreading-learning</code>. Signing out deletes the database.</p>
               <p>To connect to iCloud, this page loads Apple’s CloudKit JS library from <code>cdn.apple-cloudkit.com</code>. It runs in this page alongside the note editor. Apple serves and controls that library; Arbor does not host or pin its contents. Sign-in and ordinary note requests go directly from this browser to Apple’s CloudKit service. For attachment and snapshot uploads, Arbor’s Cloudflare relay forwards your current Apple session credential and the asset record identifiers to Apple for authorization. The relay keeps the signed upload destination for up to two minutes or until the upload uses it. Cloudflare processes up to 15 MiB of upload data in memory before forwarding it to Apple. The relay does not save the session credential or upload data, and request logging is disabled.</p>
@@ -1182,9 +1165,8 @@
         </section>
 
         <section id="settings-page-keyboard" class="settings-page" role="tabpanel" aria-labelledby="settings-tab-keyboard" data-settings-page="keyboard" hidden>
-          <header class="settings-page-heading"><h1>Keyboard &amp; Mouse</h1><p>Search and customize the shortcuts Arbor uses in this browser.</p></header>
-          <div class="settings-group" data-setting-label="Keyboard shortcuts" data-setting-search="keyboard customize Arbor command key binding">
-            <h3>Shortcuts</h3>
+          <header class="settings-page-heading"><h1>Shortcuts</h1></header>
+          <div class="settings-group" data-setting-label="Keyboard shortcuts" data-setting-search="keyboard mouse customize Arbor command key binding hotkey">
             <div class="settings-card settings-shortcut-list">
               <label class="sr-only" for="settings-shortcut-search">Search commands or keys</label>
               <input id="settings-shortcut-search" type="search" placeholder="Search commands or keys" autocomplete="off">
@@ -1192,7 +1174,6 @@
             </div>
             <p class="settings-description settings-shortcut-note" id="settings-shortcut-status" role="status">Sign in to sync shortcuts with your Apple Account.</p>
             <div class="settings-actions settings-shortcut-footer"><button id="shortcut-help-open" type="button" data-shortcut-tooltip data-tooltip-label="Keyboard shortcuts" data-tooltip-shortcut-id="help">Keyboard shortcut guide</button><button id="settings-shortcut-reset" type="button">Reset to defaults</button></div>
-            <p class="settings-description settings-shortcut-note">Only Arbor commands appear here. Browser and system shortcuts stay under their control.</p>
           </div>
         </section>
       </div>

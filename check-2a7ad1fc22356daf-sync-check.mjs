@@ -107,7 +107,20 @@ async function start() {
       ". Index present "+Boolean(payload)+", source match "+indexValid+
       ". Collaboration "+collaboration+", public view "+view+".");
   }
-  const inspect=async sample=>{
+  // The original phone note can be indexed by any signed-in client. For a
+  // directional test, read only the copy published by the phone verifier.
+  // This adapter exposes no write methods and cannot fall back to note-<id>.
+  const phoneOnly = {
+    async lookupRecords(names,zone,keys) {
+      if (zone.zoneName!=="ArborIntelligenceV1") return client.lookupRecords(names,zone,keys);
+      const original="note-"+phone.id, key="check-v1-phone-index-"+phone.id;
+      check(names.length===1 && names[0]===original);
+      const response=await client.lookupRecords([key],zone,keys);
+      check(response.records?.length===1 && response.records[0].recordName===key);
+      return {records:[{...response.records[0],recordName:original}]};
+    }
+  };
+  const inspect=async (sample,peer=false)=>{
     check(current());
     const {id,text}=sample, name="rich-note-"+id;
     const raw=encodeDocument({format:"arbor.rich-text",version:1,blocks:[{type:"paragraph",runs:[{text}]}]});
@@ -131,7 +144,7 @@ async function start() {
     const note={id:name,portable,complete:true,sourceRevision:row.revision,revision:row.revision,
       bodyFingerprint:row.bodyFingerprint,authoredTitle:"",title:"Untitled",shared:false,
       recordName:name,filingKind:"rich",filingEligible:true,body,sourceBlocks:blocks,filingText};
-    const sync=intelligenceSync({client,appleId,current,isCurrentSource:s=>current() &&
+    const sync=intelligenceSync({client:peer ? phoneOnly : client,appleId,current,isCurrentSource:s=>current() &&
       s.id===id && s.source===row.bodyFingerprint && s.revision===row.revision});
     const options={accountScope:"check-"+crypto.randomUUID(),verification:true,representation:"combined",portable:sync};
     const read=()=>prepareSemanticIndex([note],options);
@@ -142,7 +155,8 @@ async function start() {
     const entry=prepared.missing[0];
     check(current() && entry?.portableReceipt);
     const previous=entry.portableReceipt.prior;
-    if (!previous && sample===phone) return show("iPhone note received. Waiting for its portable index.");
+    if (!previous && sample===phone) return show(peer ? "Waiting for the iPhone-only index copy." :
+      "iPhone note received. Waiting for its portable index.");
     if (previous && (prepared.passages.length || !entry.previousViews))
       return show("The saved index did not match the current recipe or source. No model ran.");
     let message="";
@@ -178,7 +192,7 @@ async function start() {
     check(current() && same?.revision===row.revision && same.bodyFingerprint===row.bodyFingerprint && !same.shared && !same.archived);
     const verifiedTitle=title?.version===1 && title.noteID===id && title.bodyFingerprint===row.bodyFingerprint &&
       typeof title.title==="string" && title.title.trim();
-    show(message+(sample===web?"Web readback":"iPhone → Web")+
+    show(message+(peer?"iPhone-only copy → Web":sample===web?"Web readback":"iPhone → Web")+
       " verified. GTE rows "+restored.reusedVectors.length+", E5/static rows "+restored.previousViews.vectors.length+
       ". New document inputs 0. Passage ranges, topics and summary received. "+
       (verifiedTitle?"Title verified.":"Waiting for a matching title."));
@@ -189,7 +203,7 @@ async function start() {
     try {
       if (button.id==="headers") await phoneRecords();
       else if (button.id==="learning") await learningCheck(intelligenceStore({client,appleId,current}),current);
-      else await inspect(button.id==="send"?web:phone);
+      else await inspect(button.id==="send"?web:phone,button.id==="peer");
     }
     catch(error){
       const code=["ZONE_NOT_FOUND","ACCESS_DENIED","AUTHENTICATION_REQUIRED","THROTTLED","SERVER_RECORD_CHANGED","INVALID_ARGUMENTS"].includes(error.code)?error.code:"";

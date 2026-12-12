@@ -1,6 +1,12 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.83";
+export const WEB_VERSION = "0.1.84";
 export const releaseNotes = [
+  {
+    version: "0.1.84", date: "2026-12-11",
+    Improved: [
+      "Archive now sits below Recall. The bottom of the desktop sidebar shows only your profile, which opens Settings."
+    ],
+  },
   {
     version: "0.1.83", date: "2026-12-11",
     Fixed: [

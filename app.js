@@ -866,12 +866,10 @@
     if ($("note-workspace") && $("empty-state") && $("rich-editor")) selectNote(null);
   }
 
-  let stopStorageMeter;
   function resetSignedOutAccount() {
     cancelAppleDeparture();
     appleHandoff?.clearAttempt();
     resumePosition = reconnectPosition = lastEditorPosition = null;
-    stopStorageMeter?.();
     pendingSharedInvite = null;
     stopAppearanceSync();
     stopAutoFilingSync();
@@ -14237,73 +14235,6 @@
       const transport = state.arborCloudKitTransport;
       const isCurrent = () => accountSessionCurrent(session) && state.connectionUserID === userID &&
         state.arborCloudKitTransport === transport && Boolean(browserLibraryOwner());
-      stopStorageMeter?.();
-      void import("./storage-usage.mjs").then(({ accountStorage, renderStorage }) => {
-        if (!isCurrent()) return;
-        const client = scope => new window.ArborCloudKitWebServices.CloudKitEncryptedWebServices({
-          containerIdentifier: config.containerIdentifier, environment: config.environment, apiToken: config.apiToken,
-          databaseScope: scope,
-          authTokenStore: {
-            getToken: key => isCurrent() ? transport.authTokenStore.getToken(key) : null,
-            putToken: (...args) => { if (isCurrent()) transport.authTokenStore.putToken(...args); }
-          },
-          fetchImpl: (url, init) => transport.fetchForSession(url, init, isCurrent)
-        });
-        let allowWhileEditing = false;
-        const read = accountStorage(client("private"), client("shared"), userID,
-          () => isCurrent() && !document.hidden && !browserOffline() &&
-            (allowWhileEditing || !notePollBusy()) && cloudCooldown() === 0);
-        const meter = $("storage-meter");
-        // All current Web accounts use the Free plan.
-        const plan = "Free";
-        let busy = false, queued = false, timer, last = null;
-        const events = new AbortController();
-        function paint(fresh) {
-          if (!last) { renderStorage(meter, null, plan); return; }
-          renderStorage(meter, { notes: last.notes, attachments: last.attachments, total: last.total }, plan, { fresh });
-        }
-        async function refresh(reason, opened = false) {
-          if (!isCurrent() || events.signal.aborted || document.hidden || browserOffline()) return;
-          if (busy) { queued = queued || opened; return; }
-          // Opening the meter is an explicit read. Typing must not delay it.
-          // An iCloud wait still applies, and the shown total stays marked stale.
-          if (cloudCooldown() > 0 || (!opened && notePollBusy())) {
-            if (last) paint(false);
-            clearTimeout(timer);
-            timer = setTimeout(() => refresh(reason, opened), Math.max(1000, cloudCooldown() || 1000));
-            return;
-          }
-          busy = true;
-          allowWhileEditing = opened;
-          try {
-            const usage = await read();
-            if (isCurrent() && !events.signal.aborted) { last = usage; paint(true); }
-          } catch {
-            if (isCurrent()) last ? paint(false) : renderStorage(meter, null, plan);
-          } finally {
-            allowWhileEditing = false;
-            busy = false;
-            if (queued && !events.signal.aborted) { queued = false; void refresh("open", true); }
-          }
-        }
-        function invalidate(reason) {
-          if (last) paint(false);
-          clearTimeout(timer);
-          timer = setTimeout(() => refresh(reason), Math.max(700, cloudCooldown()));
-        }
-        window.addEventListener("arbor-storage-changed", event => {
-          const reason = event.detail?.reason;
-          if (reason === "attachment" || reason === "accounting") invalidate(reason);
-        }, { signal: events.signal });
-        const openStorage = () => { if (last) paint(false); void refresh("open", true); };
-        meter.addEventListener("focus", openStorage, { signal: events.signal });
-        meter.addEventListener("pointerdown", openStorage, { signal: events.signal });
-        stopStorageMeter = () => {
-          events.abort(); clearTimeout(timer); renderStorage(meter, null, plan);
-          stopStorageMeter = null;
-        };
-        void refresh("startup");
-      });
       Promise.all([prepareRichLibrary(), import("./private-rich-notes.mjs")]).then(async ([library, module]) => {
         if (!library?.current() || !isCurrent()) return;
         module.bindPrivateRichNotes({ config, transport, isCurrent, accountID: userID });

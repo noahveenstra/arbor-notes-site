@@ -480,6 +480,7 @@
   .sidebar-toggle-icon { width: 15.4px; height: 15.4px; margin: 0; }
   #all-notes-button,
   #search-nav-button,
+  #archive-notes-button,
   #arbors-beta-launch {
     height: 36px;
     min-height: 36px;
@@ -691,16 +692,13 @@
   }
   #note-list .note-row-folder .folder-glyph { width: 13px; height: 11px; flex: 0 0 13px; }
   .side-top .nav-row .search-nav-icon { width: 24px; height: 24px; }
-  .app-frame.is-sidebar-collapsed .side-top .nav-row:is(#all-notes-button, #search-nav-button, #arbors-beta-launch) {
+  .app-frame.is-sidebar-collapsed .side-top .nav-row:is(#all-notes-button, #search-nav-button, #archive-notes-button, #arbors-beta-launch) {
     gap: 0;
     padding-inline: 0;
   }
   #note-location { display: none; }
   #new-folder-button,
-  .list-heading-row .list-create-note-button,
-  #sidebar .sidebar-bottom > #archive-notes-button,
-  #sidebar .sidebar-bottom > #shortcut-help-sidebar-open,
-  #sidebar .sidebar-bottom > #storage-meter {
+  .list-heading-row .list-create-note-button {
     position: absolute;
     overflow: hidden;
     opacity: 0;
@@ -718,12 +716,9 @@
   @media (any-pointer: coarse) {
     #sidebar .sidebar-bottom { --account-control-size: calc(44px / var(--app-scale)); }
   }
-  #sidebar .sidebar-bottom > #archive-notes-button { right: 8px; bottom: 8px; width: 32px; height: 32px; margin: 0; padding: 0; }
-  #sidebar .sidebar-bottom > #shortcut-help-sidebar-open { right: 44px; bottom: 8px; width: 32px; height: 32px; margin: 0; padding: 0; }
-  #sidebar .sidebar-bottom > #storage-meter { right: 80px; bottom: 8px; width: 32px; height: 32px; margin: 0; }
+  #sidebar .sidebar-bottom > #shortcut-help-sidebar-open { display: none; }
   .folders-heading:is(:hover, :focus-within) #new-folder-button,
-  .list-heading-row:is(:hover, :focus-within) .list-create-note-button,
-  #sidebar .sidebar-bottom:is(:hover, :focus-within) > :is(#archive-notes-button, #shortcut-help-sidebar-open, #storage-meter) { opacity: 1; }
+  .list-heading-row:is(:hover, :focus-within) .list-create-note-button { opacity: 1; }
   .sidebar-arbor-mark {
     display: block;
     width: var(--footer-art-size);

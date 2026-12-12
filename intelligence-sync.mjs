@@ -114,7 +114,7 @@ export function intelligenceStore({client, appleId, current}) {
   return {lookup,save,verifySources,forget};
 }
 
-export function intelligenceSync({client,appleId,current,isCurrentSource,retry}) {
+export function intelligenceSync({client,appleId,current,isCurrentSource,retry,claimMissing=true}) {
   const store = intelligenceStore({client,appleId,current});
   const published = new Set(), running = new Set();
   const valid = s => current() && isCurrentSource(s);
@@ -172,7 +172,9 @@ export function intelligenceSync({client,appleId,current,isCurrentSource,retry})
       let prior=rows.get(name);
       let restored=decodeIntelligence(prior?.value,s,entry,entry.viewHashes);
       let claimed=false;
-      if (!restored || (entry.requireViews && !restored.views)) {
+      // A directional verification must report a missing result without
+      // trying to take a lease and synthesize that result on this device.
+      if (claimMissing && (!restored || (entry.requireViews && !restored.views))) {
         entry.waitForPeer=true;
         try {
           claimed=await claim(s,active);

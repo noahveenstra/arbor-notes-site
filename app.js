@@ -55,6 +55,10 @@
   let manualFolderOrders = new Map(), manualFolderOrderTags = new Map(), manualFolderOrderSyncSignature = "", manualFolderOrderRefreshPromise = null,
     manualFolderOrderWritePromise = Promise.resolve(), manualFolderOrderAccount = "", folderOrderDrag = null, noteRowDrag = null, noteDragPreviewElement = null;
   const config = window.ARBOR_CLOUDKIT_CONFIG || { demoMode: false };
+  // Cloudflare requires explicit entry, separate credentials and an unlocked
+  // workspace. Ordinary iCloud sessions never switch based on cached state.
+  const isolatedCloud = ["cloudflare","cloudflare-rehearsal"].includes(config.storageProvider);
+  let cloudWorkspace = null;
   const EDITOR_DIVIDER_MARKER = "────────────";
   const previewMode = new URLSearchParams(window.location.search).get("preview");
   const largeDemoMode = previewMode === "large";
@@ -62,6 +66,19 @@
   const metadataFixtureMode = previewMode === "metadata-test";
   const setupSample = window.arborSetupSample === true;
   const demoMode = setupSample || Boolean(config.demoMode) || previewMode === "sample" || largeDemoMode || metadataFixtureMode;
+
+  // The beta invitation may span an Apple redirect. Bind it to a verified owner
+  // before remembering it in the account settings (cleared on sign-out).
+  let cloudTransfer;
+  const transferHost = !isolatedCloud && !demoMode && window.top === window && location.origin === "https://notes.usearbor.app";
+  const transferInterestKey = "arbor.transfer-interest";
+  let transferInterest = transferHost && new URLSearchParams(location.search).get("cloud-transfer") === "1";
+  if (transferHost) {
+    try {
+      if (transferInterest) sessionStorage.setItem(transferInterestKey, "1");
+      else transferInterest = sessionStorage.getItem(transferInterestKey) === "1";
+    } catch (_) {}
+  }
 
   function clearNoteDragPreview() {
     if (noteDragPreviewElement) noteDragPreviewElement.remove();
@@ -881,6 +898,10 @@
   }
 
   function resetSignedOutAccount() {
+    cloudTransfer?.dispose();
+    cloudTransfer = null;
+    transferInterest = false;
+    try { sessionStorage.removeItem(transferInterestKey); } catch (_) {}
     dictation?.discardDictation();
     cancelAppleDeparture();
     appleHandoff?.clearAttempt();
@@ -1732,6 +1753,8 @@
   }
 
   function setConnection(text, connected) {
+    if (isolatedCloud) text = "Arbor Cloud · " + text.replaceAll("iCloud", "Arbor Cloud")
+      .replace("Using your Apple Account.", "Connected");
     const label = $("settings-connection-label");
     const line = $("settings-connection-line");
     const online = Boolean(connected);
@@ -1941,7 +1964,30 @@
     };
   }
 
+  let cloudCollaboration;
+  let cloudCollaborationReady;
+  async function collaborationForWorkspace() {
+    const workspace = cloudWorkspace;
+    if (!isolatedCloud || !workspace || workspace.database !== state.database) return;
+    const session = state.accountSession;
+    const current = () => cloudWorkspace === workspace && accountSessionCurrent(session) &&
+      state.database === workspace.database && !state.accountCacheSuspended;
+    cloudCollaborationReady ||= import("./cloud-transfer/editor.mjs").then(({ installCollaboration }) => {
+      if (!current()) return;
+      const grant = globalThis.arborPendingCloudShare;
+      delete globalThis.arborPendingCloudShare;
+      cloudCollaboration = installCollaboration({ session: workspace.session, database: workspace.database, current, grant });
+      return cloudCollaboration;
+    }).catch(() => {
+      cloudCollaborationReady = null;
+      if (current()) showToast("Shared notes are unavailable. Reload Arbor to try again.", true);
+    });
+    return cloudCollaborationReady;
+  }
+
   function resetSharedNote() {
+    cloudCollaboration?.dispose();
+    cloudCollaboration = cloudCollaborationReady = null;
     sharedInviteLoad += 1;
     launchingInvitation = false;
     ++sharedPageGeneration;
@@ -2109,7 +2155,9 @@
     button.hidden = !canShare;
     button.disabled = Boolean(sharePreparingRecord);
     button.textContent = sharingError ? "Try again" : "Sharing options";
-    const normalCopy = canShare ? "Invite people to view or edit, or publish a view-only link." :
+    if (isolatedCloud) button.setAttribute("aria-controls", "cloud-shared-note");
+    const normalCopy = canShare && isolatedCloud ? "Start or open a shared copy. This original stays private." :
+      canShare ? "Invite people to view or edit, or publish a view-only link." :
       (state.demo ? "Sign in to iCloud to share notes." : "Sharing is unavailable for this note.");
     const copy = (target && sharePreparingRecord === target.key) ? "Preparing sharing options…" : sharingError || normalCopy;
     if ($("about-sharing-copy").textContent !== copy) $("about-sharing-copy").textContent = copy;
@@ -2130,6 +2178,7 @@
   }
 
   async function loadAboutMembership(refresh = false) {
+    if (isolatedCloud) return;
     const account = sharedNoteSession();
     const target = activeShareNote();
     const noteId = target?.received ? "" : (target?.id || "");
@@ -2175,6 +2224,7 @@
   }
 
   async function refreshOwnedShares() {
+    if (isolatedCloud) return;
     const account = sharedNoteSession();
     if (!account || browserOffline() || Date.now() - ownerRefreshAt < 15_000) return;
     ownerRefreshAt = Date.now();
@@ -2258,6 +2308,25 @@
     }
     if (!account || !target || !id || target.received || sharePreparingRecord || (target.archived && !target.owned)) return;
     const current = () => sharedNoteSession()?.id === account.id && activeShareNote()?.id === id;
+    if (isolatedCloud) {
+      const collaboration = await collaborationForWorkspace();
+      if (!current()) return;
+      collaboration?.share(key, async () => {
+        if (!current()) throw new Error();
+        if (target.rich) {
+          const handle = activeRichNote;
+          if (canonicalNoteID(handle?.id) !== id || !persistRichInput()) throw new Error();
+          await handle.sync();
+          if (!current() || handle !== activeRichNote || handle.saving()) throw new Error();
+          return { id, rich: handle.currentBody() };
+        }
+        await flushSave();
+        await state.savePromise;
+        if (!current() || state.dirty || pendingEditFor(key) || draftFor(key) || state.pendingNewNoteRecords.has(key)) throw new Error();
+        return {id, ...editorDraftParts()};
+      });
+      return;
+    }
     sharingError = "";
     sharePreparingRecord = key;
     renderNoteOwnership();
@@ -2363,7 +2432,8 @@
     $("welcome-screen").hidden = true;
     $("setup-screen").hidden = true;
     frame.hidden = false;
-    showPendingSharedInvite();
+    if (isolatedCloud) void collaborationForWorkspace();
+    else showPendingSharedInvite();
     if (!launchingInvitation && sharedPage?.awaitingAccount && sharedNoteSession()) {
       if (sharedPage.rich) sharedPage.loading = openSharedPage(sharedPage.id);
       else {
@@ -2373,6 +2443,7 @@
     }
     void refreshOwnedShares();
     refreshAccountProfile(true);
+    void offerCloudTransfer();
   }
 
   function setWelcomeStatus(text, pending) {
@@ -2638,13 +2709,21 @@
       if (current()) void flushFilingCorrections().catch(()=>{});
     });
     const {placementMarkers} = await import("./filing-markers.mjs");
+    // Existing remote records use the original Apple owner in their hashed
+    // names. Keep those stable without sharing the iCloud browser cache.
+    const remoteOwner = cloudWorkspace?.sourceOwner || appleId;
+    const remoteScope = cloudWorkspace ? libraryCacheKey(remoteOwner) : accountId;
+    const storedMarkers = placementMarkers(client,remoteScope,remoteOwner,current);
+    const markers = cloudWorkspace ? { ...storedMarkers, async read(references) {
+      const saved = await storedMarkers.read(references);
+      return saved.map(marker => marker && { ...marker, accountId });
+    }} : storedMarkers;
+    const sharedPlacements = sharedNotePlacements(client, remoteScope, remoteOwner, current);
+    const manualOrders = manualNoteOrder(client, remoteScope, remoteOwner, current);
+    const manualFolders = manualFolderOrder(client, remoteScope, remoteOwner, current);
     const {filingHandoff} = await import("./filing-handoff.mjs");
-    const handoff = filingHandoff({client,owner:filingOwner,appleId,current});
+    const handoff = filingHandoff({client,owner:filingOwner,appleId:remoteOwner,current});
     const embeddings = new Map();
-    const markers = placementMarkers(client,accountId,appleId,current);
-    const sharedPlacements = sharedNotePlacements(client, accountId, appleId, current);
-    const manualOrders = manualNoteOrder(client, accountId, appleId, current);
-    const manualFolders = manualFolderOrder(client, accountId, appleId, current);
     let privateIds;
     const prefix = importReceiptPrefix + encodeURIComponent(accountId) + ".";
     const receipts = () => localFilingReceipts(localStorage, accountId, library.prefix);
@@ -2857,7 +2936,8 @@
       fetchImpl: (input, init) => transport.fetchForSession(input, init, current)
     });
     const context = { accountId, appleId, session, database, zoneID, transport, current,
-      store: module.notePins(client, accountId, appleId, current) };
+      store: module.notePins(client, cloudWorkspace ? libraryCacheKey(cloudWorkspace.sourceOwner) : accountId,
+        cloudWorkspace?.sourceOwner || appleId, current) };
     if (!current()) return null;
     notePinStoreContext = context;
     return context;
@@ -13706,6 +13786,7 @@
   }
 
   async function readTextAsset(asset) {
+    if (isolatedCloud) return new TextDecoder("utf-8", { fatal: true }).decode(await state.database.readAsset(asset));
     const url = asset && (asset.downloadURL || asset.url);
     if (!url) throw new Error("This note’s attachment could not be opened.");
     const response = await fetch(url);
@@ -14229,6 +14310,7 @@
       jitter: () => Math.floor(Math.random() * 15_000),
       async poll(canContinue) {
         try {
+          if (isolatedCloud) await cloudWorkspace.refresh();
           const metadataChanged = await refreshZoneRecords(session, canContinue);
           await reconcileCachedFolders(session, canContinue);
           if (!canContinue()) return metadataChanged;
@@ -14697,6 +14779,8 @@
     if (!identity) return;
     const userID = String(identity.userRecordName || "").trim();
     if (state.database && state.connectionUserID === userID && !state.accountCacheSuspended) return;
+    cloudTransfer?.dispose();
+    cloudTransfer = null;
     if (state.user && state.connectionUserID !== userID) {
       pendingSharedInvite = null;
       resetSharedNote();
@@ -14786,7 +14870,7 @@
       const transport = state.arborCloudKitTransport;
       const isCurrent = () => accountSessionCurrent(session) && state.connectionUserID === userID &&
         state.arborCloudKitTransport === transport && Boolean(browserLibraryOwner());
-      Promise.all([prepareRichLibrary(), import("./private-rich-notes.mjs")]).then(async ([library, module]) => {
+      const opened = Promise.all([prepareRichLibrary(), import("./private-rich-notes.mjs")]).then(async ([library, module]) => {
         if (!library?.current() || !isCurrent()) return;
         module.bindPrivateRichNotes({ config, transport, isCurrent, accountID: userID });
         const store = await module.openPrivateRichNotes();
@@ -14795,6 +14879,7 @@
         void discoverPrivateRichNotes();
         void library.retry();
       }).catch(error => { if (isCurrent()) showToast(readableError(error), true); });
+      if (isolatedCloud) await opened;
     }
     startAppearanceSync(session, userID).catch(() => {});
     startAutoFilingSync(session, userID);
@@ -19954,6 +20039,60 @@
     });
   }
 
+  function transferBlocker() {
+    if (browserOffline() || state.loadingRecords || state.loadRecordsErrorMessage || !state.nativeZoneExists) {
+      return "Wait for your iCloud library to finish syncing, then try again.";
+    }
+    const pending = "Finish syncing your edits and Quick Captures first. Check Account for recovered edits.";
+    if (state.dirty || state.saveFlightCount || state.pendingNewNoteRecords.size || state.pendingArchiveIDs.size ||
+        state.editQueue.length || hasStoredDrafts() || hasUnsavedCapture() || richInputProblem || richLibrary?.saving ||
+        state.noteSelectionBusy || arborsSavedSync?.hasPending()) return pending;
+    // Rich journals can remain after a successful save. Check their confirmed
+    // bases, including other tabs, without altering or clearing any local edit.
+    const owner = encodeURIComponent(browserLibraryOwner());
+    try {
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith("arbor.web.draft.capture.v1." + owner + ".")) return pending;
+        if (!key.startsWith("arbor.web.draft.rich-v1." + owner + ".")) continue;
+        const row = JSON.parse(localStorage.getItem(key));
+        if (row.sending || typeof row.base !== "string" || row.base !== row.draft) return pending;
+      }
+    } catch (_) { return "Arbor couldn’t check saved drafts in this browser. Retry when storage is available."; }
+    return "";
+  }
+
+  async function offerCloudTransfer() {
+    if (!transferHost || cloudTransfer || config.schemaMode !== "web" || state.nativeSchema) return;
+    const account = accountProfileSession();
+    if (!account || account.accountID !== state.user?.userRecordName) return;
+    const interested = state.accountSettings.cloudTransfer;
+    if (!transferInterest && interested?.owner !== account.accountID) return;
+    const current = () => isCurrentProfileAccount(account) && account.transport.hasToken() &&
+      account.accountID === state.user?.userRecordName;
+    const remember = verified => {
+      if (!current()) return;
+      state.accountSettings.cloudTransfer = { owner: account.accountID, verified };
+      persistAccountSettings();
+    };
+    const verified = interested?.owner === account.accountID && interested.verified === true;
+    if (transferInterest) {
+      remember(verified);
+      transferInterest = false;
+      try { sessionStorage.removeItem(transferInterestKey); } catch (_) {}
+    }
+    try {
+      const { installTransfer } = await import("./cloud-transfer/dialog.mjs");
+      if (!current() || cloudTransfer) return;
+      cloudTransfer = installTransfer({
+        current, verified, blocker: transferBlocker, verifiedCopy: () => remember(true),
+        client: accountProfileClient(account), ownerRecordName: account.accountID,
+        sourceName: () => accountDisplayName() || account.accountID,
+      });
+    } catch (_) {
+      if (current()) showToast("Library transfer is unavailable. Reload Arbor to try again.", true);
+    }
+  }
+
   function syncAccountNameControls() {
     const input = $("settings-display-name");
     const verifiedName = syncedAccountName();
@@ -20050,7 +20189,7 @@
       accountPhotoControls ||= bindAccountProfilePhoto(
         $("settings-profile-photo"),
         accountProfileSession,
-        (session, current) => createAccountProfilePhoto(accountProfileClient(session), current, session.accountID),
+        (session, current) => createAccountProfilePhoto(accountProfileClient(session), current, cloudWorkspace?.sourceOwner || session.accountID),
         showSidebarProfilePhoto
       );
       void accountPhotoControls.refresh(oncePerSession);
@@ -20062,6 +20201,7 @@
   }
 
   function flagshipMigrationAccountReady() {
+    if (isolatedCloud) return false;
     const settings = config.flagshipMigration;
     return Boolean(config.environment === "production" && config.schemaMode === "web" && !demoMode && !state.demo &&
       settings?.enabled === true && state.connectionUserID && state.user?.userRecordName === state.connectionUserID &&
@@ -23457,7 +23597,9 @@
     try {
       const cache = await loadAccountCache();
       const stored = cache.readStoredAccountRecordName(window.localStorage);
-      if (!stored) return false;
+      // A beta workspace must be unlocked explicitly and must never paint
+      // under the normal iCloud launch screen before Apple authentication.
+      if (!stored || stored.startsWith("cloudflare-")) return false;
       state.connectionUserID = stored;
       state.cacheKey = libraryCacheKey(stored);
       state.accountCacheSuspended = false;
@@ -23498,10 +23640,54 @@
     }
   }
 
+  async function startCloudWorkspace() {
+    if (config.apiToken !== "replica" || config.schemaMode !== "web" ||
+        config.environment !== "production" || window.CloudKit || pendingSharedInvite) {
+      throw new Error("Arbor Cloud requires an isolated configuration.");
+    }
+    const { unlockWorkspace } = await import("./cloud-transfer/workspace.mjs");
+    cloudWorkspace = await unlockWorkspace({
+      onChange() { if (state.database) requestNotePoll("notification"); },
+      onError() { setConnection("Check your connection and sign-in", false); }
+    });
+    const { database, userRecordName } = cloudWorkspace;
+    state.container = { privateCloudDatabase: database };
+    state.arborCloudKitTransport = database.transport;
+    const label = $("settings-connection-line").parentElement.querySelector("span");
+    if (label) label.textContent = "Arbor Cloud account";
+    const logout = document.createElement("button");
+    logout.textContent = "Sign out";
+    $("apple-sign-out-button").replaceChildren(logout);
+    logout.addEventListener("click", async () => {
+      if (state.dirty || state.saveFlightCount || state.pendingNewNoteRecords.size ||
+          state.editQueue.length || richLibrary?.saving || hasUnsavedCapture()) {
+        return showToast("Finish saving your changes before signing out.", true);
+      }
+      logout.disabled = true;
+      if (cloudCollaboration?.hasPending()) {
+        logout.disabled = false;
+        return showToast("Wait for shared edits to sync before signing out.", true);
+      }
+      const { clearSharedNoteOutbox } = await import("./cloud-transfer/collaboration.mjs");
+      const closing = cloudWorkspace.close();
+      resetSignedOutAccount();
+      await closing;
+      await clearSharedNoteOutbox(cloudWorkspace.session.uid);
+      const cache = await loadAccountCache();
+      await enqueueAccountPersistence(() => cache.clearAccountCaches(accountCacheEnvironment()));
+      window.location.reload();
+    });
+    // The Cloud workspace already has an authenticated library. Do not start
+    // the Apple onboarding wizard or offer iCloud imports in this session.
+    setFirstRunProgress(userRecordName,"1");
+    await connectUser({ userRecordName });
+  }
+
   async function finishStartup(cloudKitError) {
     if (state.startupFinished) return;
     state.startupFinished = true;
     if (state.paintPromise) await state.paintPromise;
+    if (isolatedCloud && !demoMode) return startCloudWorkspace();
     if (demoMode || (!cloudKitError && window.CloudKit)) {
       initializeCloudKit();
       return;
@@ -23517,7 +23703,7 @@
     } else initializeCloudKit();
   }
 
-  state.paintPromise = demoMode ? Promise.resolve(false) : paintCachedLibrary();
+  state.paintPromise = demoMode || isolatedCloud ? Promise.resolve(false) : paintCachedLibrary();
   window.arborWeb = {
     clearDrafts: clearDrafts,
     prepareForShellUpdate: prepareForShellUpdate,

@@ -1,0 +1,27 @@
+#cloud-library {
+  color: var(--label); background: var(--modal); border: 1px solid var(--separator);
+  box-shadow: 0 15px 65px #0002;
+  margin: auto; max-width: min(27rem, calc(100vw - 24px)); width: 100%;
+  border-radius: var(--radius-xl); padding: clamp(20px,4vw,32px);
+  max-height: calc(100dvh - 32px); overflow: auto;
+  font: 400 15px/1.45 var(--font-sans);
+}
+#cloud-library::backdrop { background: var(--system-background); }
+#cloud-library h2 { margin: 6px 0 14px; font: 600 22px/1.25 var(--font-sans); }
+#cloud-library p { margin: 0 0 14px; }
+#cloud-library small { display: block; color: var(--secondary-label); margin-bottom: 8px; }
+#cloud-library label { display:block; font-weight: 500; margin: 14px 0; }
+#cloud-library input, #cloud-library button {
+  font: inherit; color: inherit; width:100%; padding:11px 12px; box-sizing:border-box;
+  background: transparent; border:1px solid var(--separator); border-radius:var(--radius-sm);
+}
+#cloud-library input { font-size:16px; margin-top:6px; }
+#cloud-library button { margin-top:8px; cursor:pointer; font-weight:500; }
+#cloud-library button:disabled { opacity:.55; cursor:default; }
+#cloud-library button.primary { background:var(--label);color:var(--system-background); }
+#cloud-library a { display:block; margin-top:16px; text-align:center; color:var(--secondary-label); }
+#cloud-library [role="status"]:not(:empty) { margin:12px 0; }
+#cloud-library code { display:block; padding:12px; border-radius:8px; background:var(--tertiary-system-fill);
+  overflow-wrap:anywhere; user-select:all; -webkit-user-select:all; }
+#cloud-library :is(a,input,button):focus-visible { outline:2px solid var(--focus-ring); outline-offset:2px; }
+#cloud-library [hidden] { display:none; }

@@ -1,0 +1,11 @@
+:root { color-scheme: light dark; font: 16px/1.5 Geist, -apple-system, sans-serif; }
+body { margin:0; color:CanvasText; background:Canvas; }
+main { margin:clamp(28px,10vh,130px) auto; width:min(26rem,calc(100% - 48px)); }
+span,small { font-size:.9rem; opacity:.75; }
+h1 { font-size:1.65rem; letter-spacing:-.04em; margin:.5rem 0; }
+label,button { font-weight:550; }
+input,button { box-sizing:border-box; display:block; width:100%; padding:12px 15px; border-radius:12px; border:1px solid GrayText; font:inherit; }
+input { margin:.5rem 0; }
+button { color:Canvas; background:CanvasText; margin-top:1.6rem; cursor:pointer; }
+button:disabled { opacity:.6; cursor:default; }
+#status { font-size:.95rem; }

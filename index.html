@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.apple-cloudkit.com 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://*.icloud-content.com https://api.apple-cloudkit.com https://arbor-icloud-asset-relay.noahveenstra.workers.dev https://feedbackws.apple-cloudkit.com https://feedbackws.icloud.com https://feedbackws.icloud.com.cn; frame-src 'self' https://cdn.apple-cloudkit.com/applications/ck-share-ui/current/; worker-src 'self' blob:; media-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.apple-cloudkit.com 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://*.icloud-content.com https://api.apple-cloudkit.com https://arbor-icloud-asset-relay.noahveenstra.workers.dev https://arbor-beta-sync.noahveenstra.workers.dev wss://arbor-beta-sync.noahveenstra.workers.dev https://feedbackws.apple-cloudkit.com https://feedbackws.icloud.com https://feedbackws.icloud.com.cn; frame-src 'self' https://cdn.apple-cloudkit.com/applications/ck-share-ui/current/; worker-src 'self' blob:; media-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
   <meta id="theme-color-light" name="theme-color" content="#f4f4f4" media="(prefers-color-scheme: light)">
   <meta id="theme-color-dark" name="theme-color" content="#141414" media="(prefers-color-scheme: dark)">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -16,6 +16,7 @@
   <link rel="icon" href="./icons/favicon.ico" sizes="any">
   <link rel="icon" href="./icons/favicon-32.png" type="image/png" sizes="32x32">
   <link rel="icon" href="./icons/favicon-16.png" type="image/png" sizes="16x16">
+  <script src="./cloud-entry.js?v=1"></script>
   <script src="./theme-bootstrap.js?v=full-setup"></script>
   <script src="./rust-search.js?v=arb-125-integrity-20261126-a" defer></script>
   <style>
@@ -63,7 +64,7 @@
   <script src="./auto-filing-preference.js" data-required-global="ArborAutoFilingPreference" defer></script>
   <script src="./home-greeting.js?v=rail-polish-066" data-required-global="ArborHomeGreeting" defer></script>
   <script src="./capture-writing.js?v=arb-512" defer></script>
-  <script src="./app-bootstrap.js?v=filing-handoff" defer></script>
+  <script src="./app-bootstrap.js?v=cloud-beta-1" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>

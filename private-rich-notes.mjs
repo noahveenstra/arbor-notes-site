@@ -52,7 +52,11 @@ export async function openPrivateAttachmentOriginals(note, noteCurrent, inventor
   if (!current() || config.environment !== "production" || config.containerIdentifier !== containerIdentifier) {
     throw new Error("A private Arbor production session is required.");
   }
-  const client = new CloudKitEncryptedWebServices({
+  const replica = transport.replicaDatabase;
+  if ("replicaDatabase" in transport && (replica?.databaseScope !== "private" || typeof replica.readAsset !== "function")) {
+    throw new Error("An unlocked private replica is required.");
+  }
+  const client = replica ?? new CloudKitEncryptedWebServices({
     containerIdentifier: config.containerIdentifier, environment: "production", apiToken: config.apiToken, databaseScope: "private",
     authTokenStore: {
       getToken(container) { if (current()) return transport.authTokenStore.getToken(container); },

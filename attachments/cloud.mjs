@@ -26,6 +26,7 @@ export function attachmentAssetField(value) {
 export function privateOriginals(client, account, note, current, fetchOriginal = fetch) {
   if (!account || !uuid.test(note)) throw new Error("Invalid private attachment scope.");
   const check = () => { if (!current()) throw new Error("The attachment session changed."); };
+  const replica = typeof client.readAsset === "function";
   function nameFor(id) {
     if (!uuid.test(id)) throw new Error("Invalid attachment identity.");
     return "original-" + note + "-" + id;
@@ -41,7 +42,8 @@ export function privateOriginals(client, account, note, current, fetchOriginal =
         (zone && zone.zoneName !== attachmentZone.zoneName) || (owner && owner !== account && owner !== "_defaultOwner")) {
       throw new Error("The attachment belongs to a different note or account.");
     }
-    const data = JSON.parse(record.fields?.[metadataField]?.value || "null");
+    const metadata = record.fields?.[metadataField] ?? (replica && record.fields?.metadata);
+    const data = JSON.parse(metadata?.value || "null");
     const asset = record.fields?.asset?.value;
     if (data?.version !== 1 || data.note !== note || data.id !== id || typeof data.name !== "string" ||
         !Number.isSafeInteger(data.size) || data.size < 0 || !/^[a-f0-9]{64}$/u.test(data.digest) || asset?.size !== data.size) {
@@ -49,12 +51,23 @@ export function privateOriginals(client, account, note, current, fetchOriginal =
     }
     return { data, asset };
   }
+  async function verified(original, signal) {
+    check();
+    signal?.throwIfAborted();
+    if (!replica) return readVerifiedOriginal(original, signal, check, fetchOriginal);
+    const { data, asset } = original;
+    if (asset.sha256 !== data.digest) throw new Error("The original failed its integrity check.");
+    const bytes = await client.readAsset(asset);
+    signal?.throwIfAborted();
+    check();
+    return new File([bytes], data.name, { type: data.type });
+  }
   async function read(id, signal, expected) {
     const original = await lookup(id);
     if (expected && ["note","id","size","name","type","digest"].some(k => expected[k] !== original.data[k])) {
       throw Error("The attachment changed.");
     }
-    return readVerifiedOriginal(original, signal, check, fetchOriginal);
+    return verified(original, signal);
   }
   async function save(id, file, type, signal) {
     const name = nameFor(id);
@@ -66,13 +79,14 @@ export function privateOriginals(client, account, note, current, fetchOriginal =
     await client.ensureRecordZone(attachmentZone);
     try {
       const existing = await lookup(id);
-      if (matches(existing)) { await readVerifiedOriginal(existing, signal, check, fetchOriginal); return; }
+      if (matches(existing)) { await verified(existing, signal); return; }
       throw new Error("The original with this identity has different contents.");
     } catch (error) {
       if (!["UNKNOWN_ITEM", "RECORD_NOT_FOUND", "NOT_FOUND"].includes(error.code)) throw error;
     }
     check();
-    const asset = await uploadOriginal(client, attachmentZone, name, file, check);
+    signal?.throwIfAborted();
+    const asset = replica ? file : await uploadOriginal(client, attachmentZone, name, file, check);
     const record = { recordName: name, recordType, fields: { [metadataField]: attachmentMetadataField(data), asset: attachmentAssetField(asset) } };
     let failure;
     try {
@@ -89,7 +103,7 @@ export function privateOriginals(client, account, note, current, fetchOriginal =
     // A lost receipt may already have committed. Never overwrite an original.
     try {
       const confirmed = await lookup(id);
-      if (matches(confirmed)) { await readVerifiedOriginal(confirmed, signal, check, fetchOriginal); return; }
+      if (matches(confirmed)) { await verified(confirmed, signal); return; }
     }
     catch (error) { throw failure || error; }
     throw new Error("iCloud did not confirm this original.");
@@ -97,8 +111,9 @@ export function privateOriginals(client, account, note, current, fetchOriginal =
   // Each completed upload was downloaded and verified before its staging
   // entry was cleared. Pinning another version only requires its record.
   async function confirmAvailable(id) {
-    const { asset } = await lookup(id);
-    cloudKitAssetURL(asset.downloadURL);
+    const original = await lookup(id);
+    if (replica) await verified(original);
+    else cloudKitAssetURL(original.asset.downloadURL);
   }
   return { read, save, confirmAvailable };
 }

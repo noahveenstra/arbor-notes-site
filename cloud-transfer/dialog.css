@@ -1,0 +1,89 @@
+#cloud-transfer-prompt {
+  flex: none;
+  margin: 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--tertiary-system-fill);
+  color: var(--label);
+  padding: 11px 8px;
+  font: 500 .875rem var(--font-sans);
+  cursor: pointer;
+}
+.is-sidebar-collapsed #cloud-transfer-prompt { display: none; }
+#cloud-transfer {
+  color: var(--label);
+  background: var(--modal);
+  width: min(27rem, calc(100vw / var(--app-scale) - 24px));
+  max-height: calc(100dvh / var(--app-scale) - 32px);
+  border: 1px solid var(--opaque-separator);
+  border-radius: var(--radius-xl);
+  box-shadow: 0 20px 68px #0003;
+  padding: clamp(18px, 5vw, 28px);
+  font: 400 .9375rem/1.45 var(--font-sans);
+  overflow-wrap: anywhere;
+}
+#cloud-transfer::backdrop { background: var(--scrim); }
+#cloud-transfer h2 { font: 600 1.375rem/1.18 var(--font-sans); margin: 6px 0 14px; outline: 0; }
+#cloud-transfer p { margin: 0; }
+#cloud-transfer div { display: grid; gap: 12px; min-width: 0; }
+#cloud-transfer small { color: var(--secondary-label); font-size: .8125rem; }
+#cloud-transfer summary { cursor: pointer; font-weight: 500; }
+#cloud-transfer details p { font-size: .875rem; margin-top: 8px; }
+#cloud-transfer progress { width: 100%; }
+#cloud-transfer label { font-size: .875rem; font-weight: 500; }
+#cloud-transfer code {
+  user-select: all;
+  -webkit-user-select: all;
+  background: var(--tertiary-system-fill);
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  font-size: .9375rem;
+}
+#cloud-transfer button, #cloud-transfer input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: calc(44px / var(--app-scale));
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: inherit;
+  background: var(--tertiary-system-fill);
+  font: 500 .9375rem var(--font-sans);
+  cursor: pointer;
+}
+#cloud-transfer input { margin-top: 5px; font: 400 1rem var(--font-sans); background: transparent; border-color: var(--separator); cursor: text; }
+#cloud-transfer > button { margin: 8px 0 -8px; background: transparent; }
+#cloud-transfer button:not(.primary):hover, #cloud-transfer-prompt:hover { background: var(--system-fill); }
+#cloud-transfer .primary { color: var(--system-background); background: var(--label); }
+#cloud-transfer .primary:hover { opacity: .85; }
+#cloud-transfer [role="status"]:not(:empty) { margin-top: 12px; font-size: .875rem; font-weight: 500; }
+#cloud-transfer :is(summary, button, input):focus-visible, #cloud-transfer-prompt:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+#cloud-transfer:has(article) { width: min(42rem, calc(100vw / var(--app-scale) - 24px)); }
+#cloud-transfer select {
+  width: 100%;
+  min-width: 0;
+  color: var(--label);
+  background: var(--system-background);
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-sm);
+  font: inherit;
+}
+#cloud-transfer option { padding: 6px 8px; text-overflow: ellipsis; }
+#cloud-transfer article { display: grid; gap: 6px; min-width: 0; }
+#cloud-transfer pre {
+  max-height: 30dvh;
+  overflow: auto;
+  margin: 4px 0;
+  padding: 12px;
+  color: inherit;
+  background: var(--tertiary-system-fill);
+  border-radius: var(--radius-sm);
+  white-space: pre-wrap;
+  user-select: text;
+  -webkit-user-select: text;
+  font: 400 1rem/1.5 var(--font-sans);
+}

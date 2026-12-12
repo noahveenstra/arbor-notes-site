@@ -1,6 +1,13 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.2.19";
+export const WEB_VERSION = "0.2.20";
 export const releaseNotes = [
+  {
+    version: "0.2.20", date: "2026-12-12",
+    New: [
+      "Invited testers can open a separate Arbor Cloud library with a passkey and recovery key. Existing iCloud libraries stay in place.",
+      "In Arbor Cloud, start a shared note or share a supported text copy. Invite someone to view or edit together in real time."
+    ],
+  },
   {
     version: "0.2.19", date: "2026-12-12",
     Improved: [

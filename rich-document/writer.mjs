@@ -2656,7 +2656,11 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
   function checkSession() {
     if (!isCurrent()) throw new Error("The Apple Account changed during the note operation.");
   }
-  const client = new CloudKitEncryptedWebServices({
+  const replica = transport.replicaDatabase;
+  if ("replicaDatabase" in transport && (replica?.databaseScope !== "private" || typeof replica.readAsset !== "function")) {
+    throw new TypeError("An unlocked private replica is required.");
+  }
+  const client = replica ?? new CloudKitEncryptedWebServices({
     containerIdentifier,
     environment: "production",
     apiToken: config.apiToken,
@@ -2698,11 +2702,15 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
     if (fields.bodyStorageRaw?.value === "rich-v1-inline" && typeof fields.body?.value === "string") {
       body = utf82.encode(fields.body.value);
     } else if (fields.bodyStorageRaw?.value === "rich-v1-asset") {
-      const url = cloudKitAssetURL(fields.bodyAsset?.value?.downloadURL);
       checkSession();
-      const response = await fetchAsset(url, { cache: "no-store", credentials: "omit", redirect: "error" });
-      if (!response.ok) throw new Error("The rich note asset could not be read.");
-      body = new Uint8Array(await response.arrayBuffer());
+      if (replica) {
+        body = await replica.readAsset(fields.bodyAsset?.value);
+      } else {
+        const url = cloudKitAssetURL(fields.bodyAsset?.value?.downloadURL);
+        const response = await fetchAsset(url, { cache: "no-store", credentials: "omit", redirect: "error" });
+        if (!response.ok) throw new Error("The rich note asset could not be read.");
+        body = new Uint8Array(await response.arrayBuffer());
+      }
       if (body.length !== fields.bodyAsset.value.size) throw new Error("The rich note asset is incomplete.");
     } else {
       throw new InvalidRichRecord("iCloud returned an unsupported rich note encoding.");
@@ -2986,13 +2994,17 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
       if (opened) fields.bodyAsset = { value: null };
     } else {
       checkSession();
-      const result = await client.requestAssetUploads([{ recordName: name, recordType: type2, fieldName: "bodyAsset" }], richDocumentZone);
-      const token = result?.tokens?.[0];
-      if (token?.recordName !== name || token.fieldName !== "bodyAsset") throw new Error("Unexpected rich note upload token.");
-      checkSession();
-      const uploaded = await client.uploadAssetData(cloudKitAssetURL(token.url).href, new Blob([body]));
       fields.bodyStorageRaw = field("STRING", "rich-v1-asset");
-      fields.bodyAsset = attachmentAssetField(attachmentAssetValue(uploaded, body.length));
+      if (replica) {
+        fields.bodyAsset = attachmentAssetField(new Blob([body]));
+      } else {
+        const result = await client.requestAssetUploads([{ recordName: name, recordType: type2, fieldName: "bodyAsset" }], richDocumentZone);
+        const token = result?.tokens?.[0];
+        if (token?.recordName !== name || token.fieldName !== "bodyAsset") throw new Error("Unexpected rich note upload token.");
+        checkSession();
+        const uploaded = await client.uploadAssetData(cloudKitAssetURL(token.url).href, new Blob([body]));
+        fields.bodyAsset = attachmentAssetField(attachmentAssetValue(uploaded, body.length));
+      }
       if (opened) fields.body = { value: null };
     }
     checkSession();

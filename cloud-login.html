@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src https://arbor-beta-sync.noahveenstra.workers.dev; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>Sign in to Arbor Cloud</title>
+  <link rel="stylesheet" href="./fonts.css">
+  <link rel="stylesheet" href="./cloud-transfer/device.css">
+  <script type="module" src="./cloud-transfer/device.mjs"></script>
+</head>
+<body>
+  <main>
+    <span>Arbor Cloud · iPhone</span>
+    <h1>Sign in on this iPhone</h1>
+    <p>Continue only if you just started a transfer from the Arbor app on this phone. Your recovery key belongs in the app.</p>
+    <label for="invite">Enrollment code for a new account</label>
+    <input id="invite" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" disabled>
+    <small>Already have an Arbor Cloud passkey? Leave this blank.</small>
+    <button id="continue" disabled>Use my passkey</button>
+    <p id="status" role="status">Open this page from Arbor on your iPhone.</p>
+  </main>
+</body>
+</html>

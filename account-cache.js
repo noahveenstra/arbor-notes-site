@@ -136,10 +136,10 @@ function tryCaptureLock(locks, key) {
   });
 }
 
-export async function claimCapture(storage, locks, accountKey, newID) {
+export async function claimCapture(storage, locks, accountKey, newID, { recover = true } = {}) {
   if (!locks || !accountKey) return null;
   const prefix = "arbor.web.draft.capture.v1." + encodeURIComponent(accountKey) + ".";
-  const candidates = storageKeys(storage).filter(key => key.startsWith(prefix));
+  const candidates = recover ? storageKeys(storage).filter(key => key.startsWith(prefix)) : [];
   const freshKey = prefix + newID;
   for (const key of [...candidates, freshKey]) {
     const release = await tryCaptureLock(locks, key);

@@ -1,6 +1,15 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.79";
+export const WEB_VERSION = "0.1.80";
 export const releaseNotes = [
+  {
+    version: "0.1.80", date: "2026-12-11",
+    Improved: [
+      "In Quick Capture, type / and a folder name. Press Enter or Tab, or click a folder, to choose it without adding the command to your note. Press Escape or type a space right after / to keep it as text."
+    ],
+    Fixed: [
+      "Quick Capture checks a conflicting save again before asking you to retry. If the saved note differs, you can keep both with Save as new note."
+    ],
+  },
   {
     version: "0.1.79", date: "2026-12-11",
     Improved: [

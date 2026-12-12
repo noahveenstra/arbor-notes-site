@@ -206,6 +206,32 @@
   font: 500 15px/1.4 var(--font-sans);
 }
 #capture-status:empty { display: none; }
+.capture-save-new {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--label);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+#capture-suggestions {
+  top: calc(100% + 8px);
+  left: 0;
+  width: min(360px, 100%);
+  max-height: min(272px, (100dvh - var(--capture-top) - 20px) / var(--app-scale) - 100%);
+  overscroll-behavior: contain;
+}
+#capture-suggestions .capture-folder-option { padding-inline: 12px; }
+#capture-suggestions [aria-selected="true"] { background: var(--surface-control); }
+#capture-suggestions .capture-match-parent { color: var(--capture-muted); font-size: .88em; margin-left: auto; }
+#capture-suggestions [aria-selected="true"]::after {
+  content: "↵";
+  margin-left: auto;
+  color: var(--capture-muted);
+}
+#capture-suggestions [aria-selected="true"]:has(.capture-match-parent)::after { margin-left: 0; }
 
 #empty-new-note-button {
   min-width: 162px;

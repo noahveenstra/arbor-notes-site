@@ -421,6 +421,7 @@
   if (window.ArborShortcuts) state.shortcutBindings = window.ArborShortcuts.resolveShortcutBindings(state.shortcutOperations);
   let captureResizeAnimation = null;
   let captureDraft = null;
+  let captureCommand = null;
   const desktopWorkspace = window.matchMedia("(min-width: 900px)");
   const reducedWorkspaceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   let noteTransition;
@@ -510,7 +511,7 @@
     if (!accountCacheModulePromise) {
       const script = document.querySelector("script[src*='app.js']");
       const base = script && script.src ? script.src : window.location.href;
-      accountCacheModulePromise = import(new URL("./account-cache.js?v=arb-304-note-history", base).href);
+      accountCacheModulePromise = import(new URL("./account-cache.js?v=arb-504-capture", base).href);
     }
     return accountCacheModulePromise;
   }
@@ -8250,6 +8251,153 @@
     return path ? path.split("/").pop() : "All Notes";
   }
 
+  // Only a freshly typed slash at a word boundary starts a command. Escape
+  // leaves the literal text in place, so later edits must not reopen it.
+  function dismissCaptureCommand() {
+    if (!captureCommand) return;
+    captureCommand = null;
+    const list = $("capture-suggestions");
+    list.hidden = true;
+    list.replaceChildren();
+    $("capture-input").removeAttribute("aria-activedescendant");
+  }
+
+  function highlightCaptureFolder(index) {
+    const list = $("capture-suggestions");
+    const items = list.children;
+    if (!items.length) return;
+    const at = (index + items.length) % items.length;
+    items[captureCommand.index]?.setAttribute("aria-selected", "false");
+    captureCommand.index = at;
+    const item = items[at];
+    item.setAttribute("aria-selected", "true");
+    $("capture-input").setAttribute("aria-activedescendant", item.id);
+    item.scrollIntoView({ block: "nearest" });
+  }
+
+  function selectCaptureFolder(path, command = null) {
+    const draft = captureDraft;
+    const input = $("capture-input");
+    if (!draft || draft.busy) return;
+    if (path && !state.folders.some(folder => folder.path === path)) {
+      $("capture-status").textContent = "That folder is no longer available. Choose another folder.";
+      return;
+    }
+    if (command) {
+      if (captureCommand !== command || input.value !== command.value) return;
+      let { start, end } = command;
+      // Remove a single separator owned by the command. Leave surrounding
+      // paragraphs, tabs and all other authored whitespace untouched.
+      if (input.value[start - 1] === " " && (end === input.value.length || input.value[end] === " ")) start--;
+      else if ((!start || input.value[start - 1] === "\n") && input.value[end] === " ") end++;
+      input.setRangeText("", start, end, "end");
+    }
+    draft.folder = path;
+    draft.retryOnReconnect = false;
+    dismissCaptureCommand();
+    closeCaptureFolderMenu();
+    syncCaptureComposer();
+    if (command) resizeCaptureInput();
+    if (draft.claim && !persistCapture(draft) && captureDraft === draft) {
+      $("capture-status").textContent = "Browser storage is unavailable. Keep this tab open to preserve your text.";
+    }
+    if (captureDraft !== draft) return;
+    if (command) input.focus({ preventScroll: true });
+    else focusCaptureInput();
+  }
+
+  function updateCaptureCommand(event) {
+    const input = $("capture-input");
+    const value = input.value;
+    const end = input.selectionStart;
+    if (input.readOnly || event.isComposing || end !== input.selectionEnd ||
+        /insertFromPaste|insertFromDrop|historyUndo|historyRedo/.test(event.inputType)) {
+      dismissCaptureCommand();
+      return;
+    }
+    let command = captureCommand;
+    if (command && (end <= command.start || value.slice(0, command.start + 1) !== command.value.slice(0, command.start + 1) ||
+        value.slice(end) !== command.value.slice(command.end))) {
+      dismissCaptureCommand();
+      command = null;
+    }
+    if (!command) {
+      if (event.inputType !== "insertText" || !event.data?.includes("/")) return;
+      const start = value.lastIndexOf("/", end - 1);
+      if (start < end - event.data.length || (start && !/\s/u.test(value[start - 1])) ||
+          (end < value.length && !/\s/u.test(value[end]))) return;
+      command = { start, paths: orderedFoldersForTree().map(folder => folder.path) };
+      captureCommand = command;
+    }
+    const query = value.slice(command.start + 1, end);
+    if (/^\s|[\n\r/]/u.test(query)) { dismissCaptureCommand(); return; }
+    const key = query.toLocaleLowerCase();
+    const matches = [];
+    for (const path of command.paths) {
+      const title = captureFolderLabel(path).toLocaleLowerCase();
+      if (title.includes(key)) matches.push({ path, rank: title === key ? 0 : title.startsWith(key) ? 1 : 2 });
+    }
+    matches.sort((a, b) => a.rank - b.rank);
+    Object.assign(command, { value, end, index: 0, matches });
+    const list = $("capture-suggestions");
+    list.replaceChildren();
+    input.removeAttribute("aria-activedescendant");
+    list.hidden = !matches.length;
+    if (!matches.length) return;
+    closeCaptureFolderMenu();
+    matches.forEach(({ path }, index) => {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.tabIndex = -1;
+      item.id = "capture-match-" + index;
+      item.className = "capture-folder-option";
+      item.setAttribute("role", "option");
+      item.setAttribute("aria-selected", "false");
+      item.title = path;
+      const label = document.createElement("span");
+      label.textContent = captureFolderLabel(path);
+      item.append(folderIcon(), label);
+      if (path.includes("/")) {
+        const parent = document.createElement("span");
+        parent.className = "capture-match-parent";
+        parent.textContent = path.slice(0, path.lastIndexOf("/")).replaceAll("/", " › ");
+        item.appendChild(parent);
+      }
+      item.addEventListener("mousedown", e => e.preventDefault());
+      item.addEventListener("click", () => selectCaptureFolder(path, command));
+      list.appendChild(item);
+    });
+    highlightCaptureFolder(0);
+  }
+
+  function handleCaptureCommandKey(event) {
+    const command = captureCommand;
+    if (!command || event.isComposing) return false;
+    const input = $("capture-input");
+    const { key } = event;
+    if (key === "Escape") {
+      dismissCaptureCommand();
+    } else if (event.altKey || event.ctrlKey || event.metaKey || (event.shiftKey && key.length > 1 && key !== "Shift") ||
+        input.selectionStart !== command.end || input.selectionEnd !== command.end) {
+      dismissCaptureCommand();
+      return false;
+    } else if (!command.matches.length) {
+      if (key !== "Backspace" && key !== "Delete") dismissCaptureCommand();
+      return false;
+    } else if (key === "ArrowUp" || key === "ArrowDown") {
+      highlightCaptureFolder(command.index + (key === "ArrowUp" ? -1 : 1));
+    } else if (key === "Enter" || key === "Tab") {
+      selectCaptureFolder(command.matches[command.index].path, command);
+    } else {
+      if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(key)) dismissCaptureCommand();
+      return false;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+  }
+
+
   function syncCaptureComposer() {
     const label = $("capture-folder-label");
     if (label) label.textContent = captureFolderLabel(captureDraft?.folder || "");
@@ -8305,13 +8453,7 @@
       button.addEventListener("click", function (event) {
         event.preventDefault();
         event.stopPropagation();
-        if (captureDraft) {
-          captureDraft.folder = path;
-          persistCapture(captureDraft);
-        }
-        closeCaptureFolderMenu();
-        syncCaptureComposer();
-        focusCaptureInput();
+        selectCaptureFolder(path);
       });
       menu.appendChild(button);
       return button;
@@ -8331,6 +8473,7 @@
   }
 
   function openCaptureFolderMenu() {
+    dismissCaptureCommand();
     const menu = $("capture-folder-menu");
     const trigger = $("capture-folder-trigger");
     if (!menu || !trigger) return;
@@ -8386,6 +8529,7 @@
   }
 
   function clearCapture() {
+    dismissCaptureCommand();
     if (captureDraft?.claim) {
       try { localStorage.removeItem(captureDraft.claim.key); } catch (_) {}
       captureDraft.claim.release();
@@ -8399,6 +8543,7 @@
   }
 
   function closeCapture() {
+    dismissCaptureCommand();
     const { invoker, desktop } = captureDraft || {};
     closeCaptureFolderMenu();
     $("capture-dialog").close();
@@ -8412,7 +8557,69 @@
     return Boolean(captureDraft && $("capture-input").value.trim());
   }
 
+  async function saveCaptureAsNew(draft) {
+    if (captureDraft !== draft || draft.busy || !$("capture-input").value.trim()) return;
+    const id = crypto.randomUUID().toUpperCase();
+    const oldClaim = draft.claim;
+    let claim = null;
+    if (oldClaim) {
+      try {
+        const cache = await loadAccountCache();
+        claim = await cache.claimCapture(localStorage, navigator.locks, draft.owner, id, { recover: false });
+      } catch (_) { /* Keep the existing draft if a new lock is unavailable. */ }
+      if (captureDraft !== draft || draft.busy || draft.claim !== oldClaim || browserLibraryOwner() !== draft.owner ||
+          !$("capture-dialog").open || !$("capture-input").value.trim()) {
+        claim?.release();
+        return;
+      }
+      if (!claim) {
+        $("capture-status").textContent = "Arbor couldn’t prepare a new draft. Keep this tab open and try again.";
+        return;
+      }
+    }
+    // Save the new identity before retiring the old claim. A lost response
+    // must retry this same create, even after the browser restarts.
+    const replacement = { ...draft, id, claim, submitted: false, retryOnReconnect: false };
+    if (claim && !persistCapture(replacement)) {
+      claim.release();
+      if (captureDraft === draft) $("capture-status").textContent = "Arbor couldn’t store the new draft. Keep this tab open and try again.";
+      return;
+    }
+    captureDraft = replacement;
+    if (oldClaim) {
+      try { localStorage.removeItem(oldClaim.key); } catch (_) {}
+      oldClaim.release();
+    }
+    await commitCapture();
+  }
+
+  function reportCaptureError(draft, error) {
+    const conflict = isCloudKitRecordConflict(error);
+    const different = error?.captureMismatch || (conflict && error?.current?.id === draft.id.toLowerCase());
+    if (conflict || different) draft.retryOnReconnect = false;
+    const retained = persistCapture(draft);
+    if (captureDraft !== draft) return;
+    const status = $("capture-status");
+    if (conflict || different) {
+      status.textContent = different
+        ? "The saved note differs from this capture. Arbor left it unchanged."
+        : "iCloud couldn’t confirm this capture. Press Enter to check again.";
+    } else {
+      status.textContent = readableError(error);
+    }
+    status.append(retained ? " Your capture is saved unencrypted in this browser." : " Keep this tab open to preserve your text.");
+    if (different) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "capture-save-new";
+      button.textContent = "Save as new note";
+      button.addEventListener("click", () => saveCaptureAsNew(draft));
+      status.append(" ", button);
+    }
+  }
+
   async function commitCapture() {
+    dismissCaptureCommand();
     const draft = captureDraft;
     const input = $("capture-input");
     if (!draft || draft.busy || !input.value.trim()) return;
@@ -8432,11 +8639,7 @@
         : await createNote(input.value, true, undefined, { draft });
       if (saved && draft.desktop) showToast("Note saved");
     } catch (error) {
-      if (draft === captureDraft) {
-        const retained = persistCapture(draft);
-        if (draft === captureDraft) $("capture-status").textContent = readableError(error) +
-          (retained ? " Your capture is saved unencrypted in this browser." : " Keep this tab open to preserve your text.");
-      }
+      if (draft === captureDraft) reportCaptureError(draft, error);
     } finally {
       if (draft === captureDraft) {
         draft.busy = false;
@@ -8472,10 +8675,19 @@
     }
     draft.submitted = true;
     if (draft.claim && !persistCapture(draft)) throw new Error("Arbor couldn’t store the capture for a safe retry.");
-    const saved = await store.create(id, bytes, folder);
+    let saved;
+    try {
+      saved = await store.create(id, bytes, folder);
+    } catch (error) {
+      if (!current()) return false;
+      // A create conflict can arrive before iCloud exposes the committed
+      // record. create() checks that ID and the exact bytes before writing.
+      if (!isCloudKitRecordConflict(error) || error.current || cloudRetryDelay(error) !== null) throw error;
+      saved = await store.create(id, bytes, folder);
+    }
     if (!current()) return false;
     if (saved.shared || saved.archived || saved.folder !== folder) {
-      throw new Error("iCloud returned a different destination for this capture. Check the library before retrying.");
+      throw Object.assign(new Error("iCloud returned a different destination for this capture."), { captureMismatch: true });
     }
     const name = "rich-note-" + id;
     clearCapture();
@@ -16714,7 +16926,7 @@
     const current = response?.records?.find(item => item.recordName === record.recordName);
     if (!current) throw new Error("Arbor couldn’t confirm whether this note was saved. Retry when connected.");
     if (!matchesSubmittedCapture(current, record, draft)) {
-      throw new Error("The saved note differs from this capture. Copy your text before closing it and check the note in your library.");
+      throw Object.assign(new Error("The saved note differs from this capture."), { captureMismatch: true });
     }
     return current;
   }
@@ -16827,10 +17039,15 @@
             // Persist the identity and ambiguous-write flag before the request can leave this tab.
             if (draft.claim && !persistCapture(draft)) throw new Error("Arbor couldn’t store the capture for a safe retry.");
           }
-          const response = assertResponse(await saveToDatabase(record));
+          try {
+            const response = assertResponse(await saveToDatabase(record));
+            saved = response?.records?.find(item => item.recordName === record.recordName);
+          } catch (error) {
+            if (!draft || !isCloudKitRecordConflict(error) || cloudRetryDelay(error) !== null) throw error;
+            // Legacy recovered drafts use the same identity verification below.
+          }
           if (!accountSessionCurrent(session) || (draft && captureDraft !== draft)) return false;
           if (draft?.owner && browserLibraryOwner() !== draft.owner) { clearCapture(); return false; }
-          saved = response?.records?.find(item => item.recordName === record.recordName);
           if (draft && !matchesSubmittedCapture(saved, record, draft)) {
             saved = await findSubmittedCapture(record, draft, session);
             if (!accountSessionCurrent(session) || captureDraft !== draft) return false;
@@ -20839,7 +21056,8 @@
     if ($("shortcut-help").open) { closeShortcutHelp(); return true; }
     if (!$("settings-modal").hidden) { closeSettings(); return true; }
     if ($("capture-dialog").open) {
-      if ($("capture-folder-menu").hidden) closeCapture();
+      if (captureCommand) dismissCaptureCommand();
+      else if ($("capture-folder-menu").hidden) closeCapture();
       else {
         closeCaptureFolderMenu();
         focusCaptureInput();
@@ -21834,7 +22052,14 @@
       state.semanticCurrentRequest = null;
       rerenderActiveSearch();
     });
-    $("capture-form").addEventListener("submit", function (event) { event.preventDefault(); commitCapture(); });
+    $("capture-form").addEventListener("submit", function (event) {
+      event.preventDefault();
+      if (captureCommand?.matches.length && captureCommand.end > captureCommand.start + 1) {
+        selectCaptureFolder(captureCommand.matches[captureCommand.index].path, captureCommand);
+        if (captureCommand) return;
+      }
+      commitCapture();
+    });
     $("capture-form").addEventListener("keydown", function (event) {
       // WebKit can skip buttons during native Tab navigation. Keep the picker reachable.
       if (event.key !== "Tab" || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -21877,8 +22102,9 @@
       event.preventDefault();
       next?.focus();
     });
-    $("capture-input").addEventListener("input", function () {
+    $("capture-input").addEventListener("input", function (event) {
       resizeCaptureInput();
+      updateCaptureCommand(event);
       if (!captureDraft) return;
       captureDraft.retryOnReconnect = false;
       if (captureDraft.claim && !persistCapture(captureDraft) && captureDraft) {
@@ -21886,6 +22112,7 @@
       }
     });
     $("capture-input").addEventListener("keydown", function (event) {
+      if (handleCaptureCommandKey(event)) return;
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); commitCapture(); }
       if (event.key === "Escape" && !event.isComposing) {
         event.preventDefault();
@@ -21898,6 +22125,7 @@
       dismissTopSurface();
     });
     $("capture-dialog").addEventListener("click", function (event) {
+      if (!event.target.closest("#capture-suggestions, #capture-submit")) dismissCaptureCommand();
       if (event.target === $("capture-dialog")) {
         dismissTopSurface();
       } else if (!event.target.closest("#capture-folder-menu, #capture-folder-trigger") && !$("capture-folder-menu").hidden) {

@@ -410,7 +410,7 @@
     border: 0;
     background: var(--surface-canvas);
   }
-  .sidebar-header { margin: 0 5px 37px 8px; }
+  .sidebar-header { margin: 0 5px 38px 8px; }
   .sidebar-brand { position: relative; display: grid; width: 35px; height: 32px; place-items: center; }
   .sidebar-brand img { width: 35px; height: 32px; visibility: hidden; }
   .sidebar-brand::after {
@@ -428,7 +428,8 @@
   #arbors-beta-launch {
     height: 36px;
     min-height: 36px;
-    padding-inline-start: 36px;
+    padding-inline-start: 1px;
+    gap: 11px;
     color: var(--label);
     font-size: 20px;
     font-weight: 600;
@@ -634,9 +635,11 @@
     mask: url("./icons/folder-outline.png") center / contain no-repeat;
   }
   #note-list .note-row-folder .folder-glyph { width: 13px; height: 11px; flex: 0 0 13px; }
-  #all-notes-button img,
-  #search-nav-button .search-nav-icon,
-  #arbors-beta-launch .search-nav-icon,
+  .side-top .nav-row .search-nav-icon { width: 24px; height: 24px; }
+  .app-frame.is-sidebar-collapsed .side-top .nav-row:is(#all-notes-button, #search-nav-button, #arbors-beta-launch) {
+    gap: 0;
+    padding-inline: 0;
+  }
   #note-location { display: none; }
   #new-folder-button,
   .list-heading-row .list-create-note-button,
@@ -665,8 +668,7 @@
   #sidebar .sidebar-bottom > #storage-meter { right: 80px; bottom: 8px; width: 32px; height: 32px; margin: 0; }
   .folders-heading:is(:hover, :focus-within) #new-folder-button,
   .list-heading-row:is(:hover, :focus-within) .list-create-note-button,
-  #sidebar .sidebar-bottom:is(:hover, :focus-within) > :is(#archive-notes-button, #shortcut-help-sidebar-open, #storage-meter),
-  #note-tab-strip :is(.note-history-controls, .note-tab-new):is(:hover, :focus-within) { opacity: 1; }
+  #sidebar .sidebar-bottom:is(:hover, :focus-within) > :is(#archive-notes-button, #shortcut-help-sidebar-open, #storage-meter) { opacity: 1; }
   .sidebar-arbor-mark {
     display: block;
     width: var(--footer-art-size);
@@ -674,7 +676,19 @@
     margin: 0 0 6px calc((var(--account-control-size) - var(--footer-art-size)) / 2);
     object-fit: contain;
   }
-  .workspace-search:not(:focus-within) { opacity: 0; pointer-events: none; }
+  .app-frame .workspace-search {
+    --search-button-size: 37px;
+    inset: 17px 33px auto auto;
+    inline-size: 164px;
+    border: 0;
+    border-radius: 12px;
+    background: var(--surface-editor);
+    color: var(--desktop-muted-ink);
+  }
+  .workspace-search-button svg { width: 24px; height: 24px; stroke-width: 2; }
+  .workspace-search input { font: 500 14px/18px var(--font-sans); }
+  .workspace-search input::placeholder { color: var(--desktop-muted-ink); }
+  .is-arbors-open .workspace-search:not(:focus-within) { opacity: 0; pointer-events: none; }
   #note-list .note-row-folder svg { fill: none; stroke: currentColor; stroke-width: 1.25; }
   #folder-tree .folder-row-bar {
     border: 1px solid transparent;
@@ -805,6 +819,8 @@
   #note-list .note-row-folder svg { width: 13px; height: 11px; }
 
   #note-pane.editor-panel {
+    height: auto;
+    margin-top: -5px;
     border: 0;
     border-radius: 0;
     background: transparent;
@@ -817,30 +833,25 @@
     background: transparent;
   }
   .workspace-toolbar { min-height: 0; background: transparent; }
-  #note-pane.has-open-tabs .note-tab-strip,
-  .note-tab-strip {
+  /* The field is anchored to the app frame so Recall also works outside the editor. */
+  #note-pane .workspace-toolbar #note-tab-strip {
+    height: 37px;
     min-height: 37px;
-    margin: 0 0 7px;
+    margin: 2px 184px 10px 0;
     padding: 0;
+    align-items: center;
+    gap: 13px;
+    overflow: visible;
     background: transparent;
   }
-  #note-pane.has-open-tabs:has(.note-tab-group) .note-tab-strip {
-    margin-top: 0;
-    margin-bottom: 7px;
-    padding-block: 2px;
-    overflow: visible;
-    padding-left: clamp(0px, 5vw - 18px, 68px);
+  @container editor-toolbar (width < 440px) {
+    #note-pane .workspace-toolbar #note-tab-strip { margin: 42px 0 10px; }
   }
-  #note-pane:has(#empty-state:not([hidden])) .note-tab-strip { min-height: 0; height: 0; margin: 0; }
-  #note-tab-strip .note-history-controls {
-    position: fixed;
-    z-index: 1;
-    top: 56px;
-    left: 12px;
-    width: 72px;
-    height: 28px;
-    opacity: 0;
-  }
+  #note-tab-strip .note-history-controls { gap: 5px; }
+  #note-tab-strip .note-tab-list:not(:has(.note-tab-group)) { display: none; }
+  #note-tab-strip .note-history-button { width: 25px; height: 37px; border-radius: 8px; }
+  #note-tab-strip .note-history-button svg { width: 14px; height: 14px; stroke-width: 1.5; }
+  #note-tab-strip .note-history-button:disabled { opacity: 1; color: var(--desktop-muted-ink); }
   #note-tab-strip .note-tab-track { position: relative; min-height: 37px; gap: 20px; padding-right: 0; overflow: visible; }
   #note-tab-strip .note-tab-list {
     width: auto;
@@ -851,13 +862,22 @@
     padding-block: 2px;
   }
   #note-tab-strip .note-tab-new {
-    position: fixed;
-    z-index: 1;
-    top: 56px;
-    left: 96px;
-    width: 36px;
-    height: 36px;
-    opacity: 0;
+    flex: 0 0 37px;
+    width: 37px;
+    height: 37px;
+    border: 1px solid var(--desktop-tab-edge);
+    border-radius: 8px;
+    color: var(--desktop-muted-ink);
+    background: var(--surface-editor);
+  }
+  #note-tab-strip .note-tab-new svg { width: 14px; height: 14px; stroke-width: 1.5; }
+  #note-tab-strip :is(.note-tab-new, .note-history-button:enabled):is(:hover, :focus-visible) {
+    color: var(--label);
+    background: var(--surface-control);
+  }
+  #note-tab-strip :is(.note-tab-new, .note-history-button):focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
   }
   #note-tab-strip .note-tab-highlight { display: none; }
   #note-tab-strip .note-tab-group {

@@ -33,12 +33,12 @@
   <link rel="preload" href="./vendor/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./fonts.css?v=arb-271-averia">
   <link rel="stylesheet" href="./styles.css?v=full-setup">
-  <link rel="stylesheet" href="./ui.css?v=synced-title-070">
+  <link rel="stylesheet" href="./ui.css?v=note-controls">
   <link rel="stylesheet" href="./arbor-view.css">
   <link rel="stylesheet" href="./settings.css?v=arb-488-review">
   <link rel="stylesheet" href="./pwa.css?v=reliable-update-banner">
   <link rel="stylesheet" href="./shortcuts.css?v=arb-305-recall-toolbar">
-  <link rel="stylesheet" href="./desktop-workspace.css?v=synced-title-070">
+  <link rel="stylesheet" href="./desktop-workspace.css?v=web-navigation">
   <script src="./cloudkit-config.js?v=arb-215-popup-20261128-b" data-required-global="ARBOR_CLOUDKIT_CONFIG"></script>
   <script type="module" src="./shortcuts.js?v=arb-445-recall-20261204" data-required-global="ArborShortcuts"></script>
   <script src="./markdown.js?v=arb-264-list-spacing" data-required-global="ArborMarkdown" defer></script>
@@ -59,7 +59,7 @@
   <script src="./launch-library.js?v=arb-14-edit-journal" data-required-global="ArborLaunchLibrary" defer></script>
   <script src="./auto-filing-preference.js" data-required-global="ArborAutoFilingPreference" defer></script>
   <script src="./home-greeting.js?v=rail-polish-066" data-required-global="ArborHomeGreeting" defer></script>
-  <script src="./app-bootstrap.js?v=apple-return" defer></script>
+  <script src="./app-bootstrap.js?v=note-controls" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -204,7 +204,7 @@
       <button class="workspace-search-button" id="search-open" type="submit" aria-label="Open Recall" aria-controls="global-search-input">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m15.4 15.4 4.6 4.6"></path></svg>
       </button>
-      <input id="global-search-input" type="text" aria-label="Recall notes" placeholder="Recall…" inputmode="search" enterkeyhint="search" autocomplete="off" aria-haspopup="dialog" aria-controls="search-dialog">
+      <input id="global-search-input" type="text" aria-label="Recall notes" placeholder="Recall" inputmode="search" enterkeyhint="search" autocomplete="off" aria-haspopup="dialog" aria-controls="search-dialog">
     </form>
     <button class="mobile-sidebar-scrim" id="mobile-sidebar-scrim" type="button" aria-label="Close navigation" aria-hidden="true" tabindex="-1" inert></button>
     <aside class="sidebar" id="sidebar" aria-label="Arbor navigation">
@@ -216,16 +216,16 @@
       </header>
       <div class="side-top">
         <button class="all-notes all-notes-link nav-row is-selected" id="all-notes-button" type="button" title="All Notes">
-          <img src="./icons/notes-on-top-of-each-other.svg" alt="">
+          <svg class="search-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path stroke-width="2" d="M2.7 5.25h18.6M2.7 12h18.6M2.7 18.75H12"/></svg>
           <span>All Notes</span>
         </button>
         <button class="all-notes-link search-nav-button nav-row" id="search-nav-button" type="button" aria-label="Recall notes" data-shortcut-tooltip data-tooltip-label="Recall" data-tooltip-shortcut-id="focus-search">
-          <svg class="search-nav-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.7" cy="8.7" r="5.7"></circle><path d="m13 13 4 4"></path></svg>
+          <svg class="search-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><g stroke-width="2"><circle cx="9.5" cy="9.5" r="6.9"/><path d="m14.4 14.4 7.1 7.1"/></g></svg>
           <span>Recall</span>
         </button>
 
         <button class="all-notes-link nav-row" id="arbors-beta-launch" type="button" aria-controls="arbors-workspace" title="Arbors Beta" hidden>
-          <svg class="search-nav-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4m0 8 5-4m-5 2L5 6"/><circle cx="10" cy="4" r="1.3"/><circle cx="15" cy="8" r="1.3"/><circle cx="5" cy="6" r="1.3"/></svg>
+          <svg class="search-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path stroke-width="1.5" stroke-linejoin="round" d="M1.75 17C6 17 10.5 13.2 10.5 10C10.5 6.15 5.25 7.4 5.25 12C5.25 15 7.45 17 10.25 17C14.95 17 19.25 11.3 19.25 7.9C19.25 3.25 13.15 5.15 13.15 10.8C13.15 14.5 15.5 17 18.7 17C20.1 17 21.2 16.55 22.25 15.5"/></svg>
           <span>Arbors <small class="arbors-beta-label">Beta</small></span>
         </button>
         <div class="section-label-row folders-heading">
@@ -375,10 +375,14 @@
           <nav class="note-location" id="note-location" aria-label="Note location" hidden></nav>
           <div class="editor-date" id="modified-at" tabindex="0" aria-label="Note dates" title="Hover to show creation date"></div>
           <input id="note-attachment-picker" type="file" multiple hidden>
-          <div class="note-header-actions">
-            <button class="note-actions-button" id="note-attach-button" type="button" aria-label="Attach files" title="Attach files" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 13.5 15.5 6a2.1 2.1 0 0 1 3 3l-8.3 8.3a3.7 3.7 0 0 1-5.2-5.2l9-9"/></svg><span>Attach</span></button>
-            <button class="note-actions-button" id="note-move-folder-button" type="button" aria-label="Move to folder" title="Move to folder" aria-haspopup="menu" aria-controls="note-folder-submenu" aria-expanded="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5h6l1.8 2h9.2v8.8a1.7 1.7 0 0 1-1.7 1.7H5.2a1.7 1.7 0 0 1-1.7-1.7z"></path><path d="M7 13h10m-4-4 4 4-4 4"></path></svg></button>
-            <button class="note-actions-button" id="note-actions-button" type="button" aria-label="About this note" title="About this note" aria-controls="about-note-panel" aria-expanded="false"><svg viewBox="0 0 21 21" aria-hidden="true"><rect x="1" y="1" width="19" height="19" rx="3" stroke-width="2"></rect><rect x="12.2" y="2.625" width="6.175" height="15.75" rx="2" fill="currentColor" stroke="none"></rect></svg></button>
+          <div class="note-header-actions" role="group" aria-label="Note controls">
+            <button class="note-actions-button" id="note-attach-button" type="button" aria-label="Attach files" data-shortcut-tooltip hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m20.5 11.5-8.7 8.7a6 6 0 0 1-8.5-8.5l9.1-9.1a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8L14.5 6"/></svg>
+            </button>
+            <button class="note-actions-button" id="note-move-folder-button" type="button" aria-label="Move to folder" data-shortcut-tooltip aria-haspopup="menu" aria-controls="note-folder-submenu" aria-expanded="false" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6a2 2 0 0 1 2-2h5l2.5 2.5H20a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"/><path d="M7.5 13.25h9m-3.25-3.25 3.25 3.25-3.25 3.25"/></svg>
+            </button>
+            <button class="note-actions-button" id="note-actions-button" type="button" aria-label="About this note" data-shortcut-tooltip aria-controls="about-note-panel" aria-expanded="false"><svg viewBox="0 0 21 21" aria-hidden="true"><rect x="1" y="1" width="19" height="19" rx="3" stroke-width="2"></rect><rect x="12.2" y="2.625" width="6.175" height="15.75" rx="2" fill="currentColor" stroke="none"></rect></svg></button>
           </div>
         </header>
         <div class="editor-scroll">
@@ -541,7 +545,7 @@
         <button class="context-menu-item" id="note-selection-done" type="button" role="menuitem" tabindex="-1" hidden>Done Selecting</button>
       </div>
     </div>
-    <div class="note-folder-submenu" id="note-folder-submenu" role="menu" aria-label="Folders" aria-hidden="true" hidden inert></div>
+    <div class="note-folder-submenu" id="note-folder-submenu" role="menu" tabindex="-1" aria-label="Folders" aria-hidden="true" hidden inert></div>
     <div class="note-context-menu folder-context-menu" id="folder-context-menu" role="menu" aria-label="Folder actions" aria-hidden="true" hidden inert>
       <button class="context-menu-item" id="folder-context-create" type="button" role="menuitem" tabindex="-1"><span>Create Folder</span></button>
       <button class="context-menu-item" id="folder-context-subfolder" type="button" role="menuitem" tabindex="-1"><span>Create Subfolder</span></button>

@@ -1,6 +1,14 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.74";
+export const WEB_VERSION = "0.1.75";
 export const releaseNotes = [
+  {
+    version: "0.1.75", date: "2026-12-11",
+    Improved: [
+      "Find All Notes, Recall and Arbors by their new sidebar icons. Recall stays in the upper right while you work in your notes.",
+      "Use Back and Forward beside your tabs, and open a new note with the plus button after the last tab.",
+      "Attach files, move a note directly to a folder or open its details from a compact row of controls."
+    ],
+  },
   {
     version: "0.1.74", date: "2026-12-11",
     Improved: [

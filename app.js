@@ -5461,6 +5461,16 @@
     navigateNoteCollection(kind, path);
   }
 
+  function revealActiveDesktopTab(list) {
+    if (!desktopWorkspace.matches || list.scrollWidth <= list.clientWidth) return;
+    const active = list.querySelector(".note-tab-group.is-active");
+    if (!active) return;
+    const left = active.offsetLeft;
+    const right = left + active.offsetWidth;
+    if (left < list.scrollLeft) list.scrollLeft = left;
+    else if (right > list.scrollLeft + list.clientWidth) list.scrollLeft = right - list.clientWidth;
+  }
+
   function renderOpenNoteTabs() {
     renderNoteLocation();
     updateMoveFolderControl();
@@ -5501,6 +5511,10 @@
       tabList.className = "note-tab-list";
       tabList.setAttribute("role", "tablist");
       tabList.setAttribute("aria-label", "Open notes");
+      new ResizeObserver(() => revealActiveDesktopTab(tabList)).observe(tabList);
+      tabList.addEventListener("transitionend", event => {
+        if (event.propertyName === "width" && event.target.matches(".note-tab-group.is-active")) revealActiveDesktopTab(tabList);
+      });
     }
     let highlight = tabList.querySelector(".note-tab-highlight");
     if (!highlight) {
@@ -5564,6 +5578,7 @@
       return;
     }
     if (notePane) notePane.classList.add("has-open-tabs");
+    const previousActive = tabList.querySelector('[aria-selected="true"]')?.dataset.recordName;
     const existingGroups = new Map(Array.from(tabList.querySelectorAll(".note-tab-group"), group => [group.firstElementChild.dataset.recordName, group]));
     const groups = [highlight];
     openNotes.forEach(function (note, index) {
@@ -5656,6 +5671,7 @@
       groups.splice(next < 0 ? groups.length : next, 0, placeholder);
     }
     reconcileNoteChildren(tabList, groups);
+    if (previousActive !== historyNoteId()) revealActiveDesktopTab(tabList);
     track.classList.toggle("is-overflowing", tabList.scrollWidth > tabList.clientWidth + 1);
     const emphasis = track.querySelector(".note-tab-group:focus-within") || track.querySelector(".note-tab-group:hover") || track.querySelector(".note-tab-group.is-active");
     moveNoteTabHighlight(track, emphasis);
@@ -7877,7 +7893,10 @@
     const ready = import("./rich-document/composition.mjs?v=title-roundtrip").then(adapter => {
       if (!current()) return;
       richLibrary = adapter.compositionLibrary({ owner, current,
-        acknowledgedSave: () => confirmedNoteWrite(cacheSession),
+        acknowledgedSave() {
+          confirmedNoteWrite(cacheSession);
+          if (current()) updateMoveFolderControl();
+        },
         requestDiscovery: () => requestNotePoll("notification", cacheSession),
         sharedCooldown: () => cloudCooldown(),
         readIndexSnapshot: () => readRichIndexSnapshot(cacheKey, owner),
@@ -19536,7 +19555,7 @@
 
   function listNavigationAllowed(target) {
     if (!target || target === document.body || target === document.documentElement) return true;
-    if (target.closest && target.closest("#sidebar, #note-actions-button, #about-note-panel, .settings-window, .settings-backdrop, .pane-resizer, dialog, .shortcut-sheet")) return false;
+    if (target.closest && target.closest("#sidebar, #note-tab-strip, #search-form, .note-header-actions, #note-folder-submenu, #about-note-panel, .settings-window, .settings-backdrop, .pane-resizer, dialog, .shortcut-sheet")) return false;
     return true;
   }
 
@@ -20413,8 +20432,6 @@
     if (!trigger || trigger.hidden || !submenu || $("note-context-menu").hidden) return;
     if (!focusFirst && window.matchMedia("(any-pointer: coarse)").matches) return;
     trigger.setAttribute("aria-expanded", "true");
-    const headerTrigger = $("note-move-folder-button");
-    if (headerTrigger && !headerTrigger.hidden && state.actionMenuInvoker === headerTrigger) headerTrigger.setAttribute("aria-expanded", "true");
     setMotionVisibility(submenu, true);
     if (!positionFolderSubmenu(focusFirst)) {
       closeFolderSubmenu(false);
@@ -20563,6 +20580,28 @@
     if (first) first.focus({ preventScroll: true });
   }
 
+  function renderNoteFolderDestinations(submenu, note, selected) {
+    const folders = state.folders.slice().sort(function (left, right) { return left.path.localeCompare(right.path); });
+    const leafNames = new Map();
+    folders.forEach(function (folder) {
+      const name = folder.path.split("/").pop();
+      leafNames.set(name, (leafNames.get(name) || 0) + 1);
+    });
+    const rootDestination = selected || note.folderPath ? '<button class="note-folder-item" type="button" role="menuitem" tabindex="-1" data-folder-path=""><span>All Notes</span></button>' : "";
+    const back = '<button class="context-menu-item" id="context-folder-back" type="button" role="menuitem" tabindex="-1" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"></path></svg><span>Back to Note Actions</span></button>';
+    submenu.innerHTML = back + rootDestination + (folders.length ? folders.map(function (folder) {
+      const descendants = folder.path + "/";
+      const count = allLibraryNotes().filter(function (candidate) {
+        return !noteIsArchived(candidate) && (candidate.folderPath === folder.path || candidate.folderPath.indexOf(descendants) === 0);
+      }).length;
+      const leaf = folder.path.split("/").pop();
+      const label = leafNames.get(leaf) > 1 ? folder.path : leaf;
+      const depth = Math.max(0, folder.path.split("/").length - 1);
+      const current = !selected && note.folderPath === folder.path ? ' aria-current="true"' : "";
+      return '<button class="note-folder-item" type="button" role="menuitem" tabindex="-1" data-depth="' + depth + '" style="padding-left:calc(var(--space-3) + ' + depth + 'rem)" data-folder-path="' + escapeHTML(folder.path) + '"' + current + '><span>' + escapeHTML(label) + '</span><span class="note-folder-item-count">' + count + '</span></button>';
+    }).join("") : selected ? "" : '<div class="note-folder-empty">No folders yet.</div>');
+  }
+
   function openNoteContextMenu(recordName, clientX, clientY, invoker) {
     const clickedNote = libraryNote(recordName);
     if (!clickedNote) return;
@@ -20631,25 +20670,7 @@
     openButton.querySelector("span").textContent = openLabel;
     openButton.setAttribute("aria-label", openLabel);
     archiveButton.querySelector("span").textContent = archived ? "Restore from Archive" : "Move to Archive";
-    const folders = state.folders.slice().sort(function (left, right) { return left.path.localeCompare(right.path); });
-    const leafNames = new Map();
-    folders.forEach(function (folder) {
-      const name = folder.path.split("/").pop();
-      leafNames.set(name, (leafNames.get(name) || 0) + 1);
-    });
-    const rootDestination = selected || note.folderPath ? '<button class="note-folder-item" type="button" role="menuitem" tabindex="-1" data-folder-path=""><span>All Notes</span></button>' : "";
-    const back = '<button class="context-menu-item" id="context-folder-back" type="button" role="menuitem" tabindex="-1" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"></path></svg><span>Back to Note Actions</span></button>';
-    submenu.innerHTML = back + rootDestination + (folders.length ? folders.map(function (folder) {
-      const descendants = folder.path + "/";
-      const count = allLibraryNotes().filter(function (candidate) {
-        return !noteIsArchived(candidate) && (candidate.folderPath === folder.path || candidate.folderPath.indexOf(descendants) === 0);
-      }).length;
-      const leaf = folder.path.split("/").pop();
-      const label = leafNames.get(leaf) > 1 ? folder.path : leaf;
-      const depth = Math.max(0, folder.path.split("/").length - 1);
-      const current = !selected && note.folderPath === folder.path ? ' aria-current="true"' : "";
-      return '<button class="note-folder-item" type="button" role="menuitem" tabindex="-1" data-depth="' + depth + '" style="padding-left:calc(var(--space-3) + ' + depth + 'rem)" data-folder-path="' + escapeHTML(folder.path) + '"' + current + '><span>' + escapeHTML(label) + '</span><span class="note-folder-item-count">' + count + '</span></button>';
-    }).join("") : selected ? "" : '<div class="note-folder-empty">No folders yet.</div>');
+    renderNoteFolderDestinations(submenu, note, selected);
     setMotionVisibility(submenu, false);
     setMotionVisibility(menu, true);
     menu.scrollTop = 0;
@@ -20679,23 +20700,45 @@
     const recordName = historyNoteId();
     const note = recordName && libraryNote(recordName);
     const movable = Boolean(note && !noteIsArchived(note) && (!note.rich || config.adaptiveFilingEnabled === true));
+    const awaitingFirstSave = movable && note.rich && !note.shared && !note.revision;
     button.hidden = !movable;
-    button.disabled = Boolean(!movable || !state.database || state.accountCacheSuspended || state.noteSelectionBusy);
+    button.disabled = Boolean(!movable || awaitingFirstSave || !state.database || state.accountCacheSuspended || state.noteSelectionBusy);
+    if (awaitingFirstSave) button.dataset.tooltipLabel = "Move to folder after the note saves";
+    else delete button.dataset.tooltipLabel;
     if (!movable) button.setAttribute("aria-expanded", "false");
+  }
+
+  function positionEditorMoveFolderPicker() {
+    const button = $("note-move-folder-button");
+    const submenu = $("note-folder-submenu");
+    const bounds = button.getBoundingClientRect();
+    positionNoteContextMenu(submenu, bounds.right - submenu.offsetWidth * elementZoom(submenu), bounds.bottom + 4);
   }
 
   function openEditorMoveFolderPicker(button) {
     if (!button || button.disabled) return;
-    const recordName = historyNoteId();
-    if (!recordName) return;
-    const selection = noteSelection.snapshot();
-    if (selection.active && selection.selectedIds.includes(recordName)) {
-      openSelectedMovePicker(button);
+    if (button.getAttribute("aria-expanded") === "true") {
+      closeNoteActions(true);
       return;
     }
-    const bounds = button.getBoundingClientRect();
-    openNoteContextMenu(recordName, bounds.left, bounds.bottom, button);
-    openFolderSubmenu(true);
+    const recordName = historyNoteId();
+    const selection = noteSelection.snapshot();
+    const selected = selection.active && selection.selectedIds.includes(recordName);
+    const note = libraryNote(selected ? selection.selectedIds[0] : recordName);
+    if (!note) return;
+    closeNoteActions(false);
+    state.actionMenuRecordName = note.recordName;
+    state.actionMenuInvoker = button;
+    state.actionMenuSelection = selected;
+    const submenu = $("note-folder-submenu");
+    renderNoteFolderDestinations(submenu, note, selected);
+    submenu.dataset.placement = "direct";
+    submenu.scrollTop = 0;
+    button.setAttribute("aria-expanded", "true");
+    setMotionVisibility(submenu, true);
+    positionEditorMoveFolderPicker();
+    const first = submenu.querySelector('[role="menuitem"]:not([hidden])');
+    (first || submenu).focus({ preventScroll: true });
   }
 
   function archiveTargetName() {
@@ -20720,6 +20763,10 @@
     if (document.activeElement === $("global-search-input")) {
       collapseSearchField({ clear: true, restoreFocus: false });
       $("global-search-input").blur();
+      return true;
+    }
+    if (state.actionMenuInvoker === $("note-move-folder-button")) {
+      closeNoteActions(true);
       return true;
     }
     const contextMenu = $("note-context-menu");
@@ -20985,7 +21032,9 @@
     const richEditorElement = $("rich-editor");
     wireNoteFontControls();
     setAboutTab("information", false);
+    document.querySelector(".note-header-actions").addEventListener("click", hideShortcutTooltip);
     $("note-actions-button").addEventListener("click", function (event) {
+      closeNoteActions(false);
       if (sharedPage?.guest) { sharedNoteDialog?.showOptions(); return; }
       toggleAboutPanel(undefined, { focus: event.detail === 0 });
     });
@@ -21537,7 +21586,8 @@
       } else if (event.key === "ArrowLeft" || event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        closeFolderSubmenu(true);
+        if (state.actionMenuInvoker === $("note-move-folder-button")) closeNoteActions(true);
+        else closeFolderSubmenu(true);
       }
     });
     $("context-archive-note").addEventListener("click", function () {
@@ -21558,7 +21608,8 @@
         folderMenu.style.top = Math.max(8, Math.min(maxTop, Number.parseFloat(folderMenu.style.top) || 8)) + "px";
         if (!$("folder-move-submenu").hidden) positionFolderMoveSubmenu();
       }
-      if (!$("note-context-menu").hidden) {
+      if (state.actionMenuInvoker === $("note-move-folder-button")) positionEditorMoveFolderPicker();
+      else if (!$("note-context-menu").hidden) {
         positionNoteContextMenu($("note-context-menu"));
         if (!$("note-folder-submenu").hidden) positionFolderSubmenu();
       }

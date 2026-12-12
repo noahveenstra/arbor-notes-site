@@ -2,6 +2,7 @@
 // keys, queries, automatic writes or access to the ordinary search cache.
 import {createCloudKitAuthTransport, CloudKitEncryptedWebServices} from "./cloudkit-encrypted-web-services.mjs";
 import {cloudKitDocuments,encodeDocument,decodeDocument} from "./rich-document/writer.mjs";
+import {collaborationZoneName,viewingZoneName} from "./cloudkit-share-reader.mjs";
 import {richSourceText} from "./filing-text.mjs";
 import {intelligenceStore,intelligenceSync} from "./intelligence-sync.mjs";
 import {portableProfiles,syncCorrections} from "./portable-folders.mjs";
@@ -76,6 +77,36 @@ async function start() {
   const client=new CloudKitEncryptedWebServices({containerIdentifier,apiToken,environment,databaseScope:"private",
     authTokenStore,fetchImpl:(url,init)=>transport.fetchForSession(url,init,current)});
   const docs=cloudKitDocuments({config,transport,isCurrent:current,accountID:appleId});
+  // No inference or writes. Report just presence and source binding, even
+  // if the phone stopped between the document, title and index saves.
+  async function phoneRecords() {
+    const {id}=phone;
+    const row=await docs.read(id);
+    if (!row) return show("Waiting for the iPhone sample.");
+    const store=intelligenceStore({client,appleId,current});
+    const titleName="generated-title-"+id, indexName="note-"+id;
+    const title=(await store.lookup([titleName],{zoneName:"ArborRichDocuments-v1"})).get(titleName)?.value;
+    const payload=(await store.lookup([indexName])).get(indexName)?.value;
+    async function root(zoneName) {
+      check(current());
+      let reply;
+      try {reply=await client.lookupRecords([id],{zoneName,ownerRecordName:appleId},["currentSnapshotRecordName"]);}
+      catch (error) {if(error.code==="ZONE_NOT_FOUND") return false;throw error;}
+      const record=reply.records?.[0];
+      check(reply.records?.length===1 && record.recordName===id);
+      if (["UNKNOWN_ITEM","NOT_FOUND","RECORD_NOT_FOUND","ZONE_NOT_FOUND"].includes(record.serverErrorCode)) return false;
+      check(!record.serverErrorCode);
+      return !record.deleted;
+    }
+    const collaboration=await root(collaborationZoneName), view=await root(viewingZoneName);
+    check(current() && (await docs.read(id))?.revision===row.revision);
+    const titleValid=title?.version===1 && title.noteID===id && title.bodyFingerprint===row.bodyFingerprint;
+    const indexValid=payload?.version===1 && payload.id===id && payload.kind==="rich" && payload.source===row.bodyFingerprint;
+    show("Status verified. Archived "+row.archived+", shared "+row.shared+
+      ". Title present "+Boolean(title)+", source match "+titleValid+
+      ". Index present "+Boolean(payload)+", source match "+indexValid+
+      ". Collaboration "+collaboration+", public view "+view+".");
+  }
   const inspect=async sample=>{
     check(current());
     const {id,text}=sample, name="rich-note-"+id;
@@ -156,7 +187,8 @@ async function start() {
     disable(true);
     show("Checking the saved revision and the model inputs…");
     try {
-      if (button.id==="learning") await learningCheck(intelligenceStore({client,appleId,current}),current);
+      if (button.id==="headers") await phoneRecords();
+      else if (button.id==="learning") await learningCheck(intelligenceStore({client,appleId,current}),current);
       else await inspect(button.id==="send"?web:phone);
     }
     catch(error){

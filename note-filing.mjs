@@ -2,6 +2,7 @@ import {canonicalID} from "./intelligence-wire.mjs";
 import { matchExistingFolder } from "./folder-matcher.mjs";
 import { filingSnapshot } from "./filing-snapshot.mjs";
 import { filingReceiptCurrent, importReceiptPrefix } from "./filing-eligibility.mjs";
+import { contentMatch } from "./filing-content.mjs";
 import { adaptiveMatch, folderProfiles, semanticFolderMatch } from "./filing-profiles.mjs";
 import { createNoteMetadataUpdate } from "./note-metadata.mjs";
 import { verifiedOrganization } from "./organization-features.mjs";
@@ -112,6 +113,10 @@ export async function proposeFilings(context, receipts, reportDecision) {
     const coldStartEligible = receipt.origin === "capture" || receipt.origin === "authored";
     let match = profiles ? adaptiveMatch(library, source.projection, profiles, { coldStartEligible }) :
       matchExistingFolder({...library, note:source.projection});
+    if (profiles && coldStartEligible && context.folderModels?.embed) {
+      match = await contentMatch(library,source.projection,profiles,match,context.folderModels.embed);
+      if (!context.current() || !context.receiptCurrent(receipt)) continue;
+    }
     if (profiles && coldStartEligible && context.folderModels && match.status !== "matched") {
       match = await semanticFolderMatch(library, source.projection, profiles, match, context.folderModels);
       if (!context.current() || !context.receiptCurrent(receipt)) continue;
@@ -186,7 +191,8 @@ export async function applyFiling(plan, allowed, verifyAllowed = () => true, mov
   if (context.adaptiveEnabled && (!recordSignal("pending") || !await mark(receipt.revision,"pending"))) return null;
   if (context.isRich(id)) {
     const savedRevision = await context.richLibrary.withFilingHandle(id.slice(10), async handle => await handle.relocate({
-      revision: receipt.revision, approvedRevision: receipt.origin === "import" ? receipt.revision : undefined, from: "", to: folder.path, moveId, allowed: current, validate }) && handle.undoRevision(moveId));
+      revision: receipt.revision, lease:receipt.lease,
+      approvedRevision: receipt.origin === "import" || receipt.lease ? receipt.revision : undefined, from: "", to: folder.path, moveId, allowed: current, validate }) && handle.undoRevision(moveId));
     if (!savedRevision) return null;
     const movedProjection = { ...source.projection, revision: savedRevision };
     library.evidence.push({ id, revision: savedRevision, folderId: folder.id, title: movedProjection.title,

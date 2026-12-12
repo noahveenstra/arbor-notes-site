@@ -58,14 +58,15 @@ export function filingControls({ contextFor, enabled, verifyEnabled, active, coo
     panel.append(row);
   }
 
-  function queue(id, handle) {
+  function queue(id, handle, peer=false) {
+    if (peer && pending.has(id)) return;
     if (handle && finished.has(handle)) return;
     // Only edits made through the new-note entry points reach this queue.
     // Never scan the library for old receipts to resume automatically.
     if (pending.size >= 12 && !pending.has(id)) return;
     const now = Date.now();
     pending.set(id, {
-      id, handle, moveId: crypto.randomUUID(), due: now + 2500, expires: now + filingLifetimeMs,
+      id, handle, peer, moveId: crypto.randomUUID(), due: now + 2500, expires: now + filingLifetimeMs,
       readinessDelay: initialReadinessDelayMs
     });
     schedule();
@@ -106,22 +107,41 @@ export function filingControls({ contextFor, enabled, verifyEnabled, active, coo
       // has a readable receipt, and a reused record must never create one.
       stage = "save";
       reason = "new-note-receipt-unavailable";
-      const receipt = await context.richLibrary.withFilingHandle(id, async currentHandle => {
+      const local = await context.richLibrary.withFilingHandle(id, async currentHandle => {
         if (!current()) return null;
         await currentHandle.sync();
         return currentHandle.filingReceipt();
       });
       if (!current()) return;
-      if (!receipt) { deferReadiness(); return; }
+      const noteId="rich-note-"+id;
+      const note=context.richLibrary.notes.get(noteId);
+      if (!note || note.folderPath || note.shared || note.removed || note.archived) return;
+      if (!note.filingEligible || !note.revision || !note.bodyFingerprint) { deferReadiness(); return; }
+      if (context.canClaim && !context.canClaim(note)) { deferReadiness(); return; }
+      const valid = () => current() && context.richLibrary.notes.get(noteId)?.revision===note.revision;
+      stage = "claim";
+      const lease=await context.handoff.claim(id,note,local,valid);
+      if (!lease) { context.richLibrary.finishFiling(id); return; }
+      if (lease.wait) { deferReadiness(lease.wait+50); return; }
+      if (!lease.live()) return;
+      const receipt={accountId:context.accountId,noteId,revision:note.revision,origin:lease.origin,lease};
       stage = "classification";
       reason = "folder-evidence-unavailable";
       const [plan] = await proposeFilings(context, [receipt], result => { reason = result; });
-      if (!plan || !current()) return;
+      if (!current()) return;
+      if (!plan) {
+        if (["source-ineligible","folder-evidence-unavailable","placement-provenance-unavailable"].includes(reason) ||
+            !context.receiptCurrent(receipt)) { deferReadiness(); return; }
+        await lease.settle("abstained");
+        context.richLibrary.finishFiling(id);
+        return;
+      }
       stage = "placement";
       reason = "placement-unacknowledged";
-      const move = await applyFiling(plan, () => current() && enabled(), verifyEnabled, job.moveId);
-      if (!move && current() && cooldown() > 0) deferReadiness();
+      const move = await applyFiling(plan, () => current() && enabled(), ()=>verifyEnabled(true), job.moveId);
+      if (!move && current()) deferReadiness();
       if (move && context.current()) {
+        context.richLibrary.finishFiling(id);
         reason = "placement-acknowledged";
         if (handle) finished.add(handle);
         if (active()?.id === id) showMove(editor, move, true);
@@ -134,10 +154,10 @@ export function filingControls({ contextFor, enabled, verifyEnabled, active, coo
       if (cloudDelay !== null) {
         reason = "cloudkit-backoff";
         deferReadiness(cloudDelay);
-      } else if (["FILING_SNAPSHOT_CHANGED", "FILING_SNAPSHOT_NOT_READY"].includes(error?.code)) {
+      } else if (["FILING_SNAPSHOT_CHANGED", "FILING_SNAPSHOT_NOT_READY", "FILING_MODEL_UNAVAILABLE"].includes(error?.code)) {
         reason = error.code;
         deferReadiness();
-      }
+      } else if (current()) deferReadiness();
     } finally {
       if (queued()) {
         const now = Date.now();
@@ -211,6 +231,6 @@ export function filingControls({ contextFor, enabled, verifyEnabled, active, coo
       preview.append(confirm, cancel);
     } catch { if (current()) preview.textContent = "Arbor couldn’t verify these notes in iCloud. Try again."; }
   }
-  return { leave, edited: handle => queue(handle.id, handle), captured: id => queue(id),
+  return { leave, resume:id=>queue(id,null,true), edited: handle => queue(handle.id, handle), captured: id => queue(id),
     stopPending, reset, closePreview, imported, reorganize };
 }

@@ -138,6 +138,20 @@ function usableVectorRecord(record) {
     record.vectors.every(validVector));
 }
 
+// Only exact model-input hashes in the current account's active recipe.
+export function currentFilingVectors(accountScope, hashes) {
+  const prefix = activePrefixes.get(accountScope), found = new Map();
+  if (!prefix) return found;
+  const wanted = new Set(hashes);
+  for (const [key,record] of memoryVectors) {
+    if (!key.startsWith(prefix) || !usableVectorRecord(record)) continue;
+    record.inputHashes?.forEach((hash,i)=>{
+      if (wanted.has(hash)) found.set(hash,i===0 ? record.wholeNoteVector : record.vectors[i-1]);
+    });
+  }
+  return found;
+}
+
 export function currentNoteArtifacts(accountScope, noteId, revision) {
   const prefix = activePrefixes.get(accountScope);
   const record = prefix && memoryVectors.get(prefix + noteId);

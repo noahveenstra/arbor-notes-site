@@ -2638,6 +2638,9 @@
       if (current()) void flushFilingCorrections().catch(()=>{});
     });
     const {placementMarkers} = await import("./filing-markers.mjs");
+    const {filingHandoff} = await import("./filing-handoff.mjs");
+    const handoff = filingHandoff({client,owner:filingOwner,appleId,current});
+    const embeddings = new Map();
     const markers = placementMarkers(client,accountId,appleId,current);
     const sharedPlacements = sharedNotePlacements(client, accountId, appleId, current);
     const manualOrders = manualNoteOrder(client, accountId, appleId, current);
@@ -2666,9 +2669,11 @@
         if (!richLibrary.discoveryReady) await richLibrary.discover(true);
         if (!current() || state.loadingRecords || state.prepareInitialNotes || !state.syncToken || !richLibrary?.discoveryReady) return null;
         const aliases = new Set(state.notes.filter(promotedCapture).map(note=>note.recordName));
+        const shared = loadOwnedRoots();
         return { records: [...state.records.values()].filter(record => cloudKitWebZone.isLibraryRecord(record, native) &&
           !aliases.has(record.recordName) && Boolean(record.recordChangeTag) && !state.pendingNewNoteRecords.has(record.recordName)),
-          richNotes: [...richLibrary.notes.values()] };
+          richNotes: [...richLibrary.notes.values()].map(note=>shared.has(note.recordName.slice(10))
+            ? {...note,shared:true} : note) };
       },
       readLocalFilingBody(recordName, record) {
         if (!current() || state.records.get(recordName) !== record) return null;
@@ -2686,6 +2691,13 @@
       },
       adaptiveEnabled: config.adaptiveFilingEnabled === true,
       async learnedProfiles(library, approvals, local) {
+        // Published-view and collaborative roots can be separate from their
+        // private source records. Never train on a stale private projection.
+        const ids=[...new Set(library.evidence.map(e=>sharedDocumentID(library.sources.get(e.id)?.record)).filter(Boolean))];
+        if (ids.length) {
+          const eligible=await privateFilingIds(client,appleId,ids,current);
+          library.evidence=library.evidence.filter(e=>eligible.has(sharedDocumentID(library.sources.get(e.id)?.record)));
+        }
         const sync = await portableKnowledge();
         if (!sync || !current()) return;
         const {syncCorrections, portableProfiles} = await import("./portable-folders.mjs");
@@ -2697,6 +2709,22 @@
         return portableProfiles(sync.store,library,approvals,signals,context.profileCache,live);
       },
       folderModels: {
+        async embed(texts) {
+          const {sha256} = await import("./intelligence-wire.mjs");
+          const hashes = await Promise.all(texts.map(sha256));
+          const reused = semanticIndexModule?.currentFilingVectors?.(appleId,hashes);
+          const output = hashes.map(hash=>embeddings.get(hash) || reused?.get(hash));
+          const missing = output.flatMap((v,i)=>v ? [] : [i]);
+          for (let offset=0;offset<missing.length;offset+=12) {
+            if (!current()) return [];
+            const batch=missing.slice(offset,offset+12);
+            const rows=await folderNameSimilarities(texts[batch[0]],batch.slice(1).map(i=>texts[i]),true);
+            if (!current() || rows?.length!==batch.length) return [];
+            batch.forEach((i,j)=>{output[i]=rows[j];embeddings.set(hashes[i],rows[j]);});
+            while (embeddings.size>512) embeddings.delete(embeddings.keys().next().value);
+          }
+          return output;
+        },
         async staticScores(source, names) {
           const model = await loadFirstPass();
           if (!current()) return [];
@@ -2720,7 +2748,7 @@
           recordName:(native ? "CD_NoteFolder_" : "Folder-") + folder.id};
         const claim = await markers.record(folder.id,"folder-create-" + op.created,folder.path,"manual",op.id);
         if (!claim || !allowed() || !await unchanged() || !allowed()) throw Error("This folder approval is no longer current.");
-        const record = notesExporterFolderRecord(plan,folder.parent,new Date(op.created));
+        const record = proposedFolderRecord(plan,folder.parent,new Date(op.created));
         const response = assertResponse(await createOnlyToDatabase(record));
         const saved = response.records?.find(row => row.recordName === plan.recordName);
         if (!current() || !saved?.recordChangeTag || !sameImportedFolderIdentity(saved,plan,folder.parent) ||
@@ -2732,8 +2760,22 @@
       },
       titleFor: id => library.notes.get(id)?.title || state.notes.find(note => note.recordName === id)?.title,
       isRich: id => id.startsWith("rich-note-") && !state.records.has(id),
+      handoff,
+      canClaim(note) {
+        if (!current() || !note || state.loadingRecords || state.prepareInitialNotes || !state.syncToken) return false;
+        const id=note.recordName.slice(10);
+        if (loadOwnedRoots().has(id)) return false;
+        const aliases=state.notes.filter(n=>canonicalNoteID(n.uuid)===id);
+        return !aliases.length || (aliases.length===1 && promotedCapture(aliases[0])?.recordName===note.recordName);
+      },
       receiptCurrent(receipt) {
         if (!current()) return false;
+        if (receipt.lease) {
+          const note=library.notes.get(receipt.noteId);
+          return receipt.lease.live() && receipt.revision===receipt.lease.revision &&
+            note?.revision===receipt.revision && note.filingEligible && note.shared===false &&
+            !note.folderPath && !note.archived && !note.removed;
+        }
         try {
           if (receipt.origin === "import") {
             const stored = JSON.parse(localStorage.getItem(prefix + encodeURIComponent(receipt.noteId)));
@@ -2918,8 +2960,16 @@
     } catch { /* Missing proof leaves a revision ineligible for learning or Undo. */ }
   }
 
+  // A reload is a new contender. The creator retains its short head start
+  // and the server change tag decides between simultaneous contenders.
+  const filingOwner = crypto.randomUUID();
+  function filingOptions(origin) {
+    if (state.demo || config.autoFilingEnabled === false || filingWasTurnedOff() ||
+        !["capture","authored"].includes(origin)) return null;
+    return {owner:filingOwner,origin};
+  }
   function filingControlsReady() {
-    filingReady ||= import("./filing-controls.mjs?v=body-first").then(module => {
+    filingReady ||= import("./filing-controls.mjs?v=filing-handoff").then(module => {
       filingUI = module.filingControls({ contextFor: filingContext, enabled: () => currentAutoFilingPreference().enabled,
         verifyEnabled: verifyAutoFilingEnabled, active: () => activeRichNote, cooldown: cloudCooldown,
         onBackgroundMove(move) {
@@ -2999,14 +3049,14 @@
     void filingPreferenceSync?.manager?.sync();
   }
 
-  async function verifyAutoFilingEnabled() {
+  async function verifyAutoFilingEnabled(force=false) {
     const account = autoFilingAccountID();
     // An unverified initial read must be retried after CloudKit backoff.
     // An explicit opt-out must never be mistaken for a transient failure.
     const preference = currentAutoFilingPreference();
     if (!preference.enabled && preference.source !== "unverified" &&
         !(preference.source === "pending" && preference.checked)) return false;
-    if (preference.enabled && filingPreferenceVerifiedAccount === account && Date.now() - filingPreferenceVerifiedAt < 60_000) {
+    if (!force && preference.enabled && filingPreferenceVerifiedAccount === account && Date.now() - filingPreferenceVerifiedAt < 60_000) {
       return currentAutoFilingPreference().enabled;
     }
     const run = filingPreferenceSync;
@@ -7713,7 +7763,7 @@
 
   // Share Recall's GTE instance, but never treat a filing request as an
   // index batch or query. Worker shutdown and timeout both leave the note put.
-  function folderNameSimilarities(source, names) {
+  function folderNameSimilarities(source, names, returnVectors=false) {
     const worker = !state.semanticWorkerUnavailable && startSemanticWorker();
     if (!worker) return [];
     const id = "filing-" + crypto.randomUUID();
@@ -7730,6 +7780,7 @@
         if (data?.id !== id) return;
         const [note, ...labels] = data.vectors || [];
         if (!note || note.length !== 384 || labels.length !== names.length) return failed();
+        if (returnVectors) return finish(data.vectors);
         finish(labels.map(row => row.reduce((sum, value, index) => sum + value * note[index], 0)));
       }
       cancelSemanticWorkerIdleUnload();
@@ -8074,11 +8125,15 @@
     richOwner = owner;
     const cacheKey = state.cacheKey, cacheSession = state.accountSession;
     const current = () => richReady === ready && browserLibraryOwner() === owner;
-    const ready = import("./rich-document/composition.mjs?v=rich-only").then(async adapter => {
+    const ready = import("./rich-document/composition.mjs?v=filing-handoff").then(async adapter => {
       if (!current()) return;
       const sample = state.demo ? await sampleRichStore() : null;
       if (!current()) return;
-      richLibrary = adapter.compositionLibrary({ owner, current, storage: sample?.journal,
+      richLibrary = adapter.compositionLibrary({ owner, current, storage: sample?.journal, filingOptions,
+        resumeFiling(id) {
+          if (!current() || sample || config.autoFilingEnabled===false) return;
+          void filingControlsReady().then(ui=>{if(current()) ui.resume(id);}).catch(()=>{});
+        },
         forgetIntelligence(name) { if (current()) forgetIntelligence(name,"rich",name.slice(10)); },
         async portableTitle(note, generate, eligible) {
           const sync = await portableKnowledge();
@@ -9086,7 +9141,7 @@
     let saved;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        saved = await store.create(id, bytes, folder);
+        saved = await store.create(id, bytes, folder, {filing: !folder && !draft.folderChosen ? filingOptions("capture") : null});
         break;
       } catch (error) {
         if (!current()) return false;
@@ -16865,6 +16920,28 @@
       }
       return Object.is(expectedValue, actualValue);
     });
+  }
+
+  function proposedFolderRecord(plan, parentUUID, now = new Date()) {
+    if (state.nativeSchema) {
+      const record = {
+        recordChangeTag: null,
+        recordName: plan.recordName,
+        recordType: "CD_NoteFolder",
+        fields: { CD_entityName: field("NoteFolder"), CD_id: field(plan.uuid), CD_name: field(plan.name), CD_createdAt: field(now) }
+      };
+      if (parentUUID) record.fields.CD_parentID = field(parentUUID);
+      return record;
+    }
+    return {
+      recordChangeTag: null,
+      recordName: plan.recordName,
+      recordType: "ArborFolder",
+      fields: {
+        folderUUID: field(plan.uuid), relativePath: field(plan.path), createdAt: field(now), modifiedAt: field(now),
+        lastModifiedDeviceID: field(state.deviceID), lastModifiedDeviceName: field("Arbor Web"), schemaEpoch: field(1)
+      }
+    };
   }
 
   function sameImportedFolderIdentity(existing, plan, parentUUID) {

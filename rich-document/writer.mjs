@@ -9,9 +9,9 @@ var __commonJS = (cb, mod) => function __require() {
 };
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
-    for (let key of __getOwnPropNames(from))
-      if (!__hasOwnProp.call(to, key) && key !== except)
-        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    for (let key2 of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key2) && key2 !== except)
+        __defProp(to, key2, { get: () => from[key2], enumerable: !(desc = __getOwnPropDesc(from, key2)) || desc.enumerable });
   }
   return to;
 };
@@ -1650,6 +1650,51 @@ var require_markdown = __commonJS({
   }
 });
 
+// ../../website/app/filing-handoff.mjs
+var uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+var zone = { zoneName: "ArborRichDocuments-v1" };
+var type = "ArborMetadataState";
+var key = (id) => "filing-v1-" + id;
+var terminal = /* @__PURE__ */ new Set(["filed", "abstained", "cancelled"]);
+var writable = (job) => job.state === "pending" || job.state === "claimed";
+var origins = /* @__PURE__ */ new Set(["authored", "capture"]);
+var digest = /^[a-f0-9]{64}$/;
+var requireValid = (ok2) => {
+  if (!ok2) throw Error("Unverified automatic filing request");
+};
+function operation(job, tag) {
+  return { operationType: tag ? "update" : "create", record: {
+    recordName: key(job.id),
+    recordType: type,
+    ...tag ? { recordChangeTag: tag } : {},
+    fields: { payloadJSON: { type: "STRING", isEncrypted: true, value: JSON.stringify(job) } }
+  } };
+}
+function creationRequest(id, source, options, now = Date.now()) {
+  if (!options) return null;
+  const { origin, owner } = options;
+  requireValid(uuid.test(id) && uuid.test(owner) && origins.has(origin) && digest.test(source));
+  return operation({ version: 1, id, source, revision: "", origin, state: "pending", owner, until: now + 3e4 });
+}
+function readRequest(row, owner) {
+  const field2 = row?.fields?.payloadJSON, z = row?.zoneID;
+  requireValid(row?.recordType === type && row.recordChangeTag && !row.deleted && !row.serverErrorCode && !row.share && !row.parent && !row.shareInfo && (!z || z.zoneName === zone.zoneName && [z.ownerName, z.ownerRecordName].every((n) => !n || n === owner || n === "_defaultOwner")) && typeof field2?.value === "string" && field2.value.length < 4096 && field2.isEncrypted !== false);
+  const j = JSON.parse(field2.value);
+  requireValid(j?.version === 1 && uuid.test(j.id) && row.recordName === key(j.id) && uuid.test(j.owner) && digest.test(j.source) && origins.has(j.origin) && typeof j.revision === "string" && (j.state === "pending" || j.revision || j.state === "cancelled") && Number.isSafeInteger(j.until) && (writable(j) ? j.until > 0 : terminal.has(j.state) && j.until === 0));
+  return j;
+}
+function revisedRequest(row, account, previous, source, options, now = Date.now()) {
+  let job;
+  try {
+    job = readRequest(row, account);
+  } catch {
+    return null;
+  }
+  if (!writable(job) || job.id !== previous.id || job.source !== previous.bodyFingerprint || job.revision && job.revision !== previous.revision) return null;
+  const next = options?.owner === job.owner && options?.origin === job.origin && digest.test(source) ? { ...job, state: "pending", revision: "", source, until: now + 3e4 } : { ...job, state: "cancelled", until: 0 };
+  return operation(next, row.recordChangeTag);
+}
+
 // ../../website/app/cloudkit-share-reader.mjs
 var containerIdentifier = "iCloud.com.noahveenstra.arbor";
 var maxAssetBytes = 32 * 1024 * 1024;
@@ -1711,10 +1756,10 @@ function operationOf(pathname) {
   const database = parts.indexOf("database");
   if (database < 0 || parts.length < database + 5) return { scope: "", operation: "" };
   const scope = parts[database + 4] || "";
-  const operation = parts.slice(database + 5).join("/");
+  const operation2 = parts.slice(database + 5).join("/");
   return {
     scope: scope === "private" || scope === "shared" || scope === "public" ? scope : "",
-    operation
+    operation: operation2
   };
 }
 function zoneName(body) {
@@ -1723,7 +1768,7 @@ function zoneName(body) {
 }
 function storageScan(body) {
   const keys = Array.isArray(body?.desiredKeys) ? body.desiredKeys : [];
-  return Array.isArray(body?.desiredRecordTypes) && keys.some((key) => key === "asset" || key === "body" || key === "bodyAsset");
+  return Array.isArray(body?.desiredRecordTypes) && keys.some((key2) => key2 === "asset" || key2 === "body" || key2 === "bodyAsset");
 }
 function lookupCount(body) {
   if (Array.isArray(body?.records)) return body.records.length;
@@ -1731,30 +1776,30 @@ function lookupCount(body) {
   return 0;
 }
 function classifyCloudKitRequest({ pathname = "", body = null } = {}) {
-  const { scope, operation } = operationOf(pathname);
-  const zone = zoneName(body);
+  const { scope, operation: operation2 } = operationOf(pathname);
+  const zone2 = zoneName(body);
   const storage = storageScan(body);
   let family = "other";
-  if (operation === "changes/zone" && storage) family = scope === "shared" ? "storage-shared" : "storage-private";
-  else if (operation === "zones/list") family = scope === "shared" ? "storage-shared" : "storage-private";
-  else if (operation === "changes/zone" && (zone === "ArborNotes" || zone === "com.apple.coredata.cloudkit.zone")) family = "legacy-delta";
-  else if (operation === "changes/zone" && zone === "ArborRichDocuments-v1") family = "rich-delta";
-  else if (operation === "changes/zone" && zone === "ArborCollaborativeNotes-v1" && !storage) family = "attachments";
-  else if (operation === "changes/zone" && attachmentZones.has(zone)) family = "attachments";
-  else if (operation === "records/lookup" && zone === "ArborNoteVersionsV1") family = "history-repair";
-  else if (operation === "records/lookup" && (settingsZones.has(zone) || zone === "ArborFilingProvenanceV1")) family = "settings-identity";
-  else if (operation === "records/lookup" && attachmentZones.has(zone)) family = "attachments";
-  else if (operation === "records/lookup" && (zone === "ArborNotes" || zone === "ArborRichDocuments-v1" || zone === "com.apple.coredata.cloudkit.zone") && lookupCount(body) <= 1) family = "open-note";
-  else if (operation === "records/lookup") family = "settings-identity";
-  else if ((operation === "records/modify" || operation === "records/save") && zone === "ArborNoteVersionsV1") family = "history-repair";
-  else if ((operation === "records/modify" || operation === "records/save") && attachmentZones.has(zone)) family = "attachments";
-  else if (operation === "records/modify" || operation === "records/save" || operation === "assets/upload") {
-    family = attachmentZones.has(zone) || operation === "assets/upload" ? "attachments" : "save-filing";
-  } else if (operation.startsWith("users/") || operation === "zones/modify") family = "settings-identity";
+  if (operation2 === "changes/zone" && storage) family = scope === "shared" ? "storage-shared" : "storage-private";
+  else if (operation2 === "zones/list") family = scope === "shared" ? "storage-shared" : "storage-private";
+  else if (operation2 === "changes/zone" && (zone2 === "ArborNotes" || zone2 === "com.apple.coredata.cloudkit.zone")) family = "legacy-delta";
+  else if (operation2 === "changes/zone" && zone2 === "ArborRichDocuments-v1") family = "rich-delta";
+  else if (operation2 === "changes/zone" && zone2 === "ArborCollaborativeNotes-v1" && !storage) family = "attachments";
+  else if (operation2 === "changes/zone" && attachmentZones.has(zone2)) family = "attachments";
+  else if (operation2 === "records/lookup" && zone2 === "ArborNoteVersionsV1") family = "history-repair";
+  else if (operation2 === "records/lookup" && (settingsZones.has(zone2) || zone2 === "ArborFilingProvenanceV1")) family = "settings-identity";
+  else if (operation2 === "records/lookup" && attachmentZones.has(zone2)) family = "attachments";
+  else if (operation2 === "records/lookup" && (zone2 === "ArborNotes" || zone2 === "ArborRichDocuments-v1" || zone2 === "com.apple.coredata.cloudkit.zone") && lookupCount(body) <= 1) family = "open-note";
+  else if (operation2 === "records/lookup") family = "settings-identity";
+  else if ((operation2 === "records/modify" || operation2 === "records/save") && zone2 === "ArborNoteVersionsV1") family = "history-repair";
+  else if ((operation2 === "records/modify" || operation2 === "records/save") && attachmentZones.has(zone2)) family = "attachments";
+  else if (operation2 === "records/modify" || operation2 === "records/save" || operation2 === "assets/upload") {
+    family = attachmentZones.has(zone2) || operation2 === "assets/upload" ? "attachments" : "save-filing";
+  } else if (operation2.startsWith("users/") || operation2 === "zones/modify") family = "settings-identity";
   return {
     family: familyName(family),
     scope: scope === "shared" ? "shared" : scope === "private" ? "private" : "other",
-    operation: operation || "unknown"
+    operation: operation2 || "unknown"
   };
 }
 function httpCategory(status) {
@@ -1821,7 +1866,7 @@ function responseRetryDelay(response, payload, fallback = 2e3) {
       retryAfter: payload?.retryAfter ?? header
     }, fallback),
     ...Array.isArray(payload?.records) ? payload.records.map((record) => cloudKitRetryDelay(record, fallback)) : [],
-    ...Array.isArray(payload?.zones) ? payload.zones.map((zone) => cloudKitRetryDelay(zone, fallback)) : []
+    ...Array.isArray(payload?.zones) ? payload.zones.map((zone2) => cloudKitRetryDelay(zone2, fallback)) : []
   ].filter((delay) => delay !== null);
   return delays.length ? Math.max(...delays, (header ?? 0) * 1e3) : null;
 }
@@ -2178,13 +2223,13 @@ function cloudKitFailure(payload) {
   const reason = !topReason || topReason === "Atomic failure" ? nestedReason || topReason : topReason;
   return { code: code2, reason };
 }
-function cloudKitError(message, payload, { operation = null, httpStatus = null } = {}) {
+function cloudKitError(message, payload, { operation: operation2 = null, httpStatus = null } = {}) {
   const failure = cloudKitFailure(payload);
   const error = new Error(`${message} (${failure.code}).`);
   error.code = failure.code;
   if (failure.reason) error.reason = failure.reason;
   if (Number.isFinite(payload?.retryAfter) && payload.retryAfter >= 0) error.retryAfter = payload.retryAfter;
-  if (typeof operation === "string" && /^[a-z]+(?:\/[a-z]+)+$/.test(operation)) error.operation = operation;
+  if (typeof operation2 === "string" && /^[a-z]+(?:\/[a-z]+)+$/.test(operation2)) error.operation = operation2;
   if (Number.isInteger(httpStatus) && httpStatus >= 0) error.httpStatus = httpStatus;
   return error;
 }
@@ -2281,9 +2326,9 @@ var CloudKitEncryptedWebServices = class {
     if (!zoneID || typeof zoneID.zoneName !== "string" || !zoneID.zoneName || zoneID.zoneName === "_defaultZone") {
       throw new TypeError("A custom record zone is required.");
     }
-    const zone = { zoneID };
-    if (syncToken) zone.syncToken = syncToken;
-    return this.#request("changes/zone", { zones: [zone], resultsLimit });
+    const zone2 = { zoneID };
+    if (syncToken) zone2.syncToken = syncToken;
+    return this.#request("changes/zone", { zones: [zone2], resultsLimit });
   }
   lookupRecords(recordNames, zoneID, desiredKeys) {
     if (!Array.isArray(recordNames) || recordNames.some((name) => typeof name !== "string" || !name)) {
@@ -2304,11 +2349,11 @@ var CloudKitEncryptedWebServices = class {
       ...zoneID ? { zoneID } : {}
     });
   }
-  updateMetadataRecord(operation, zoneID) {
-    if (!operation || operation.operationType !== "update" || !operation.record || typeof operation.record.recordType !== "string" || typeof operation.record.recordName !== "string" || typeof operation.record.recordChangeTag !== "string" || !operation.record.recordChangeTag || !operation.record.fields || typeof operation.record.fields !== "object" || !Object.keys(operation.record.fields).length) {
+  updateMetadataRecord(operation2, zoneID) {
+    if (!operation2 || operation2.operationType !== "update" || !operation2.record || typeof operation2.record.recordType !== "string" || typeof operation2.record.recordName !== "string" || typeof operation2.record.recordChangeTag !== "string" || !operation2.record.recordChangeTag || !operation2.record.fields || typeof operation2.record.fields !== "object" || !Object.keys(operation2.record.fields).length) {
       throw new TypeError("A revision-checked metadata update is required.");
     }
-    return this.modifyRecords([operation], zoneID, true).then((payload) => {
+    return this.modifyRecords([operation2], zoneID, true).then((payload) => {
       const result = payload.records && payload.records[0];
       if (!result || result.serverErrorCode) {
         throw cloudKitError("CloudKit note metadata update failed", result || payload, { operation: "records/modify" });
@@ -2428,21 +2473,21 @@ var CloudKitEncryptedWebServices = class {
       return once();
     });
   }
-  request(operation, body, method = "POST") {
-    if (typeof operation !== "string" || !/^[a-z]+(?:\/[a-z]+)+$/.test(operation)) throw new TypeError("A valid CloudKit operation is required.");
+  request(operation2, body, method = "POST") {
+    if (typeof operation2 !== "string" || !/^[a-z]+(?:\/[a-z]+)+$/.test(operation2)) throw new TypeError("A valid CloudKit operation is required.");
     if (method !== "GET" && method !== "POST") throw new TypeError("A valid CloudKit method is required.");
-    return this.#request(operation, body, method);
+    return this.#request(operation2, body, method);
   }
-  #request(operation, body, method = "POST") {
-    const request = () => this.#send(operation, body, method);
+  #request(operation2, body, method = "POST") {
+    const request = () => this.#send(operation2, body, method);
     const result = this.pending.then(request, request);
     this.pending = result.catch(() => void 0);
     return result;
   }
-  async #send(operation, body, method = "POST") {
+  async #send(operation2, body, method = "POST") {
     const token = this.authTokenStore.getToken(this.containerIdentifier);
     if (typeof token !== "string" || !token) throw new Error("Sign in to CloudKit before running this request.");
-    const url = new URL(`${CLOUDKIT_WEB_SERVICES}/${encodeURIComponent(this.containerIdentifier)}/${encodeURIComponent(this.environment)}/${this.databaseScope}/${operation}`);
+    const url = new URL(`${CLOUDKIT_WEB_SERVICES}/${encodeURIComponent(this.containerIdentifier)}/${encodeURIComponent(this.environment)}/${this.databaseScope}/${operation2}`);
     url.searchParams.set("ckAPIToken", this.apiToken);
     url.searchParams.set("ckWebAuthToken", token);
     let response;
@@ -2451,11 +2496,11 @@ var CloudKitEncryptedWebServices = class {
         method: "POST",
         headers: { "Content-Type": "text/plain; charset=UTF-8" },
         body: JSON.stringify(body),
-        ...this.authorizeAssetRelay && operation === "assets/upload" ? { arborAssetAuthorization: true } : {}
+        ...this.authorizeAssetRelay && operation2 === "assets/upload" ? { arborAssetAuthorization: true } : {}
       });
     } catch (error) {
       if (cloudKitRetryDelay(error) !== null) throw error;
-      throw cloudKitError("CloudKit Web Services did not return a usable response", { serverErrorCode: "NETWORK_ERROR" }, { operation });
+      throw cloudKitError("CloudKit Web Services did not return a usable response", { serverErrorCode: "NETWORK_ERROR" }, { operation: operation2 });
     }
     let payload;
     try {
@@ -2464,10 +2509,10 @@ var CloudKitEncryptedWebServices = class {
       if (response?.status === 429) throw cloudKitError(
         "iCloud is temporarily limiting requests.",
         { serverErrorCode: "THROTTLED", retryAfter: retryAfterHeader(response) },
-        { operation, httpStatus: 429 }
+        { operation: operation2, httpStatus: 429 }
       );
       throw cloudKitError("CloudKit Web Services returned an unreadable response", { serverErrorCode: "INVALID_RESPONSE" }, {
-        operation,
+        operation: operation2,
         httpStatus: response && response.status
       });
     }
@@ -2475,18 +2520,18 @@ var CloudKitEncryptedWebServices = class {
     const replacement = typeof headerToken === "string" && headerToken || payload && payload.ckWebAuthToken;
     const retryDelay = responseRetryDelay(response, payload, 0);
     if (replacement || retryDelay === null) this.authTokenStore.putToken(this.containerIdentifier, replacement || null);
-    const zoneAlreadyExists = operation === "zones/modify" && ["ZONE_ALREADY_EXISTS", "ALREADY_EXISTS", "EXISTS"].includes(safeErrorCode(payload));
+    const zoneAlreadyExists = operation2 === "zones/modify" && ["ZONE_ALREADY_EXISTS", "ALREADY_EXISTS", "EXISTS"].includes(safeErrorCode(payload));
     if (!response.ok && !zoneAlreadyExists || payload.serverErrorCode && !zoneAlreadyExists) {
       throw cloudKitError("CloudKit Web Services request failed", {
         ...payload,
         serverErrorCode: payload?.serverErrorCode ?? (response.status === 429 ? "THROTTLED" : void 0),
         retryAfter: retryDelay > 0 ? retryDelay / 1e3 : payload?.retryAfter
-      }, { operation, httpStatus: response.status });
+      }, { operation: operation2, httpStatus: response.status });
     }
     if (retryDelay !== null && !replacement) return payload;
     if (typeof replacement !== "string" || !replacement) {
       throw cloudKitError("CloudKit did not return a replacement authentication token", { serverErrorCode: "MISSING_AUTH_TOKEN" }, {
-        operation,
+        operation: operation2,
         httpStatus: response.status
       });
     }
@@ -2506,10 +2551,10 @@ function attachmentAssetValue(upload, byteCount) {
     throw new Error("The attachment upload is incomplete.");
   }
   const value = {};
-  for (const key of writableAssetKeys) {
-    const part = upload[key];
+  for (const key2 of writableAssetKeys) {
+    const part = upload[key2];
     if (typeof part !== "string" || !part) throw new Error("The attachment upload is incomplete.");
-    value[key] = part;
+    value[key2] = part;
   }
   value.size = byteCount;
   return value;
@@ -2526,7 +2571,7 @@ function ordered(value, depth = 0) {
     if (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) {
       throw new TypeError("Expected a JSON object");
     }
-    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, ordered(value[key], depth + 1)]));
+    return Object.fromEntries(Object.keys(value).sort().map((key2) => [key2, ordered(value[key2], depth + 1)]));
   }
   if (typeof value === "string" && value.isWellFormed()) return value;
   if (typeof value === "boolean" || Number.isSafeInteger(value)) return value;
@@ -2550,7 +2595,7 @@ function decodeDocument(bytes) {
 
 // generated-title.mjs
 var generatedTitlePrefix = "generated-title-";
-var uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u;
+var uuid2 = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u;
 var fingerprintPattern = /^[0-9a-f]{64}$/u;
 var encoder2 = new TextEncoder();
 var placeholders = /* @__PURE__ */ new Set(["untitled", "new note", "voice note"]);
@@ -2558,7 +2603,7 @@ var graphemes = new Intl.Segmenter(void 0, { granularity: "grapheme" });
 function generatedTitleNoteID(recordName2) {
   if (typeof recordName2 !== "string" || !recordName2.startsWith(generatedTitlePrefix)) return null;
   const id = recordName2.slice(generatedTitlePrefix.length);
-  return uuid.test(id) ? id : null;
+  return uuid2.test(id) ? id : null;
 }
 function readGeneratedTitlePayload(value, noteID) {
   if (typeof value !== "string" || encoder2.encode(value).length > 8192) return null;
@@ -2568,7 +2613,7 @@ function readGeneratedTitlePayload(value, noteID) {
   } catch {
     return null;
   }
-  if (!payload || Object.keys(payload).sort().join(",") !== "bodyFingerprint,noteID,title,version" || payload.version !== 1 || payload.noteID !== noteID || !uuid.test(noteID) || typeof payload.bodyFingerprint !== "string" || !fingerprintPattern.test(payload.bodyFingerprint) || typeof payload.title !== "string" || !payload.title || payload.title !== payload.title.trim() || encoder2.encode(payload.title).length > 2048 || placeholders.has(payload.title.toLowerCase()) || /[\r\n\u0085\u2028\u2029]/u.test(payload.title) || [...graphemes.segment(payload.title)].length > 100) return null;
+  if (!payload || Object.keys(payload).sort().join(",") !== "bodyFingerprint,noteID,title,version" || payload.version !== 1 || payload.noteID !== noteID || !uuid2.test(noteID) || typeof payload.bodyFingerprint !== "string" || !fingerprintPattern.test(payload.bodyFingerprint) || typeof payload.title !== "string" || !payload.title || payload.title !== payload.title.trim() || encoder2.encode(payload.title).length > 2048 || placeholders.has(payload.title.toLowerCase()) || /[\r\n\u0085\u2028\u2029]/u.test(payload.title) || [...graphemes.segment(payload.title)].length > 100) return null;
   return payload;
 }
 function matchingGeneratedTitle(note, metadata) {
@@ -2578,12 +2623,12 @@ function matchingGeneratedTitle(note, metadata) {
 
 // cloudkit-document.mjs
 var richDocumentZone = Object.freeze({ zoneName: "ArborRichDocuments-v1" });
-var type = "ArborNote";
+var type2 = "ArborNote";
 var inlineLimit = 256 * 1024;
-var uuid2 = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u;
+var uuid3 = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u;
 var text = new TextDecoder("utf-8", { fatal: true });
 var utf82 = new TextEncoder();
-var field = (type2, value) => ({ type: type2, value });
+var field = (type3, value) => ({ type: type3, value });
 var InvalidRichRecord = class extends Error {
 };
 function changedError(current, writeRejected = false) {
@@ -2593,7 +2638,7 @@ function changedError(current, writeRejected = false) {
   );
 }
 var missing = /* @__PURE__ */ new Set(["UNKNOWN_ITEM", "RECORD_NOT_FOUND", "NOT_FOUND", "ZONE_NOT_FOUND"]);
-async function digest(bytes) {
+async function digest2(bytes) {
   const hash = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -2601,7 +2646,7 @@ function sameBytes(left, right) {
   return left.length === right.length && left.every((byte, index) => byte === right[index]);
 }
 function recordName(id) {
-  if (!uuid2.test(id)) throw new TypeError("Expected a lowercase note UUID.");
+  if (!uuid3.test(id)) throw new TypeError("Expected a lowercase note UUID.");
   return "rich-note-" + id;
 }
 function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset = fetch }) {
@@ -2639,14 +2684,14 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
       throw error;
     }
   }
-  function ownZone(zone) {
-    if (!zone || zone.zoneName !== richDocumentZone.zoneName) return false;
-    const owner = zone.ownerRecordName || zone.ownerName;
+  function ownZone(zone2) {
+    if (!zone2 || zone2.zoneName !== richDocumentZone.zoneName) return false;
+    const owner = zone2.ownerRecordName || zone2.ownerName;
     return !owner || !accountID || owner === accountID || owner === "_defaultOwner";
   }
   async function readRecord(id, record) {
     const fields = record.fields;
-    if (record.zoneID && !ownZone(record.zoneID) || record.recordName !== recordName(id) || record.recordType !== type || !record.recordChangeTag || fields?.noteUUID?.value !== id || fields.schemaEpoch?.value !== 2) {
+    if (record.zoneID && !ownZone(record.zoneID) || record.recordName !== recordName(id) || record.recordType !== type2 || !record.recordChangeTag || fields?.noteUUID?.value !== id || fields.schemaEpoch?.value !== 2) {
       throw new InvalidRichRecord("iCloud returned an incompatible note identity or format.");
     }
     let body;
@@ -2662,7 +2707,7 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
     } else {
       throw new InvalidRichRecord("iCloud returned an unsupported rich note encoding.");
     }
-    if (await digest(body) !== fields.contentFingerprint?.value) throw new InvalidRichRecord("The rich note checksum did not match.");
+    if (await digest2(body) !== fields.contentFingerprint?.value) throw new InvalidRichRecord("The rich note checksum did not match.");
     try {
       decodeDocument(body);
     } catch (error) {
@@ -2729,7 +2774,7 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
       }) : await client.fetchRecordZoneChanges(richDocumentZone, cursor, 50);
       checkSession();
       if (filingIds && (result.zones?.length !== 1 || result.zones[0].moreComing != null && typeof result.zones[0].moreComing !== "boolean")) throw new Error("Incomplete private rich-note zone.");
-      page = result.zones?.find((zone) => ownZone(zone.zoneID));
+      page = result.zones?.find((zone2) => ownZone(zone2.zoneID));
       if (!page) throw new Error("iCloud returned a different rich-note zone.");
       if (page.serverErrorCode) throw Object.assign(new Error("The rich-note list could not be refreshed."), { code: page.serverErrorCode });
     } catch (error) {
@@ -2741,13 +2786,23 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
       throw new Error("iCloud returned an incomplete rich-note change page.");
     }
     const entries = [];
-    const generatedTitles = [];
+    const generatedTitles = [], filingRequests = [];
     if (proposalMetadata && page.deletedRecords != null && !Array.isArray(page.deletedRecords)) {
       throw new Error("iCloud returned incomplete rich-note deletions.");
     }
     const records = proposalMetadata ? [...page.records, ...(page.deletedRecords || []).map((record) => ({ ...record, deleted: true }))] : page.records;
     for (const record of records) {
       const name = record.recordName;
+      if (!filingIds && name?.startsWith("filing-v1-")) {
+        let job;
+        try {
+          job = readRequest(record, accountID);
+        } catch {
+          job = null;
+        }
+        filingRequests.push({ id: name.slice(10), job });
+        continue;
+      }
       const generatedTitleID = !filingIds && generatedTitleNoteID(name);
       if (generatedTitleID) {
         if (record.zoneID && !ownZone(record.zoneID)) continue;
@@ -2757,7 +2812,7 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
       }
       if (typeof name !== "string" || !name.startsWith("rich-note-")) continue;
       const id = name.slice("rich-note-".length);
-      if (!uuid2.test(id)) {
+      if (!uuid3.test(id)) {
         if (filingIds) throw new Error("Invalid rich-note identity.");
         continue;
       }
@@ -2766,7 +2821,7 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
       if (proposalMetadata && !record.deleted) {
         const fields2 = record.fields;
         const path2 = fields2?.relativePath?.value;
-        if (record.recordType !== type || fields2?.schemaEpoch?.value !== 2 || fields2?.noteUUID?.value !== id || !record.recordChangeTag || path2 != null && typeof path2 !== "string") {
+        if (record.recordType !== type2 || fields2?.schemaEpoch?.value !== 2 || fields2?.noteUUID?.value !== id || !record.recordChangeTag || path2 != null && typeof path2 !== "string") {
           entries.push({ id, omitted: true });
           continue;
         }
@@ -2780,7 +2835,7 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
         });
         continue;
       }
-      if (record.deleted || record.recordType !== type || record.fields?.schemaEpoch?.value !== 2) {
+      if (record.deleted || record.recordType !== type2 || record.fields?.schemaEpoch?.value !== 2) {
         if (filingIds && !record.deleted) throw new Error("Unknown rich-note format.");
         entries.push({ id, removed: true });
         continue;
@@ -2819,9 +2874,21 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
       });
     }
     checkSession();
-    return { entries, generatedTitles, cursor: page.syncToken || cursor, more: !!page.moreComing };
+    return { entries, generatedTitles, filingRequests, cursor: page.syncToken || cursor, more: !!page.moreComing };
   }
-  async function moveFolder(id, revision, fromFolder, toFolder, canWrite, validate2 = async () => true) {
+  async function outstanding(current, fingerprint, options) {
+    if (!current || current.shared || current.archived || current.path != null) return null;
+    let row;
+    try {
+      row = await client.lookupRecord("filing-v1-" + current.id, ["payloadJSON"], richDocumentZone);
+    } catch (error) {
+      if (missing.has(error.code)) return null;
+      throw error;
+    }
+    checkSession();
+    return revisedRequest(row, accountID, current, fingerprint, options);
+  }
+  async function moveFolder(id, revision, fromFolder, toFolder, canWrite, validate2 = async () => true, lease) {
     const name = recordName(id);
     const current = await read(id);
     const validPath = (path2) => typeof path2 === "string" && (!path2 || path2.split("/").every((part) => part && part !== "." && part !== ".."));
@@ -2830,14 +2897,25 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
     const filename = current.path?.split("/").pop() || name;
     const path = toFolder ? toFolder + "/" + filename : filename;
     checkSession();
-    const result = await client.modifyRecords([{ operationType: "update", record: {
+    const operations = [{ operationType: "update", record: {
       recordName: name,
-      recordType: type,
+      recordType: type2,
       recordChangeTag: revision,
       fields: { relativePath: field("STRING", path) }
-    } }], richDocumentZone, true);
+    } }];
+    if (lease) {
+      const terminal2 = lease.placement();
+      if (!terminal2 || terminal2.record.recordName !== "filing-v1-" + id || lease.revision !== revision) throw changedError();
+      operations.push(terminal2);
+    } else if (!fromFolder) {
+      const cancel = await outstanding(current);
+      if (cancel) operations.push(cancel);
+      if (!canWrite()) throw changedError();
+    }
+    const result = await client.modifyRecords(operations, richDocumentZone, true);
+    if (lease && result.records?.some((row) => row.serverErrorCode)) throw changedError();
     const reply = result.records?.[0];
-    if (!reply || reply.serverErrorCode || reply.recordName !== name || reply.recordType !== type || !reply.recordChangeTag || reply.recordChangeTag === revision) throw changedError();
+    if (!reply || reply.serverErrorCode || reply.recordName !== name || reply.recordType !== type2 || !reply.recordChangeTag || reply.recordChangeTag === revision) throw changedError();
     const saved = await read(id);
     if (saved?.revision !== reply.recordChangeTag || saved.path !== path || !sameBytes(saved.body, current.body)) throw changedError(saved);
     return saved;
@@ -2853,14 +2931,18 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
     const fields = { archivedAt: nextArchived ? field("TIMESTAMP", archivedAt) : { value: null } };
     if (path !== current.path) fields.relativePath = field("STRING", path);
     checkSession();
-    const result = await client.modifyRecords([{ operationType: "update", record: {
+    const operations = [{ operationType: "update", record: {
       recordName: name,
-      recordType: type,
+      recordType: type2,
       recordChangeTag: revision,
       fields
-    } }], richDocumentZone, true);
+    } }];
+    const cancel = await outstanding(current);
+    if (cancel) operations.push(cancel);
+    if (!canWrite()) throw changedError();
+    const result = await client.modifyRecords(operations, richDocumentZone, true);
     const reply = result.records?.[0];
-    if (!reply || reply.serverErrorCode || reply.recordName !== name || reply.recordType !== type || !reply.recordChangeTag || reply.recordChangeTag === revision) throw changedError();
+    if (!reply || reply.serverErrorCode || reply.recordName !== name || reply.recordType !== type2 || !reply.recordChangeTag || reply.recordChangeTag === revision) throw changedError();
     const saved = await read(id);
     if (saved?.revision !== reply.recordChangeTag || saved.archived !== nextArchived || saved.path !== path || !sameBytes(saved.body, current.body)) throw changedError(saved);
     return saved;
@@ -2878,7 +2960,7 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
     decodeDocument(body);
     if (opened && (opened.id !== id || opened.format !== "arbor.rich-text" || typeof opened.revision !== "string" || !opened.revision || !(opened.body instanceof Uint8Array))) throw new TypeError("Expected the opened rich note revision.");
     const base = opened && { revision: opened.revision, body: Uint8Array.from(opened.body) };
-    const fingerprint = await digest(body);
+    const fingerprint = await digest2(body);
     checkSession();
     if (!opened) await client.ensureRecordZone(richDocumentZone);
     const current = await read(id);
@@ -2904,7 +2986,7 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
       if (opened) fields.bodyAsset = { value: null };
     } else {
       checkSession();
-      const result = await client.requestAssetUploads([{ recordName: name, recordType: type, fieldName: "bodyAsset" }], richDocumentZone);
+      const result = await client.requestAssetUploads([{ recordName: name, recordType: type2, fieldName: "bodyAsset" }], richDocumentZone);
       const token = result?.tokens?.[0];
       if (token?.recordName !== name || token.fieldName !== "bodyAsset") throw new Error("Unexpected rich note upload token.");
       checkSession();
@@ -2914,11 +2996,18 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
       if (opened) fields.body = { value: null };
     }
     checkSession();
-    const record = { recordName: name, recordType: type, fields };
+    const record = { recordName: name, recordType: type2, fields };
     if (base) record.recordChangeTag = base.revision;
     let failure, reply;
     try {
-      const result = await client.modifyRecords([{ operationType: opened ? "update" : "create", record }], richDocumentZone, true);
+      const operations = [{ operationType: opened ? "update" : "create", record }];
+      if (!opened && !folder && archivedAt === null && dates.filing) {
+        operations.push(creationRequest(id, fingerprint, dates.filing));
+      } else if (opened && dates.checkFiling) {
+        const next = await outstanding(current, fingerprint, dates.filing);
+        if (next) operations.push(next);
+      }
+      const result = await client.modifyRecords(operations, richDocumentZone, true);
       reply = result?.records?.[0];
       if (reply?.serverErrorCode) throw Object.assign(new Error(withCloudKitReason("iCloud rejected the rich note save (" + reply.serverErrorCode + ").", reply)), {
         code: reply.serverErrorCode,
@@ -2932,7 +3021,7 @@ function cloudKitDocuments({ config, transport, isCurrent, accountID, fetchAsset
     const saved = await read(id);
     if (saved && sameBytes(saved.body, body)) {
       checkSession();
-      const writtenHere = !failure && reply?.recordName === name && reply.recordType === type && reply.recordChangeTag === saved.revision;
+      const writtenHere = !failure && reply?.recordName === name && reply.recordType === type2 && reply.recordChangeTag === saved.revision;
       return { ...saved, writtenHere, createdHere: !opened && writtenHere };
     }
     if (opened && saved && saved.revision !== base.revision) {
@@ -2966,8 +3055,8 @@ function renderBody(element2, document2, safeHref) {
       node2 = parent;
     }
     const marks = run.marks || {};
-    for (const [key, tag] of [["bold", "strong"], ["italic", "em"], ["strike", "s"], ["underline", "u"], ["code", "code"]]) {
-      if (marks[key]) wrap2(tag);
+    for (const [key2, tag] of [["bold", "strong"], ["italic", "em"], ["strike", "s"], ["underline", "u"], ["code", "code"]]) {
+      if (marks[key2]) wrap2(tag);
     }
     if (marks.highlight) {
       wrap2("mark");
@@ -3048,13 +3137,13 @@ function renderBody(element2, document2, safeHref) {
 
 // node_modules/zwitch/index.js
 var own = {}.hasOwnProperty;
-function zwitch(key, options) {
+function zwitch(key2, options) {
   const settings = options || {};
   function one2(value, ...parameters) {
     let fn = one2.invalid;
     const handlers = one2.handlers;
-    if (value && own.call(value, key)) {
-      const id = String(value[key]);
+    if (value && own.call(value, key2)) {
+      const id = String(value[key2]);
       fn = own.call(handlers, id) ? handlers[id] : one2.unknown;
     }
     if (fn) {
@@ -3071,33 +3160,33 @@ function zwitch(key, options) {
 var own2 = {}.hasOwnProperty;
 function configure(base, extension) {
   let index = -1;
-  let key;
+  let key2;
   if (extension.extensions) {
     while (++index < extension.extensions.length) {
       configure(base, extension.extensions[index]);
     }
   }
-  for (key in extension) {
-    if (own2.call(extension, key)) {
-      switch (key) {
+  for (key2 in extension) {
+    if (own2.call(extension, key2)) {
+      switch (key2) {
         case "extensions": {
           break;
         }
         /* c8 ignore next 4 */
         case "unsafe": {
-          list(base[key], extension[key]);
+          list(base[key2], extension[key2]);
           break;
         }
         case "join": {
-          list(base[key], extension[key]);
+          list(base[key2], extension[key2]);
           break;
         }
         case "handlers": {
-          map(base[key], extension[key]);
+          map(base[key2], extension[key2]);
           break;
         }
         default: {
-          base.options[key] = extension[key];
+          base.options[key2] = extension[key2];
         }
       }
     }
@@ -3520,16 +3609,16 @@ function propertiesFactory(check) {
       /** @type {unknown} */
       node2
     );
-    let key;
-    for (key in check) {
-      if (nodeAsRecord[key] !== checkAsRecord[key]) return false;
+    let key2;
+    for (key2 in check) {
+      if (nodeAsRecord[key2] !== checkAsRecord[key2]) return false;
     }
     return true;
   }
 }
 function typeFactory(check) {
-  return castFactory(type2);
-  function type2(node2) {
+  return castFactory(type3);
+  function type3(node2) {
     return node2 && node2.type === check;
   }
 }
@@ -3875,7 +3964,7 @@ function imagePeek() {
 // node_modules/mdast-util-to-markdown/lib/handle/image-reference.js
 imageReference.peek = imageReferencePeek;
 function imageReference(node2, _, state, info) {
-  const type2 = node2.referenceType;
+  const type3 = node2.referenceType;
   const exit = state.enter("imageReference");
   let subexit = state.enter("label");
   const tracker = state.createTracker(info);
@@ -3898,9 +3987,9 @@ function imageReference(node2, _, state, info) {
   subexit();
   state.stack = stack;
   exit();
-  if (type2 === "full" || !alt || alt !== reference) {
+  if (type3 === "full" || !alt || alt !== reference) {
     value += tracker.move(reference + "]");
-  } else if (type2 === "shortcut") {
+  } else if (type3 === "shortcut") {
     value = value.slice(0, -1);
   } else {
     value += tracker.move("]");
@@ -4040,7 +4129,7 @@ function linkPeek(node2, _, state) {
 // node_modules/mdast-util-to-markdown/lib/handle/link-reference.js
 linkReference.peek = linkReferencePeek;
 function linkReference(node2, _, state, info) {
-  const type2 = node2.referenceType;
+  const type3 = node2.referenceType;
   const exit = state.enter("linkReference");
   let subexit = state.enter("label");
   const tracker = state.createTracker(info);
@@ -4063,9 +4152,9 @@ function linkReference(node2, _, state, info) {
   subexit();
   state.stack = stack;
   exit();
-  if (type2 === "full" || !text4 || text4 !== reference) {
+  if (type3 === "full" || !text4 || text4 !== reference) {
     value += tracker.move(reference + "]");
-  } else if (type2 === "shortcut") {
+  } else if (type3 === "shortcut") {
     value = value.slice(0, -1);
   } else {
     value += tracker.move("]");
@@ -4966,8 +5055,8 @@ function portableMarkdown(bytes) {
       if (line) nodes.push(marks.code ? { type: "inlineCode", value: line } : text3(line));
     }
     if (!nodes.length) return [];
-    for (const [mark, type2] of [["bold", "strong"], ["italic", "emphasis"], ["strike", "delete"]]) {
-      if (marks[mark]) nodes = [{ type: type2, children: nodes }];
+    for (const [mark, type3] of [["bold", "strong"], ["italic", "emphasis"], ["strike", "delete"]]) {
+      if (marks[mark]) nodes = [{ type: type3, children: nodes }];
     }
     if (marks.link) {
       const url = import_markdown.default.safeMarkdownHref(marks.link);
@@ -5116,7 +5205,7 @@ function mergeDisjointRichEdits(baseBytes, localBytes, remoteBytes, mergeText, {
         }
         const children = Array.isArray(node2.items) ? "items" : "blocks";
         if (![node2, local2[i], remote2[i]].every((value) => Array.isArray(value[children]))) return null;
-        const shell = (value) => JSON.stringify(Object.fromEntries(Object.entries(value).filter(([key]) => key !== children)));
+        const shell = (value) => JSON.stringify(Object.fromEntries(Object.entries(value).filter(([key2]) => key2 !== children)));
         let result = node2;
         if ([node2, local2[i], remote2[i]].every((item) => typeof item.checked === "boolean" && Array.isArray(item.blocks))) {
           result = { ...node2, checked: local2[i].checked === node2.checked ? remote2[i].checked : local2[i].checked };

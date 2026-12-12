@@ -72,11 +72,21 @@ function renameDocumentTitle(document, title, privateNote) {
 
 // Discovery keeps the searchable text projection in memory. Opened bodies and unsent edits
 // use the account-scoped journal with the existing sign-out purge prefix.
-export function compositionLibrary({ owner, storage: localStorage = globalThis.localStorage, current, notice, changed, mergeText, preferLocalEdit, canReconcile, paintReconciled, historyAuthor, writeHistory, historyError, filingRevision, readSharedPlacements, moveSharedPlacement, readIndexSnapshot, writeIndexSnapshot, localSimilarities, portableTitle, forgetIntelligence, acknowledgedSave, requestDiscovery, sharedCooldown = () => 0 }) {
+export function compositionLibrary({ owner, storage: localStorage = globalThis.localStorage, filingOptions, resumeFiling, current, notice, changed, mergeText, preferLocalEdit, canReconcile, paintReconciled, historyAuthor, writeHistory, historyError, filingRevision, readSharedPlacements, moveSharedPlacement, readIndexSnapshot, writeIndexSnapshot, localSimilarities, portableTitle, forgetIntelligence, acknowledgedSave, requestDiscovery, sharedCooldown = () => 0 }) {
   const prefix = "arbor.web.draft.rich-v1." + encodeURIComponent(owner) + ".";
   const notes = new Map();
   const handles = new Map();
   const replays = new Map();
+  // Remember pending IDs across cursor advances. Only a fresh conditional
+  // claim, never this cache, authorizes a background move.
+  const requests = new Set();
+  function resume() {
+    for (const id of requests) {
+      const note = notes.get("rich-note-"+id);
+      if (note?.filingEligible && note.shared===false && !note.folderPath && !note.archived &&
+          !note.removed && note.bodyFingerprint) resumeFiling?.(id);
+    }
+  }
   let remote = new Map(), generatedTitles = new Map(), cursor, discovery, pendingDiscovery;
   let discoveryReady = false;
   const reread = new Set();
@@ -264,6 +274,7 @@ export function compositionLibrary({ owner, storage: localStorage = globalThis.l
       }
     }
     generatedTitles = titles;
+    for (const id of cached.filingIDs || []) if (typeof id==="string" && id.length===36) requests.add(id);
     cursor = cached.cursor || undefined;
     loadIndex();
     discoveryReady = true;
@@ -277,7 +288,7 @@ export function compositionLibrary({ owner, storage: localStorage = globalThis.l
     if (!writeIndexSnapshot || !current()) return;
     try {
       await writeIndexSnapshot({ format: 1, cursor: cursor || null,
-        entries: [...remote.entries()], generatedTitles: [...generatedTitles.entries()] });
+        filingIDs:[...requests], entries: [...remote.entries()], generatedTitles: [...generatedTitles.entries()] });
     } catch { /* Local cache failure must not interrupt note editing or sync. */ }
   }
 
@@ -312,7 +323,7 @@ export function compositionLibrary({ owner, storage: localStorage = globalThis.l
     // the next page to back off. Keep the pages and their cursor together until
     // the full snapshot is ready. They cannot authorize filing on their own.
     const scan = pendingDiscovery ??= {
-      token: cursor, updates: new Map(), titleUpdates: new Map(), seen: new Set(),
+      token: cursor, updates: new Map(), titleUpdates: new Map(), filingUpdates:new Map(), seen: new Set(),
       restarted: false, atStart: new Map(notes), remoteAtStart: new Map(remote)
     };
     const { updates, titleUpdates, seen, atStart, remoteAtStart } = scan;
@@ -330,7 +341,7 @@ export function compositionLibrary({ owner, storage: localStorage = globalThis.l
           scan.token = undefined;
           seen.clear();
           updates.clear();
-          titleUpdates.clear();
+          titleUpdates.clear(); scan.filingUpdates.clear();
           continue;
         }
         throw error;
@@ -343,7 +354,10 @@ export function compositionLibrary({ owner, storage: localStorage = globalThis.l
         scan.restarted = true;
         scan.token = undefined;
         updates.clear();
-        titleUpdates.clear();
+        titleUpdates.clear(); scan.filingUpdates.clear();
+      }
+      for (const {id,job} of page.filingRequests || []) {
+        scan.filingUpdates.set(id, job?.state==="pending" || job?.state==="claimed");
       }
       for (const entry of page.generatedTitles || []) {
         titleUpdates.set("rich-note-" + entry.id, entry.value);
@@ -400,12 +414,18 @@ export function compositionLibrary({ owner, storage: localStorage = globalThis.l
           remote.set(name, updated);
           handles.get(name.slice("rich-note-".length))?.applySharedPlacement?.(updated);
         }
+        if (scan.restarted) requests.clear();
+        for (const [id,pending] of scan.filingUpdates) {
+          if (pending) requests.add(id);
+          else requests.delete(id);
+        }
         cursor = page.cursor;
         pendingDiscovery = undefined;
         await rememberRemovals(merged);
         check();
         loadIndex();
         discoveryReady = true;
+        resume();
         changed();
         await persistIndexSnapshot();
         return incoming;
@@ -446,6 +466,7 @@ export function compositionLibrary({ owner, storage: localStorage = globalThis.l
           if (row) throw new Error("A rich note already uses this ID.");
           const time = Date.now();
           row = { id, shared: false, folder: newFolder, created: time, modified: time, base: empty, revision: null, draft: empty };
+          if (!newFolder && filingOptions?.(origin)) row.filingOrigin = origin;
           persist(row);
         } else if (!row) {
           const note = remote.get("rich-note-" + id);
@@ -598,8 +619,11 @@ export function compositionLibrary({ owner, storage: localStorage = globalThis.l
             let confirmed;
             try {
               confirmed = row.revision
-                ? await store.save({ id, revision: row.revision, format: "arbor.rich-text", body: encoder.encode(row.base) }, bytes, { modifiedAt })
-                : await store.create(id, bytes, row.folder, { createdAt: row.created, modifiedAt });
+                ? await store.save({ id, revision: row.revision, format: "arbor.rich-text", body: encoder.encode(row.base) }, bytes, { modifiedAt,
+                    checkFiling: !!(row.filingOrigin || row.filingReceipt || requests.has(id)),
+                    filing: filingOptions?.(row.filingOrigin || row.filingReceipt?.origin) })
+                : await store.create(id, bytes, row.folder, { createdAt: row.created, modifiedAt,
+                  filing: row.filingOrigin && !row.folder ? filingOptions?.(row.filingOrigin) : null });
             } catch (error) {
               check();
               if (error.code !== "SERVER_RECORD_CHANGED" || !row.revision || !error.current) throw error;
@@ -611,9 +635,9 @@ export function compositionLibrary({ owner, storage: localStorage = globalThis.l
             check();
             consecutiveLimits = 0;
             const acknowledged = { ...row, shared: confirmed.shared, revision: confirmed.revision, base: decoder.decode(confirmed.body) };
-            if (row.revision === null && newFolder !== undefined) {
+            if (row.revision === null && (newFolder !== undefined || row.filingOrigin)) {
               const receipt = newUnfiledReceipt({ accountId: owner, noteId: "rich-note-" + id,
-                revision: confirmed.revision, origin, folder: row.folder, created: confirmed.createdHere });
+                revision: confirmed.revision, origin:row.filingOrigin || origin, folder: row.folder, created: confirmed.createdHere });
               if (receipt) acknowledged.filingReceipt = receipt;
             } else if (row.filingReceipt?.revision === row.revision && confirmed.writtenHere) {
               acknowledged.filingReceipt = { ...row.filingReceipt, revision: confirmed.revision };
@@ -730,7 +754,7 @@ export function compositionLibrary({ owner, storage: localStorage = globalThis.l
             row = next;
             remember(row, decodeDocument(encoder.encode(row.draft)));
           },
-          async relocate({ revision, from, to, moveId, undo, approvedRevision, allowed, validate }) {
+          async relocate({ revision, from, to, moveId, undo, approvedRevision, allowed, validate, lease }) {
             const ready = () => clean() && allowed() && row.folder === from &&
               (undo ? row.filingMove === moveId && (row.shared === true ? Boolean(row.filingPlacementRevision) : row.revision === revision) :
                 row.revision === revision && (row.filingReceipt?.revision === revision || approvedRevision === revision && typeof validate === "function"));
@@ -739,7 +763,7 @@ export function compositionLibrary({ owner, storage: localStorage = globalThis.l
               const saved = row.shared === true
                 ? await moveSharedPlacement?.({ noteId: "rich-note-" + id, sourceRevision: row.revision, from, to, moveId,
                   undo: Boolean(undo), allowed: ready, validate })
-                : await store.moveFolder(id, revision, from, to, ready, validate);
+                : await store.moveFolder(id, revision, from, to, ready, validate, lease);
               if (!saved) return false;
               check();
               // Typing can continue after the conditional request leaves the browser.
@@ -953,6 +977,7 @@ export function compositionLibrary({ owner, storage: localStorage = globalThis.l
       });
     },
     connect(authenticatedStore) { check(); store = authenticatedStore; },
+    finishFiling(id) { requests.delete(id); },
     notes, current, prefix, loadIndex, adoptIndex, discover, editableDocument, remapTextSelection, requestTitle,
     get discoveryReady() { return discoveryReady && !discovery && !pendingDiscovery; },
     get saving() { return [...handles.values()].some(handle => handle.saving()); },

@@ -52,7 +52,15 @@ export async function profileSource(library,approvals) {
   const sort = rows=>rows.map(r=>JSON.stringify(r)).sort();
   const folders = sort(library.folders.map(f=>[canonicalID(f.id),f.path]));
   const sources = sort(members.map(e=>[e.id,e.revision,canonicalID(e.folderId)]));
-  return {members,source:await sha256(JSON.stringify([folders,sources]))};
+  // Context is revision-bound but does not confer approval. Keep explicit
+  // placements separate so a prediction cannot manufacture training labels.
+  const pending = new Set(approvals.filter(a=>a.disposition==="pending" && a.accountId===library.snapshot.accountId)
+    .map(a=>JSON.stringify([a.noteId,a.revision,canonicalID(a.folderId)])));
+  const context = library.evidence.filter(e=>e.accountId===library.snapshot.accountId && e.revision &&
+    !e.shared && !e.archived && !e.removed && !e.deleted && e.eligible!==false && e.complete!==false &&
+    !pending.has(JSON.stringify([e.id,e.revision,canonicalID(e.folderId)])));
+  const inputs = sort(context.map(e=>[e.id,e.revision,canonicalID(e.folderId)]));
+  return {members,context,source:await sha256(JSON.stringify([folders,sources,inputs]))};
 }
 
 function restore(row, folder, expected, source) {
@@ -72,7 +80,7 @@ function restore(row, folder, expected, source) {
 }
 
 export async function portableProfiles(store, library, approvals, feedback, cache, current) {
-  const {members,source} = await profileSource(library,approvals);
+  const {members,source,context} = await profileSource(library,approvals);
   const folders = new Map(), pending=[];
   const ids = library.folders.map(f=>canonicalID(f.id));
   if (ids.length>200 || new Set(ids).size!==ids.length)
@@ -100,7 +108,9 @@ export async function portableProfiles(store, library, approvals, feedback, cach
       const profile = computed.folders.get(folder.id);
       const {subjects,examples,confidence} = profile;
       const rows = profile.members.map(m=>({id:m.id,revision:revisions.get(m.id),terms:m.terms}));
-      await store.save(name,{version:1,id,source,members:rows,subjects,examples,confidence},prior,current);
+      const references = context.filter(e=>canonicalID(e.folderId)===id)
+        .map(e=>({id:e.id,revision:e.revision})).sort((a,b)=>a.id.localeCompare(b.id));
+      await store.save(name,{version:1,id,source,members:rows,subjects,examples,confidence,references},prior,current);
     }
   }
   void publish().catch(()=>{}); // Reconcile again on the next verified snapshot.

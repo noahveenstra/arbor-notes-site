@@ -1,6 +1,13 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.2.18";
+export const WEB_VERSION = "0.2.19";
 export const releaseNotes = [
+  {
+    version: "0.2.19", date: "2026-12-12",
+    Improved: [
+      "Auto-file compares new notes with the contents of your folders. Long dictations need agreement across multiple passages.",
+      "If the device that created a note closes before filing finishes, another updated device can pick up the pending request."
+    ],
+  },
   {
     version: "0.2.18", date: "2026-12-12",
     New: [

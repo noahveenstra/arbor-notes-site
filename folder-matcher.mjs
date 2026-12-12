@@ -87,15 +87,32 @@ export function matchExistingFolder(input) {
     const weight = 1 + Math.log(1 + (profiles.length - frequency + 0.5) / (frequency + 0.5));
     return [term, weight];
   }));
-  const totalWeight = Array.from(weights.values()).reduce(function (sum, weight) { return sum + weight; }, 0);
+  let totalWeight = Array.from(weights.values()).reduce(function (sum, weight) { return sum + weight; }, 0);
 
+  // A long transcript can overlap a folder on dozens of unrelated words.
+  // Limit each term to its strongest *local* support: a match within one
+  // example is more useful than vocabulary pooled across a large folder.
+  const passages = note.body.split(/[.!?;\n]+/u).map(tokens).filter(t=>t.length>=2);
+  const coverage = new Map();
+  for (const part of passages) for (const t of part) coverage.set(t,1+(coverage.get(t)||0));
+  if (passages.length>=4) {
+    for (const t of queryTerms) {
+      // Repetition across many contexts is not independent evidence.
+      weights.set(t,weights.get(t)/Math.sqrt(Math.max(1,coverage.get(t)||0)));
+    }
+    totalWeight = [...weights.values()].reduce((sum,w)=>sum+w,0);
+  }
   const ranked = profiles.map(function (profile) {
     const matchedTerms = queryTerms.filter(function (term) {
       return profile.pathTerms.has(term) || profile.evidenceTerms.has(term);
     });
     const evidenceTerms = matchedTerms.filter(function (term) { return profile.evidenceTerms.has(term); });
     const pathTerms = matchedTerms.filter(function (term) { return profile.pathTerms.has(term); });
-    const matchedWeight = matchedTerms.reduce(function (sum, term) { return sum + weights.get(term); }, 0);
+    const weightOf = terms => terms.reduce((sum,term)=>sum+weights.get(term),0);
+    const pooled = weightOf(matchedTerms);
+    const strongest = profile.evidenceRecords.reduce((high,record)=>Math.max(high,
+      weightOf(matchedTerms.filter(t=>record.has(t)||profile.pathTerms.has(t)))),0);
+    const matchedWeight = passages.length>=4 ? .25*pooled + .75*strongest : pooled;
     return {
       folderId: profile.id,
       name: profile.name,

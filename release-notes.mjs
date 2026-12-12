@@ -1,6 +1,13 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.82";
+export const WEB_VERSION = "0.1.83";
 export const releaseNotes = [
+  {
+    version: "0.1.83", date: "2026-12-11",
+    Fixed: [
+      "In Quick Capture, choose All Notes at the top of the folder menu or type /all to clear a folder choice.",
+      "Quick Capture recognizes the same words across formatting changes. If the note is already in another folder, you can keep it there. When the text differs, you can compare the saved text before creating a new note."
+    ],
+  },
   {
     version: "0.1.82", date: "2026-12-11",
     Fixed: [

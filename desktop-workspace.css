@@ -206,7 +206,10 @@
   font: 500 15px/1.4 var(--font-sans);
 }
 #capture-status:empty { display: none; }
-.capture-save-new {
+#capture-status details { margin-top: 6px; }
+#capture-status summary { cursor: pointer; color: var(--label); }
+#capture-status details div { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.capture-save-new, .capture-keep-location {
   padding: 0;
   border: 0;
   background: none;

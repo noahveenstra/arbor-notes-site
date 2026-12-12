@@ -8294,6 +8294,7 @@
     }
     draft.folder = path;
     draft.retryOnReconnect = false;
+    clearCaptureConflictNotice();
     dismissCaptureCommand();
     closeCaptureFolderMenu();
     syncCaptureComposer();
@@ -8326,7 +8327,9 @@
       const start = value.lastIndexOf("/", end - 1);
       if (start < end - event.data.length || (start && !/\s/u.test(value[start - 1])) ||
           (end < value.length && !/\s/u.test(value[end]))) return;
-      command = { start, paths: orderedFoldersForTree().map(folder => folder.path) };
+      const paths = orderedFoldersForTree().map(folder => folder.path);
+      if (captureDraft?.folder) paths.unshift("");
+      command = { start, paths };
       captureCommand = command;
     }
     const query = value.slice(command.start + 1, end);
@@ -8353,7 +8356,7 @@
       item.className = "capture-folder-option";
       item.setAttribute("role", "option");
       item.setAttribute("aria-selected", "false");
-      item.title = path;
+      item.title = path || "All Notes";
       const label = document.createElement("span");
       label.textContent = captureFolderLabel(path);
       item.append(folderIcon(), label);
@@ -8436,14 +8439,13 @@
     if (!menu) return;
     const current = captureDraft?.folder || "";
     menu.replaceChildren();
-    function addRow(path, depth, currentShortcut = false) {
+    function addRow(path, depth) {
       const button = document.createElement("button");
       button.type = "button";
       button.title = path || "All Notes";
       button.className = "capture-folder-option";
-      button.setAttribute("role", currentShortcut ? "menuitem" : "menuitemradio");
-      if (currentShortcut) button.setAttribute("aria-label", "Current destination, " + captureFolderLabel(path));
-      else button.setAttribute("aria-checked", String(path === current));
+      button.setAttribute("role", "menuitemradio");
+      button.setAttribute("aria-checked", String(path === current));
       button.tabIndex = -1;
       button.style.paddingLeft = (10 + depth * 10) + "px";
       button.appendChild(folderIcon());
@@ -8459,8 +8461,8 @@
       return button;
     }
     const folders = orderedFoldersForTree();
-    const currentInTree = folders.some(folder => folder.path === current);
-    addRow(current, 0, currentInTree);
+    // Always offer a way out of a folder, even if the folder list is empty.
+    addRow("", 0);
     if (!folders.length) return;
     const divider = document.createElement("div");
     divider.className = "capture-folder-divider";
@@ -8469,7 +8471,6 @@
     folders.forEach(function (folder) {
       addRow(folder.path, folder.path.split("/").length - 1);
     });
-    if (current) addRow("", 0);
   }
 
   function openCaptureFolderMenu() {
@@ -8593,16 +8594,39 @@
     await commitCapture();
   }
 
+  function clearCaptureConflictNotice() {
+    const status = $("capture-status");
+    if (status.querySelector(".capture-keep-location, .capture-save-new")) status.textContent = "";
+  }
+
   function reportCaptureError(draft, error) {
     const conflict = isCloudKitRecordConflict(error);
-    const different = error?.captureMismatch || (conflict && error?.current?.id === draft.id.toLowerCase());
-    if (conflict || different) draft.retryOnReconnect = false;
+    const different = error?.captureMismatch;
+    const locationOnly = typeof error?.savedFolder === "string";
+    if (conflict || different || locationOnly) draft.retryOnReconnect = false;
     const retained = persistCapture(draft);
     if (captureDraft !== draft) return;
     const status = $("capture-status");
+    if (locationOnly) {
+      const folder = error.savedFolder;
+      const label = folder || "All Notes";
+      status.textContent = "This text is already saved in " + label + ". ";
+      const keep = document.createElement("button");
+      keep.type = "button";
+      keep.className = "capture-keep-location";
+      keep.textContent = "Keep in " + label;
+      keep.addEventListener("click", () => {
+        if (captureDraft !== draft || draft.busy) return;
+        selectCaptureFolder(folder);
+        // Reconfirm the same ID and exact text before clearing the draft.
+        if (captureDraft === draft && draft.folder === folder) commitCapture();
+      });
+      status.appendChild(keep);
+      return;
+    }
     if (conflict || different) {
       status.textContent = different
-        ? "The saved note differs from this capture. Arbor left it unchanged."
+        ? error.captureMessage || "The saved note differs from this capture. Arbor left it unchanged."
         : "iCloud couldn’t confirm this capture. Press Enter to check again.";
     } else {
       status.textContent = readableError(error);
@@ -8615,6 +8639,15 @@
       button.textContent = "Save as new note";
       button.addEventListener("click", () => saveCaptureAsNew(draft));
       status.append(" ", button);
+      if (typeof error.savedText === "string") {
+        const details = document.createElement("details");
+        const summary = document.createElement("summary");
+        summary.textContent = "Show saved text";
+        const copy = document.createElement("div");
+        copy.textContent = error.savedText || "(Empty note)";
+        details.append(summary, copy);
+        status.appendChild(details);
+      }
     }
   }
 
@@ -8650,13 +8683,20 @@
     }
   }
 
+  // Only simple text blocks have an unambiguous Quick Capture equivalent.
+  // Preserve every character, blank line and space, even across styled runs.
+  function capturePlainText(document) {
+    if (!document.blocks.every(block => block.type === "heading" || block.type === "paragraph")) return null;
+    return document.blocks.map(block => block.runs.map(run => run.text).join("")).join("\n");
+  }
+
   async function saveRichCapture(draft, text) {
     const session = state.accountSession;
     const current = () => accountSessionCurrent(session) && draft === captureDraft && draft.owner === browserLibraryOwner();
     if (browserOffline()) throw new Error("You’re offline. Press Enter to retry after reconnecting.");
     if (!draft.owner) throw new Error("Sign in with Apple before creating notes.");
     if (cloudCooldown() > 0) throw new Error("iCloud is temporarily limiting requests. Press Enter to retry.");
-    const [{ openPrivateRichNotes }, { encodeDocument }] = await Promise.all([
+    const [{ openPrivateRichNotes }, { encodeDocument, decodeDocument }] = await Promise.all([
       import("./private-rich-notes.mjs"), import("./rich-document/writer.mjs")
     ]);
     const store = await openPrivateRichNotes();
@@ -8676,18 +8716,40 @@
     draft.submitted = true;
     if (draft.claim && !persistCapture(draft)) throw new Error("Arbor couldn’t store the capture for a safe retry.");
     let saved;
-    try {
-      saved = await store.create(id, bytes, folder);
-    } catch (error) {
-      if (!current()) return false;
-      // A create conflict can arrive before iCloud exposes the committed
-      // record. create() checks that ID and the exact bytes before writing.
-      if (!isCloudKitRecordConflict(error) || error.current || cloudRetryDelay(error) !== null) throw error;
-      saved = await store.create(id, bytes, folder);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        saved = await store.create(id, bytes, folder);
+        break;
+      } catch (error) {
+        if (!current()) return false;
+        if (!isCloudKitRecordConflict(error) || cloudRetryDelay(error) !== null) throw error;
+        // The writer verifies the account, ID, checksum and document before
+        // returning a conflicting record. Never rewrite its richer formatting.
+        const existing = error.current;
+        if (existing && existing.id === id && error.writeRejected) {
+          if (!existing.shared && !existing.archived) {
+            const document = decodeDocument(existing.body);
+            const savedText = capturePlainText(document);
+            if (savedText !== text) {
+              throw Object.assign(new Error("Different saved capture"), { captureMismatch: true, savedText });
+            }
+          }
+          saved = existing;
+          break;
+        }
+        // A create conflict can arrive before the record becomes readable.
+        // Recheck the same ID once, without switching to an update operation.
+        if (existing || attempt) throw error;
+      }
     }
     if (!current()) return false;
-    if (saved.shared || saved.archived || saved.folder !== folder) {
-      throw Object.assign(new Error("iCloud returned a different destination for this capture."), { captureMismatch: true });
+    if (saved.shared || saved.archived) {
+      const captureMessage = saved.archived ? "This capture is linked to a note in Archive."
+        : "This capture is linked to a shared note.";
+      throw Object.assign(new Error(captureMessage), { captureMismatch: true, captureMessage });
+    }
+    if (saved.folder !== folder) {
+      throw Object.assign(new Error("Capture already saved in another folder."), { savedFolder: saved.folder });
     }
     const name = "rich-note-" + id;
     clearCapture();
@@ -22109,6 +22171,7 @@
       next?.focus();
     });
     $("capture-input").addEventListener("input", function (event) {
+      clearCaptureConflictNotice();
       resizeCaptureInput();
       updateCaptureCommand(event);
       if (!captureDraft) return;

@@ -1,6 +1,13 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.2.16";
+export const WEB_VERSION = "0.2.17";
 export const releaseNotes = [
+  {
+    version: "0.2.17", date: "2026-12-12",
+    Improved: [
+      "New notes and recovered captures save as rich documents. Markdown is available for export only.",
+      "Folder ZIP downloads now include rich notes in the selected folder and its subfolders."
+    ],
+  },
   {
     version: "0.2.16", date: "2026-12-12",
     Fixed: [

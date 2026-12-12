@@ -72,7 +72,7 @@ function renameDocumentTitle(document, title, privateNote) {
 
 // Discovery keeps the searchable text projection in memory. Opened bodies and unsent edits
 // use the account-scoped journal with the existing sign-out purge prefix.
-export function compositionLibrary({ owner, current, notice, changed, mergeText, preferLocalEdit, canReconcile, paintReconciled, historyAuthor, writeHistory, historyError, filingRevision, readSharedPlacements, moveSharedPlacement, readIndexSnapshot, writeIndexSnapshot, localSimilarities, portableTitle, forgetIntelligence, acknowledgedSave, requestDiscovery, sharedCooldown = () => 0 }) {
+export function compositionLibrary({ owner, storage: localStorage = globalThis.localStorage, current, notice, changed, mergeText, preferLocalEdit, canReconcile, paintReconciled, historyAuthor, writeHistory, historyError, filingRevision, readSharedPlacements, moveSharedPlacement, readIndexSnapshot, writeIndexSnapshot, localSimilarities, portableTitle, forgetIntelligence, acknowledgedSave, requestDiscovery, sharedCooldown = () => 0 }) {
   const prefix = "arbor.web.draft.rich-v1." + encodeURIComponent(owner) + ".";
   const notes = new Map();
   const handles = new Map();
@@ -912,6 +912,27 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
     async open(id, folder, origin) {
       await replays.get(id);
       return open(id, folder, origin);
+    },
+    // Export the canonical document, never a flattened list preview. Reading
+    // an unopened note for a ZIP must not acquire a writer or start a save.
+    async exportMarkdown(note) {
+      check();
+      const id = note.recordName.slice("rich-note-".length);
+      const handle = handles.get(id);
+      if (handle) return handle.markdown();
+      const row = readJournal(prefix + id);
+      if (row && row.id === id && !row.removed && !row.archived &&
+          (row.revision === note.revision || row.draft !== row.base || row.sending)) {
+        return portableMarkdown(encoder.encode(row.draft));
+      }
+      if (!connected()) throw Error("Connect to iCloud to download the remaining notes.");
+      const fresh = await store.read(id);
+      check();
+      if (!fresh || fresh.id !== id || fresh.revision !== note.revision || fresh.archived ||
+          fresh.shared !== note.shared || notes.get(note.recordName)?.revision !== note.revision) {
+        throw Error("A note changed during export. Refresh the folder and retry.");
+      }
+      return portableMarkdown(fresh.body);
     },
     async withFilingHandle(id, action) {
       const existing = handles.get(id);

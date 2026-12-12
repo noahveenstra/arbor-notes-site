@@ -63,7 +63,7 @@
   <script src="./auto-filing-preference.js" data-required-global="ArborAutoFilingPreference" defer></script>
   <script src="./home-greeting.js?v=rail-polish-066" data-required-global="ArborHomeGreeting" defer></script>
   <script src="./capture-writing.js?v=arb-512" defer></script>
-  <script src="./app-bootstrap.js?v=title-identity" defer></script>
+  <script src="./app-bootstrap.js?v=rich-only" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -77,7 +77,7 @@
       <ol class="welcome-progress" id="welcome-progress" aria-label="Setup progress" hidden>
         <li data-welcome-progress="intro"><span>1</span> Welcome</li>
         <li data-welcome-progress="auth"><span>2</span> Account Login</li>
-        <li data-welcome-progress="import"><span>3</span> Import</li>
+        <li data-welcome-progress="import"><span>3</span> Organize</li>
         <li data-welcome-progress="personalize"><span>4</span> Personalization</li>
       </ol>
     </aside>
@@ -104,22 +104,8 @@
         <button class="welcome-secondary" id="welcome-auth-back" type="button">Back</button>
       </section>
       <section class="welcome-step welcome-step-import" id="welcome-step-import" aria-labelledby="welcome-import-title" hidden>
-        <h1 id="welcome-import-title" tabindex="-1">Bring your notes.</h1>
-        <p class="welcome-description">Start fresh or bring notes from another app. These guides open in a new tab.</p>
-        <ul class="welcome-import-sources" aria-label="Import guides">
-          <li><a class="source-apple-notes" href="https://usearbor.app/support/import/apple-notes/" target="_blank" rel="noopener">Apple Notes</a></li>
-          <li><a class="source-craft" href="https://usearbor.app/support/import/craft/" target="_blank" rel="noopener">Craft Docs</a></li>
-          <li><a class="source-notion" href="https://usearbor.app/support/import/notion/" target="_blank" rel="noopener">Notion</a></li>
-          <li><a class="source-obsidian" href="https://usearbor.app/support/import/obsidian/" target="_blank" rel="noopener">Obsidian</a></li>
-          <li><a class="source-bear" href="https://usearbor.app/support/import/bear/" target="_blank" rel="noopener">Bear</a></li>
-        </ul>
-        <div class="welcome-import-actions">
-          <button class="welcome-secondary" id="welcome-import-markdown" type="button">Choose Markdown files</button>
-          <button class="welcome-secondary" id="welcome-import-folder" type="button">Choose Apple Notes export folder</button>
-          <input type="file" id="welcome-markdown-files" accept=".md,.markdown" multiple hidden>
-          <input type="file" id="welcome-exporter-files" webkitdirectory directory multiple hidden>
-        </div>
-        <p class="welcome-import-status" id="welcome-import-status" role="status" hidden></p>
+        <h1 id="welcome-import-title" tabindex="-1">Organize your notes.</h1>
+        <p class="welcome-description">Choose how Arbor handles folders. You can change these settings at any time.</p>
         <div class="filing-actions" id="welcome-filing-result" aria-live="polite" hidden></div>
           <div class="welcome-auto-filing" data-folder-suggestions hidden>
             <label><input id="welcome-suggest-folders" type="checkbox"> Suggest folders</label>
@@ -127,12 +113,12 @@
           </div>
           <div class="welcome-auto-filing">
             <label><input id="welcome-auto-filing-enabled" type="checkbox" checked> Automatically file new notes</label>
-            <p>Arbor moves new notes into existing folders only for clear matches. You can undo a move. Turn this off before importing to leave new imports unfiled.</p>
+            <p>Arbor moves new notes into existing folders only for clear matches. You can undo a move.</p>
             <p id="welcome-auto-filing-status" role="status" hidden></p>
           </div>
         <div class="welcome-step-actions">
           <button class="welcome-secondary" id="welcome-import-back" type="button">Back</button>
-          <button class="welcome-action welcome-next" id="welcome-import-next" type="button">Skip import</button>
+          <button class="welcome-action welcome-next" id="welcome-import-next" type="button">Continue</button>
         </div>
       </section>
       <section class="welcome-step welcome-step-personalize" id="welcome-step-personalize" aria-labelledby="welcome-personalize-title" hidden>
@@ -815,7 +801,7 @@
         </nav>
         <nav class="settings-links" aria-label="Quick links">
           <h3>Quick links</h3>
-          <button type="button" data-settings-jump="settings-transfer"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 16V4m-4 4 4-4 4 4m4-4v12m-4-4 4 4 4-4"/></svg>Import &amp; export</button>
+          <button type="button" data-settings-jump="settings-transfer"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 16V4m-4 4 4-4 4 4m4-4v12m-4-4 4 4 4-4"/></svg>Export</button>
           <button type="button" data-settings-jump="settings-dictionary"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 15V5a2 2 0 0 1 2-2h10v14H6a2 2 0 0 1 0-4h10M8 7h4"/></svg>Personal dictionary</button>
           <button type="button" data-settings-jump="settings-privacy"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="8" width="12" height="9" rx="2"/><path d="M7 8V6a3 3 0 0 1 6 0v2m-3 4v1"/></svg>Data &amp; privacy</button>
           <button type="button" data-settings-jump="settings-updates"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 4v5h-5M4 16v-5h5M4 7a6.5 6.5 0 0 1 12 2M4 11a6.5 6.5 0 0 0 12 2"/></svg>App updates</button>
@@ -878,18 +864,8 @@
             </div>
           </div>
           <div class="settings-group" id="settings-transfer">
-            <h3>Import &amp; export</h3>
+            <h3>Export</h3>
             <div class="settings-card">
-              <div class="settings-setting-row" data-setting-label="Import Markdown" data-setting-search="files choose markdown import">
-                <div class="settings-setting-copy"><span>Import Markdown</span><small data-setting-help id="settings-import-help">Each UTF-8 .md or .markdown file becomes a note in the selected folder. Its filename supplies the title.</small></div>
-                <button type="button" id="import-markdown">Choose files…</button>
-                <input type="file" id="import-markdown-files" accept=".md,.markdown" multiple hidden>
-              </div>
-              <div class="settings-setting-row" data-setting-label="Import notes-exporter folder" data-setting-search="Apple Notes metadata manifest import folder dates">
-                <div class="settings-setting-copy"><div class="settings-field-label">Import notes-exporter folder</div><small data-setting-help id="settings-exporter-help">Preview a verified notes-exporter v1 folder. Arbor keeps source dates and folder identity where supported.</small></div>
-                <button type="button" id="import-notes-exporter">Choose folder…</button>
-                <input type="file" id="import-notes-exporter-files" webkitdirectory directory multiple hidden>
-              </div>
               <div class="settings-setting-row" data-setting-label="Export open note" data-setting-search="markdown file download">
                 <div class="settings-setting-copy"><span>Export open note</span></div>
                 <button type="button" id="export-note-markdown">Download .md</button>
@@ -968,8 +944,8 @@
                 <div class="settings-setting-copy"><label for="settings-accent">Accent color</label></div>
                 <select id="settings-accent"><option value="teal">Teal</option><option value="cobalt">Cobalt</option><option value="purple">Purple</option><option value="sienna">Sienna</option><option value="rose">Rose</option></select>
               </div>
-              <div class="settings-setting-row" data-setting-label="Workspace setup" data-setting-search="onboarding personalization starter look import wizard">
-                <div class="settings-setting-copy"><span>Workspace setup</span><small data-setting-help id="settings-setup-help">Revisit import and preview your workspace settings.</small></div>
+              <div class="settings-setting-row" data-setting-label="Workspace setup" data-setting-search="onboarding personalization starter look organization wizard">
+                <div class="settings-setting-copy"><span>Workspace setup</span><small data-setting-help id="settings-setup-help">Review folder choices and preview your workspace settings.</small></div>
                 <button id="settings-open-setup" type="button">Open setup</button>
               </div>
               <div class="settings-setting-row" data-setting-label="UI scale" data-setting-search="zoom interface size workspace density make the app larger or smaller">
@@ -1113,8 +1089,8 @@
             </div>
           </div>
           <p class="settings-description" id="writing-preferences-sync-status" role="status">Sign in to sync writing preferences across your devices.</p>
-          <div class="settings-group" data-setting-label="Markdown typing shortcuts" data-setting-search="markdown typing triggers lists bullets numbers headings quotes bold italic inline code strikethrough underline highlights checklist reset">
-            <h3>Markdown typing shortcuts</h3>
+          <div class="settings-group" data-setting-label="Formatting shortcuts" data-setting-search="markdown typing triggers lists bullets numbers headings quotes bold italic inline code strikethrough underline highlights checklist reset">
+            <h3>Formatting shortcuts</h3>
             <p class="settings-description" data-setting-help id="settings-markdown-help">Choose what you type to format your notes. Shortcuts follow your Apple Account on devices that support them.</p>
             <form class="settings-card" id="markdown-typing-form" hidden>
               <div class="settings-setting-row">

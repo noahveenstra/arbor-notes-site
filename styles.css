@@ -797,11 +797,7 @@ body:has(> .welcome-screen:not([hidden])) { zoom: 1; }
 .welcome-auth #apple-sign-in-button { max-width: 100%; }
 #welcome-auth-back { margin: 8px; }
 .welcome-screen .welcome-status { color: var(--setup-muted); margin: 18px 0 0; overflow-wrap: anywhere; }
-.welcome-import-sources, .welcome-import-actions, .welcome-step-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-.welcome-import-sources { list-style: none; padding: 0; gap: 10px 18px; margin: 0 0 20px; }
-.welcome-import-sources a { color: var(--label); text-underline-offset: 4px; text-decoration-color: var(--setup-muted); }
-.welcome-import-sources a::after { content: " ↗" / ""; color: var(--setup-muted); }
-.welcome-import-actions { margin-bottom: 24px; }
+.welcome-step-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .welcome-auto-filing p { color: var(--setup-muted); }
 .welcome-step-actions { margin-top: 26px; }
 .welcome-step-import .welcome-description { margin-bottom: 12px; }
@@ -850,7 +846,6 @@ body:has(> .welcome-screen:not([hidden])) { zoom: 1; }
   .welcome-close { position: absolute; right: 12px; }
   .welcome-dock { right: 8px; bottom: max(8px, var(--safe-bottom)); width: min(346px, calc(100% - 16px)); }
   .welcome-dock button:is(.welcome-action, .welcome-secondary), .welcome-preference select { min-height: 44px; }
-  .welcome-import-actions button { width: 100%; }
   .welcome-screen button:is(.welcome-action, .welcome-secondary) { min-height: 44px; }
   .welcome-auth { display: block; }
   .welcome-close { top: max(10px, var(--safe-top)); }

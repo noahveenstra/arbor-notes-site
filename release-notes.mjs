@@ -1,6 +1,12 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.2.12";
+export const WEB_VERSION = "0.2.13";
 export const releaseNotes = [
+  {
+    version: "0.2.13", date: "2026-12-12",
+    Fixed: [
+      "Reconnect to iCloud now restores your saved workspace when the browser omits the referring page on return from Apple. Arbor checks that the Apple Account matches your notes before reconnecting."
+    ],
+  },
   {
     version: "0.2.12", date: "2026-12-12",
     Improved: [

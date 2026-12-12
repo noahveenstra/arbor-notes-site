@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-WSAF7UaCUf+ly/mv9xamfiry2cYQFHUNxTGSR6+POS0='; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6oYoG9r1WccPFtT9Y87uGnc61O0qp4aFHnnQVSPlRJk='; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Return to Arbor Notes</title>
   <script>
@@ -31,9 +31,16 @@
         const token = tokens[0];
         const fromApple = document.referrer === "https://idmsa.apple.com/" ||
           document.referrer.startsWith("https://idmsa.apple.com/IDMSWebAuth/");
-        if (age >= 0 && age <= 600000 && fromApple && !fragment && tokens.length === 1 &&
+        // A privacy-preserving browser can omit the referrer. An immediate
+        // redirect can also retain the initiating Notes URL. In either case
+        // only resume an existing account in the tab that started this trip.
+        // The app must verify that exact owner with Apple before persistence.
+        const resume = JSON.parse(sessionStorage.getItem("arbor.web.apple-resume.v1") || "null");
+        const ownerBound = (!document.referrer || document.referrer === new URL("./", location.href).href) &&
+          resume?.startedAt === startedAt && typeof resume.owner === "string" && !!resume.owner.trim();
+        if (age >= 0 && age <= 600000 && (fromApple || ownerBound) && !fragment && tokens.length === 1 &&
             token && token.length <= 4096 && !/[\s\u0000-\u001f\u007f]/.test(token)) {
-          sessionStorage.setItem("arbor.web.apple-redirect-return", JSON.stringify({ startedAt, token, receivedAt: Date.now() }));
+          sessionStorage.setItem("arbor.web.apple-redirect-return", JSON.stringify({ startedAt, token, receivedAt: Date.now(), expectedOwner: fromApple ? null : resume.owner }));
           location.replace("./");
         } else {
           if (sessionStorage.getItem("arbor.web.apple-resume.v1")) location.replace("./");

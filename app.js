@@ -14818,7 +14818,7 @@
     const progress = firstRunProgress(userID);
     if (progress === "import" || progress === "personalize") {
       showWelcomeStep(progress);
-    } else if (state.notes.length || state.folders.length || firstRunComplete(userID)) {
+    } else if (state.notes.length || state.folders.length || (richLibrary?.current() && richLibrary.notes.size) || firstRunComplete(userID)) {
       setFirstRunProgress(userID, "1");
       showApp();
       await resumeAppleWorkspace(session);
@@ -14984,6 +14984,11 @@
       else if (reconnecting && !$("welcome-screen").hidden) {
         $("welcome-auth").hidden = false;
         setWelcomeStatus("Sign in to open notes stored in iCloud. Your saved browser copy is still available below.", false);
+      } else if (state.paintedFromCache && interruptedAppleSignIn) {
+        interruptedAppleSignIn = false;
+        reconnectPosition = applePosition();
+        showReconnectStep();
+        setWelcomeStatus("Apple sign-in didn’t finish. Try again or return to the notes saved in this browser.", false);
       } else if (state.paintedFromCache) {
         showCachedSignInFailure("This browser is not signed in to iCloud. These notes are the unencrypted copy saved in this browser. Sign in again to reconnect.");
       } else {

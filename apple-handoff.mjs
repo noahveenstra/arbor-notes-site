@@ -62,6 +62,7 @@ export function consumeAttempt() {
     const result = JSON.parse(raw);
     if (!Number.isFinite(result.receivedAt) || now < result.receivedAt || now - result.receivedAt > 60_000 ||
         (resume && result.startedAt !== resume.startedAt) ||
+        (result.expectedOwner != null && (!resume?.owner || resume.owner !== result.expectedOwner)) ||
         typeof result.token !== "string" || !result.token || result.token.length > 4096 ||
         /[\s\u0000-\u001f\u007f]/.test(result.token)) return { interrupted: true };
     return { token: result.token, resume };

@@ -40,7 +40,7 @@
   <link rel="stylesheet" href="./shortcuts.css?v=arb-501-capture">
   <link rel="stylesheet" href="./arbor-reflection.css">
   <link rel="stylesheet" href="./arbor-explorer.css">
-  <link rel="stylesheet" href="./desktop-workspace.css?v=arb-508">
+  <link rel="stylesheet" href="./desktop-workspace.css?v=arb-512">
   <script src="./cloudkit-config.js?v=arb-215-popup-20261128-b" data-required-global="ARBOR_CLOUDKIT_CONFIG"></script>
   <script type="module" src="./shortcuts.js?v=arb-509" data-required-global="ArborShortcuts"></script>
   <script src="./markdown.js?v=arb-264-list-spacing" data-required-global="ArborMarkdown" defer></script>
@@ -61,7 +61,8 @@
   <script src="./launch-library.js?v=arb-14-edit-journal" data-required-global="ArborLaunchLibrary" defer></script>
   <script src="./auto-filing-preference.js" data-required-global="ArborAutoFilingPreference" defer></script>
   <script src="./home-greeting.js?v=rail-polish-066" data-required-global="ArborHomeGreeting" defer></script>
-  <script src="./app-bootstrap.js?v=portable-v1" defer></script>
+  <script src="./capture-writing.js?v=arb-512" defer></script>
+  <script src="./app-bootstrap.js?v=arb-512" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -697,18 +698,23 @@
       <label class="capture-field" for="capture-input">
         <span class="capture-kind-icon" aria-hidden="true"></span>
         <span class="sr-only">Capture a thought</span>
-        <textarea id="capture-input" rows="1" placeholder="Capture a thought…" autocomplete="off" maxlength="2000" aria-describedby="capture-status" aria-autocomplete="list" aria-controls="capture-suggestions"></textarea>
+        <span class="capture-writing">
+          <span id="capture-marks" aria-hidden="true"></span>
+          <textarea id="capture-input" spellcheck="false" autocorrect="off" autocapitalize="off" rows="1" placeholder="Capture a thought…" autocomplete="off" maxlength="2000" aria-describedby="capture-status" aria-autocomplete="list" aria-controls="capture-suggestions"></textarea>
+        </span>
       </label>
       <div class="capture-field-bar">
         <button class="capture-folder-trigger" id="capture-folder-trigger" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="capture-folder-menu">
           <span class="folder-glyph" aria-hidden="true"></span>
           <span id="capture-folder-label">All Notes</span>
         </button>
+        <button type="button" id="capture-review" aria-expanded="false" aria-controls="capture-corrections" hidden></button>
         <button class="capture-submit" id="capture-submit" type="submit" aria-keyshortcuts="Enter" disabled>
           <span>Create Note</span>
           <kbd aria-hidden="true">↵</kbd>
         </button>
       </div>
+      <div id="capture-corrections" role="group" aria-label="Writing suggestions" hidden></div>
       <p id="capture-status" role="status"></p>
       <div class="capture-folder-menu" id="capture-suggestions" role="listbox" aria-label="Matching folders" hidden></div>
       <div class="capture-folder-menu" id="capture-folder-menu" role="menu" aria-label="Choose a folder" hidden></div>

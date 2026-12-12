@@ -423,6 +423,7 @@
   let captureResizeAnimation = null;
   let captureDraft = null;
   let captureCommand = null;
+  let captureWriting;
   const desktopWorkspace = window.matchMedia("(min-width: 900px)");
   const reducedWorkspaceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   let noteTransition;
@@ -8373,6 +8374,7 @@
           draft.folder = stored.folder;
           draft.rich = stored.rich === true;
           draft.submitted = stored.submitted === true;
+          draft.needsFreshID = stored.needsFreshID === true;
           // A create attempted before body-first capture must retry the same bytes.
           draft.bodyFirst = !draft.submitted || stored.bodyFirst === true;
           draft.attempted = stored.attempted === true;
@@ -8401,6 +8403,7 @@
     }
     resizeCaptureInput(false);
     focusCaptureInput();
+    captureWriting?.schedule();
   }
 
   function focusCaptureInput() {
@@ -8461,6 +8464,7 @@
     closeCaptureFolderMenu();
     syncCaptureComposer();
     if (command) resizeCaptureInput();
+    captureWriting?.schedule();
     if (draft.claim && !persistCapture(draft) && captureDraft === draft) {
       $("capture-status").textContent = "Browser storage is unavailable. Keep this tab open to preserve your text.";
     }
@@ -8636,6 +8640,7 @@
   }
 
   function openCaptureFolderMenu() {
+    captureWriting?.dismiss();
     dismissCaptureCommand();
     const menu = $("capture-folder-menu");
     const trigger = $("capture-folder-trigger");
@@ -8655,8 +8660,8 @@
     const text = $("capture-input").value;
     try {
       if (text.trim()) {
-        const { id, folder, rich, bodyFirst, attempted, submitted, retryOnReconnect } = draft;
-        localStorage.setItem(draft.claim.key, JSON.stringify({ id, folder, rich, bodyFirst, text, attempted, submitted, retryOnReconnect }));
+        const { id, folder, rich, bodyFirst, attempted, submitted, retryOnReconnect, needsFreshID } = draft;
+        localStorage.setItem(draft.claim.key, JSON.stringify({ id, folder, rich, bodyFirst, text, attempted, submitted, retryOnReconnect, needsFreshID }));
       } else localStorage.removeItem(draft.claim.key);
       draft.persistedText = text;
       return true;
@@ -8692,6 +8697,7 @@
   }
 
   function clearCapture() {
+    captureWriting?.stop();
     dismissCaptureCommand();
     if (captureDraft?.claim) {
       try { localStorage.removeItem(captureDraft.claim.key); } catch (_) {}
@@ -8706,6 +8712,7 @@
   }
 
   function closeCapture() {
+    captureWriting?.stop();
     dismissCaptureCommand();
     const { invoker, desktop } = captureDraft || {};
     closeCaptureFolderMenu();
@@ -8720,8 +8727,7 @@
     return Boolean(captureDraft && $("capture-input").value.trim());
   }
 
-  async function saveCaptureAsNew(draft) {
-    if (captureDraft !== draft || draft.busy || !$("capture-input").value.trim()) return;
+  async function renewCaptureIdentity(draft) {
     const id = newLibraryUUID();
     const oldClaim = draft.claim;
     let claim = null;
@@ -8730,8 +8736,7 @@
         const cache = await loadAccountCache();
         claim = await cache.claimCapture(localStorage, navigator.locks, draft.owner, id, { recover: false });
       } catch (_) { /* Keep the existing draft if a new lock is unavailable. */ }
-      if (captureDraft !== draft || draft.busy || draft.claim !== oldClaim || browserLibraryOwner() !== draft.owner ||
-          !$("capture-dialog").open || !$("capture-input").value.trim()) {
+      if (captureDraft !== draft || browserLibraryOwner() !== draft.owner || !$("capture-dialog").open) {
         claim?.release();
         return;
       }
@@ -8742,7 +8747,7 @@
     }
     // Save the new identity before retiring the old claim. A lost response
     // must retry this same create, even after the browser restarts.
-    const replacement = { ...draft, id, claim, submitted: false, retryOnReconnect: false };
+    const replacement = { ...draft, id, claim, bodyFirst: true, needsFreshID: false, submitted: false };
     if (claim && !persistCapture(replacement)) {
       claim.release();
       if (captureDraft === draft) $("capture-status").textContent = "Arbor couldn’t store the new draft. Keep this tab open and try again.";
@@ -8753,7 +8758,7 @@
       try { localStorage.removeItem(oldClaim.key); } catch (_) {}
       oldClaim.release();
     }
-    await commitCapture();
+    return replacement;
   }
 
   function clearCaptureConflictNotice() {
@@ -8799,7 +8804,9 @@
       button.type = "button";
       button.className = "capture-save-new";
       button.textContent = "Save as new note";
-      button.addEventListener("click", () => saveCaptureAsNew(draft));
+      button.addEventListener("click", () => {
+        if (captureDraft === draft) commitCapture({ asNew: true });
+      });
       status.append(" ", button);
       if (typeof error.savedText === "string") {
         const details = document.createElement("details");
@@ -8813,11 +8820,12 @@
     }
   }
 
-  async function commitCapture() {
+  async function commitCapture({ asNew = false, reconnect = false } = {}) {
     dismissCaptureCommand();
-    const draft = captureDraft;
+    let draft = captureDraft;
     const input = $("capture-input");
     if (!draft || draft.busy || !input.value.trim()) return;
+    captureWriting?.pause();
     draft.busy = true;
     draft.attempted = true;
     draft.retryOnReconnect = true;
@@ -8829,9 +8837,30 @@
     closeCaptureFolderMenu();
     $("capture-status").textContent = "Saving…";
     try {
-      const saved = draft.rich
-        ? await saveRichCapture(draft, input.value)
-        : await createNote(input.value, true, undefined, { draft });
+      const fresh = asNew || draft.needsFreshID;
+      if (fresh) {
+        const replacement = await renewCaptureIdentity(draft);
+        if (!replacement) return;
+        draft = replacement;
+      }
+      let saved;
+      if (draft.rich) {
+        try {
+          saved = await saveRichCapture(draft, input.value);
+        } catch (error) {
+          // A recovered or replaced draft may still hold a previous note's ID.
+          // Only detach on an explicit save and a confirmed, distinct, private
+          // archived record. Never change that record or fork an uncertain write.
+          if (!error?.archivedCollision || fresh || reconnect || draft !== captureDraft || !$("capture-dialog").open) throw error;
+          draft.needsFreshID = true;
+          const replacement = await renewCaptureIdentity(draft);
+          if (!replacement) return;
+          draft = replacement;
+          saved = await saveRichCapture(draft, input.value);
+        }
+      } else {
+        saved = await createNote(input.value, true, undefined, { draft });
+      }
       if (saved && draft.desktop) showToast("Note saved");
     } catch (error) {
       if (draft === captureDraft) reportCaptureError(draft, error);
@@ -8841,6 +8870,7 @@
         input.readOnly = false;
         $("capture-submit").disabled = !input.value.trim();
         $("capture-folder-trigger").disabled = false;
+        captureWriting?.schedule();
       }
     }
   }
@@ -8889,10 +8919,12 @@
         // returning a conflicting record. Never rewrite its richer formatting.
         const existing = error.current;
         if (existing && existing.id === id && error.writeRejected) {
-          if (!existing.shared && !existing.archived) {
-            const document = decodeDocument(existing.body);
-            const savedText = capturePlainText(document);
-            if (savedText !== text) {
+          if (!existing.shared) {
+            const savedText = capturePlainText(decodeDocument(existing.body));
+            if (existing.archived && savedText !== null && savedText !== text) {
+              throw Object.assign(new Error("The original note is in Archive."), { archivedCollision: true, captureMismatch: true });
+            }
+            if (!existing.archived && savedText !== text) {
               throw Object.assign(new Error("Different saved capture"), { captureMismatch: true, savedText });
             }
           }
@@ -8906,8 +8938,8 @@
     }
     if (!current()) return false;
     if (saved.shared || saved.archived) {
-      const captureMessage = saved.archived ? "This capture is linked to a note in Archive."
-        : "This capture is linked to a shared note.";
+      const captureMessage = saved.shared ? "The original is a shared note."
+        : "The original is in Archive. Save a separate note to leave it there.";
       throw Object.assign(new Error(captureMessage), { captureMismatch: true, captureMessage });
     }
     if (saved.folder !== folder) {
@@ -11597,6 +11629,10 @@
       return;
     }
     if (message.type !== "cascade-partial" && message.type !== "cascade-final") return;
+    if (message.key?.startsWith("capture:")) {
+      captureWriting?.sentenceResult(message);
+      return;
+    }
     const current = state.cascadeSentences.get(message.key);
     if (!current || current.generation !== message.requestId || current.text !== message.text) return;
     if (current.recordName !== state.selectedRecordName) return;
@@ -12144,6 +12180,10 @@
 
   function onProofreadingMessage(event) {
     const result = event.data || {};
+    if (result.recordName === "quick-capture") {
+      captureWriting?.spellingResult(result);
+      return;
+    }
     const pending = state.proofreadingPending;
     if (!pending || pending.requestId !== result.requestId || pending.recordName !== result.recordName || result.requestId !== state.proofreadingRequestId) return;
     if (result.type === "error") {
@@ -22330,6 +22370,25 @@
       state.semanticCurrentRequest = null;
       rerenderActiveSearch();
     });
+    captureWriting = window.ArborCaptureWriting?.({
+      preferences: () => state.preferences,
+      personalWords: dictionaryTerms,
+      selectingFolder: () => Boolean(captureCommand),
+      spellingWorker: ensureProofreadingWorker,
+      sentenceWorker: ensureCascadeWorker,
+      sentenceOptions: () => ({
+        protectedTerms: dictionaryTerms(), displayName: accountDisplayName(),
+        allowCapitalization: state.preferences.checkSentenceCapitalization === true,
+        skipModels: navigator.webdriver === true,
+        acceptBoosts: state.proofreadingLearningApi && state.proofreadingLearning
+          ? state.proofreadingLearningApi.boostMap(state.proofreadingLearning) : {}
+      }),
+      suppressed(item, source, words) {
+        return Boolean(item.word && !item.preservesPunctuationLiterals &&
+          proofreadingDictionary?.hasDictionaryEntry(words, item.word)) ||
+          proofreadingLearningBlocks(item, item.word, ignoredCorrectionKey(source, item));
+      }
+    });
     $("capture-form").addEventListener("submit", function (event) {
       event.preventDefault();
       if (captureCommand?.matches.length && captureCommand.end > captureCommand.start + 1) {
@@ -22385,13 +22444,23 @@
       resizeCaptureInput();
       updateCaptureCommand(event);
       if (!captureDraft) return;
+      captureWriting?.schedule(event);
+      // Erasing a submitted capture ends that attempt, even if this dialog
+      // stays open. Keep the lock until a new identity is durably acquired.
+      if (!this.value.length && captureDraft.submitted) {
+        captureDraft.needsFreshID = true;
+        $("capture-status").textContent = "";
+      }
       captureDraft.retryOnReconnect = false;
       if (captureDraft.claim && !persistCapture(captureDraft) && captureDraft) {
         $("capture-status").textContent = "Browser storage is unavailable. Keep this tab open to preserve your text.";
       }
     });
     $("capture-input").addEventListener("keydown", function (event) {
-      if (handleCaptureCommandKey(event)) return;
+      if (handleCaptureCommandKey(event)) {
+        if (!captureCommand) captureWriting?.schedule();
+        return;
+      }
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); commitCapture(); }
       if (event.key === "Escape" && !event.isComposing) {
         event.preventDefault();
@@ -22414,6 +22483,7 @@
     });
     $("capture-dialog").addEventListener("close", function () {
       if ($("capture-dialog").open) return;
+      captureWriting?.stop();
       closeCaptureFolderMenu();
       if (!captureDraft?.attempted || !$("capture-input").value.trim()) clearCapture();
       if (captureResizeAnimation) {
@@ -23097,7 +23167,7 @@
   window.addEventListener("online", retryVisibleCapture);
   function retryVisibleCapture() {
     if (captureDraft?.retryOnReconnect && captureDraft.owner && browserLibraryOwner() === captureDraft.owner &&
-        state.database && state.nativeZoneExists && $("capture-dialog").open) commitCapture();
+        state.database && state.nativeZoneExists && $("capture-dialog").open) commitCapture({ reconnect: true });
   }
   window.addEventListener("online", function () {
     if (!state.accountCacheSuspended) {

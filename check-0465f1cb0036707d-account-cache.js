@@ -1,6 +1,6 @@
-import { LEARNING_DATABASE } from "./check-f36449893becbcb9-proofreading-learning.mjs";
-import { OWNER_CHECKPOINT_DATABASE } from "./check-f36449893becbcb9-shared-note-owner-cache.mjs";
-import { SHARED_NOTE_OUTBOX_DATABASE } from "./check-f36449893becbcb9-shared-note-outbox.mjs";
+import { LEARNING_DATABASE } from "./check-0465f1cb0036707d-proofreading-learning.mjs";
+import { OWNER_CHECKPOINT_DATABASE } from "./check-0465f1cb0036707d-shared-note-owner-cache.mjs";
+import { SHARED_NOTE_OUTBOX_DATABASE } from "./check-0465f1cb0036707d-shared-note-outbox.mjs";
 
 // Browser copies of note metadata, note bodies, and semantic vectors.
 // Sign-out and an Apple ID change delete these databases. There is no

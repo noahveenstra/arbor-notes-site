@@ -1,4 +1,4 @@
-import { collaborationZoneName, viewingZoneName } from "./check-f36449893becbcb9-cloudkit-share-reader.mjs";
+import { collaborationZoneName, viewingZoneName } from "./check-0465f1cb0036707d-cloudkit-share-reader.mjs";
 
 // A source record can be private while its collaboration checkpoint lives in a
 // separate zone. Check both editing and published-view roots without reading snapshots.

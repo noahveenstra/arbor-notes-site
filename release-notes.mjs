@@ -1,6 +1,15 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.2.1";
+export const WEB_VERSION = "0.2.2";
 export const releaseNotes = [
+  {
+    version: "0.2.2", date: "2026-12-11",
+    Improved: [
+      "Quick Capture now checks spelling, capitalization, grammar and punctuation as you type. Select an underlined word or the suggestion count to review a change. Undo reverses a correction separately."
+    ],
+    Fixed: [
+      "Starting a new thought after clearing a failed capture gives it a new identity. A different archived note no longer blocks saving your new text."
+    ],
+  },
   {
     version: "0.2.1", date: "2026-12-11",
     New: [

@@ -1,5 +1,5 @@
-import { RECIPE, canonicalID, decodeIntelligence, encodeIntelligence, isUUID, sha256 } from "./check-f36449893becbcb9-intelligence-wire.mjs";
-import { privateFilingIds } from "./check-f36449893becbcb9-filing-private.mjs";
+import { RECIPE, canonicalID, decodeIntelligence, encodeIntelligence, isUUID, sha256 } from "./check-0465f1cb0036707d-intelligence-wire.mjs";
+import { privateFilingIds } from "./check-0465f1cb0036707d-filing-private.mjs";
 
 const zone = {zoneName:"ArborIntelligenceV1"};
 const richZone = {zoneName:"ArborRichDocuments-v1"};

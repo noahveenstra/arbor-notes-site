@@ -1,6 +1,6 @@
 // Extract a short, representative phrase. The encoder ranks only words that
 // occur together in authored prose; it never writes into the rich document.
-import { subjectTerms } from "./check-f36449893becbcb9-organization-features.mjs";
+import { subjectTerms } from "./check-0465f1cb0036707d-organization-features.mjs";
 
 const boundary = /\b(?:a|an|the|it['’]s|it|its|i['’]m|i['’]ve|i|we['’]re|we['’]ve|we|they|he|she|you|my|our|your|their|this|these|those|there|that|and|but|so|with|from|for|of|in|at|about|into|before|after|near|during|through|under|around|while|to|on|by|as|if|then|because|is|are|was|were|be|been|will|would|can|could|should|have|has|had|don['’]t forget|do|did|need|needs|want|going|remember|remind|me|please|soon|really|some|thoughts?|thinking|think|just|make|sure|let's|tomorrow|today|later|next|again|also)\b|[^\p{L}\p{M}\p{N}’' -]+/iu;
 

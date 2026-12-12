@@ -510,6 +510,81 @@
       "path": "models/whisper-tiny.en@79fb389fc764e7c395bd330e9531d9d32ada7049/tokenizer_config.json",
       "bytes": 835,
       "sha384": "Bhu8TGDQjvX+vP5OywsBThecDll2AaHd+C3Cu5JIH39TTQEUSWNmnBHo3y8ADcAE"
+    },
+    {
+      "path": "models/whisper-small.en@fa16a75f5d91e83ecb6a2ccb690f14d91ef00ca4/config.json",
+      "bytes": 2208,
+      "sha384": "necudN83/RuPt/KJZZfuyU4PFvJ/oBpPS3M41XHSRW4bxP6RjzKOracp0sfqqmxC"
+    },
+    {
+      "path": "models/whisper-small.en@fa16a75f5d91e83ecb6a2ccb690f14d91ef00ca4/generation_config.json",
+      "bytes": 1900,
+      "sha384": "0zp2whX6DtLGTBnVXs0snC2iZbgvt00dZoAeE6mlUaZeu+Xz/SiF0CvVusXZsDNp"
+    },
+    {
+      "path": "models/whisper-small.en@fa16a75f5d91e83ecb6a2ccb690f14d91ef00ca4/onnx/decoder_model_merged_quantized.onnx.part1",
+      "bytes": 33554432,
+      "sha384": "nX04VjZ2lwQtzJyivTYwMxK/pZvcTplvb8VWb+PkZ/Drz5nmGxKRXMmQdusbYAPT"
+    },
+    {
+      "path": "models/whisper-small.en@fa16a75f5d91e83ecb6a2ccb690f14d91ef00ca4/onnx/decoder_model_merged_quantized.onnx.part2",
+      "bytes": 33554432,
+      "sha384": "g0mHAIzFSILe68iS2Jk8JWVHcvtTM/72WEvTyyL5DxGEIxgUoBeojE/rk1oj6XMq"
+    },
+    {
+      "path": "models/whisper-small.en@fa16a75f5d91e83ecb6a2ccb690f14d91ef00ca4/onnx/decoder_model_merged_quantized.onnx.part3",
+      "bytes": 33554432,
+      "sha384": "nGQpXL7MEWLek4wXzBcKsYCPaqd22N7DRdnDBSpH058WJjDiMjpX2rKZl/MNFou5"
+    },
+    {
+      "path": "models/whisper-small.en@fa16a75f5d91e83ecb6a2ccb690f14d91ef00ca4/onnx/decoder_model_merged_quantized.onnx.part4",
+      "bytes": 33554432,
+      "sha384": "LHvcKNQI4Lu0ZgBXpsQQzpUexSJpM2RVxvmH2+t4aEnDY5PpcyftYvIn42qro5uX"
+    },
+    {
+      "path": "models/whisper-small.en@fa16a75f5d91e83ecb6a2ccb690f14d91ef00ca4/onnx/decoder_model_merged_quantized.onnx.part5",
+      "bytes": 22562453,
+      "sha384": "xmCFdIYCbU4Ca7OjJqerdUJGuhojKEVw9ZyvvhqEWvIK60GslO+UDe3Yo+O03ir+"
+    },
+    {
+      "path": "models/whisper-small.en@fa16a75f5d91e83ecb6a2ccb690f14d91ef00ca4/onnx/encoder_model_quantized.onnx.part1",
+      "bytes": 33554432,
+      "sha384": "XK1Ku6uyRt9AXCc9fP18Y3ZjP4sxGzue/D2gVuZnipdH6VIghoxR9g3qa8exnAqS"
+    },
+    {
+      "path": "models/whisper-small.en@fa16a75f5d91e83ecb6a2ccb690f14d91ef00ca4/onnx/encoder_model_quantized.onnx.part2",
+      "bytes": 33554432,
+      "sha384": "7iC9g9zpaqFtVdOuWQIlUrEWeTAJeFZ1AwZRwzbcRhOG5gar08OiXnhzbRpAEDat"
+    },
+    {
+      "path": "models/whisper-small.en@fa16a75f5d91e83ecb6a2ccb690f14d91ef00ca4/onnx/encoder_model_quantized.onnx.part3",
+      "bytes": 25215955,
+      "sha384": "RatMgIpAIbO2y5Ryr119Rcsu9l/GSpYqBnpenSvXoCwsiGAmBJV7ZiuoirXmy0S9"
+    },
+    {
+      "path": "models/whisper-small.en@fa16a75f5d91e83ecb6a2ccb690f14d91ef00ca4/preprocessor_config.json",
+      "bytes": 339,
+      "sha384": "NcKvp3I824YpM5BtNsaZWsgNoxKmNH5nCXqEeJZFZaDbLshye1RSZNhxjXdOSYVW"
+    },
+    {
+      "path": "models/whisper-small.en@fa16a75f5d91e83ecb6a2ccb690f14d91ef00ca4/tokenizer.json",
+      "bytes": 2128494,
+      "sha384": "n2KI3z4Kw2tIAQCI2IIwVxK0UTEMek74YkqfqF0JH9pw762G1lttdRfzM11gyBgd"
+    },
+    {
+      "path": "models/whisper-small.en@fa16a75f5d91e83ecb6a2ccb690f14d91ef00ca4/tokenizer_config.json",
+      "bytes": 835,
+      "sha384": "Bhu8TGDQjvX+vP5OywsBThecDll2AaHd+C3Cu5JIH39TTQEUSWNmnBHo3y8ADcAE"
+    },
+    {
+      "path": "models/whisper-small.en@fa16a75f5d91e83ecb6a2ccb690f14d91ef00ca4/LICENSE-apache.txt",
+      "bytes": 11358,
+      "sha384": "II9e1ieUDl5AxyiVq3/FflTua1Sr0kMJ25e6imG7rXg7SiAsA2VemsvEqVsLqM7/"
+    },
+    {
+      "path": "models/whisper-small.en@fa16a75f5d91e83ecb6a2ccb690f14d91ef00ca4/LICENSE-whisper.txt",
+      "bytes": 1063,
+      "sha384": "liIfKiVVffBjUYuMdN3sAQEBotK7k0IfR3lo018+GwYJ/tpQz7UsaVJGFMkpR/xW"
     }
   ],
   "fonts": {
@@ -546,5 +621,12 @@
     "source": "openai/whisper-tiny.en",
     "dtype": "q8",
     "license": "Apache-2.0 and MIT; see model directory"
+  },
+  "dictationReviewModel": {
+    "id": "Xenova/whisper-small.en",
+    "revision": "fa16a75f5d91e83ecb6a2ccb690f14d91ef00ca4",
+    "source": "openai/whisper-small.en",
+    "dtype": "q8",
+    "license": "Apache-2.0 and MIT, see model directory"
   }
 }

@@ -17,6 +17,8 @@ const style = $("dictation-style");
 const confirm = $("dictation-confirm");
 const grammar = $("dictation-grammar");
 const fixes = $("dictation-fixes");
+const refine = $("dictation-refine");
+const detail = $("dictation-detail");
 let session, request = 0;
 try {
   confirm.checked = localStorage.getItem("arbor.web.dictation.review") === "true";
@@ -50,6 +52,7 @@ export function discardDictation() {
   const run = session;
   if (!run) return;
   session = null;
+  run.stopComparison?.();
   run.cancelCheck?.();
   fixes.replaceChildren();
   style.value = "auto";
@@ -138,6 +141,8 @@ async function transcribe(run) {
       update("empty", "No speech detected. Check your microphone and try again.", "Record again");
       return;
     }
+    clearTimeout(run.deadline);
+    run.deadline = setTimeout(() => failModel(run), 180000 + Math.ceil(buffer.duration / 17) * 10000);
     worker.postMessage({ type: "transcribe", samples }, [samples.buffer]);
   } catch {
     if (session === run && worker === run.worker) failModel(run);
@@ -275,9 +280,73 @@ function showReview(run) {
   if (problem) status.textContent = problem;
   action.disabled = !!problem || !text.value.trim();
   refreshGrammar();
+  comparisonControls(run);
   text.focus();
   text.setSelectionRange(0, 0);
 }
+
+// Audio exists only during the initial review. A second pass is opt-in and
+// never replaces the open draft until the user explicitly chooses it.
+function comparisonControls(run, message = "") {
+  $("dictation-compare").hidden = !run.blob && !run.other;
+  refine.disabled = original.checked;
+  refine.textContent = run.stopComparison ? "Cancel comparison" :
+    run.other ? (run.detailed ? "Show first version" : "Show second version") : "Try higher accuracy";
+  detail.textContent = message || (run.other ? (run.detailed ? "Second version" : "First version") :
+    "Slower · 251 MB on first use");
+}
+
+refine.addEventListener("click", async () => {
+  const run = session;
+  if (!run || (!run.blob && !run.other) || original.checked) return;
+  if (run.stopComparison) {
+    run.stopComparison();
+    comparisonControls(run);
+    return;
+  }
+  if (run.other) {
+    const previous = { raw: run.raw, edited: text.value, modified: run.modified, style: run.style };
+    Object.assign(run, run.other);
+    run.other = previous;
+    run.detailed = !run.detailed;
+    style.disabled = !!run.modified;
+    showReview(run);
+    return;
+  }
+  let worker, deadline;
+  const stop = () => {
+    clearTimeout(deadline);
+    worker?.terminate();
+    run.stopComparison = null;
+  };
+  const finish = transcript => {
+    if (run !== session || run.stopComparison !== stop) return;
+    stop();
+    if (!transcript?.trim()) return comparisonControls(run, "Unavailable · first version kept");
+    if (transcript.trim() === run.raw.trim()) return comparisonControls(run, "Both transcripts match");
+    let edited;
+    try { edited = formatDictation(transcript, { ...run.destination.format, style: run.style }); }
+    catch { return comparisonControls(run, "Unavailable · first version kept"); }
+    run.other = { raw: transcript, edited, style: run.style, modified: false };
+    comparisonControls(run, "Second version ready");
+  };
+  run.stopComparison = stop;
+  comparisonControls(run, "Transcribing locally…");
+  deadline = setTimeout(() => finish(null), 180000);
+  try {
+    const decoder = new OfflineAudioContext(1, 1, 16000);
+    const buffer = await decoder.decodeAudioData(await run.blob.arrayBuffer());
+    if (run !== session || run.stopComparison !== stop) return;
+    // Allow for sequential decoder windows on long recordings.
+    clearTimeout(deadline);
+    deadline = setTimeout(() => finish(null), 180000 + Math.ceil(buffer.duration / 17) * 45000);
+    const samples = buffer.getChannelData(0).slice();
+    worker = new Worker(new URL("./dictation-worker.mjs", import.meta.url), { type: "module" });
+    worker.onmessage = ({data}) => finish(data.type === "transcript" ? data.text : null);
+    worker.onerror = event => { event.preventDefault(); finish(null); };
+    worker.postMessage({ type: "transcribe", detailed: true, samples }, [samples.buffer]);
+  } catch { finish(null); }
+});
 
 function commit(run, value, formatted) {
   const problem = run.destination.validate(value);
@@ -289,6 +358,8 @@ function commit(run, value, formatted) {
   }
   const edited = original.checked ? run.edited : value;
   const selectedStyle = run.style;
+  const alternative = run.other;
+  const detailed = run.detailed;
   discardDictation();
   destination.insert(value, formatted);
   const history = $(destination.kind + "-dictation-history");
@@ -298,7 +369,7 @@ function commit(run, value, formatted) {
   edit.textContent = suggestions.length ? "Review grammar" : "Review dictation";
   edit.onclick = () => {
     if (!session) showReview({ destination, raw, edited, style: selectedStyle, chunks: [],
-      inserted: true, previous: value, formatted });
+      inserted: true, previous: value, formatted, other: alternative, detailed });
   };
   const undo = document.createElement("button");
   undo.type = "button";
@@ -340,7 +411,20 @@ function refreshGrammar() {
   grammar.textContent = "Check grammar";
   if (grammar.hidden || !run.destination.format.grammar) return;
   const source = text.value;
-  for (const { from, to, replacement } of grammarEdits(source, run.destination.format.terms)) {
+  const edits = grammarEdits(source, run.destination.format.terms).sort((a,b) => a.from - b.from);
+  if (edits.length > 1 && edits.every((edit, i) => !i || edit.from >= edits[i-1].to)) {
+    const all = document.createElement("button");
+    all.type = "button";
+    all.textContent = "Apply " + edits.length + " grammar fixes";
+    all.onclick = () => {
+      if (session !== run || original.checked || text.value !== source) return;
+      for (const edit of edits.slice().reverse()) text.setRangeText(edit.replacement, edit.from, edit.to, "end");
+      text.dispatchEvent(new Event("input"));
+      text.focus();
+    };
+    fixes.append(all);
+  }
+  for (const { from, to, replacement } of edits) {
     offerFix(source, from, to, replacement);
   }
 }
@@ -406,6 +490,7 @@ original.addEventListener("change", () => {
   text.readOnly = original.checked;
   text.value = original.checked ? session.raw : session.edited;
   style.disabled = original.checked || session.modified;
+  refine.disabled = original.checked;
   action.disabled = !text.value.trim() || !!session.destination.validate(text.value);
   refreshGrammar();
 });

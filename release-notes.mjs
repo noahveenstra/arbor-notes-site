@@ -1,6 +1,15 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.2.6";
+export const WEB_VERSION = "0.2.7";
 export const releaseNotes = [
+  {
+    version: "0.2.7", date: "2026-12-11",
+    New: [
+      "Choose Review first while dictating, then Try higher accuracy to compare two local transcripts. The larger model downloads only when you ask for it."
+    ],
+    Improved: [
+      "Dictation handles more spoken corrections, steps, email sign-offs and repeated phrases. You can review several grammar fixes together."
+    ],
+  },
   {
     version: "0.2.6", date: "2026-12-11",
     Fixed: [

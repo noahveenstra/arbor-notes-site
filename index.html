@@ -719,6 +719,10 @@
       <textarea id="dictation-text" rows="6" aria-label="Dictated text" autocomplete="off" spellcheck="false"></textarea>
       <div class="dictation-options"><label><input type="checkbox" id="dictation-original">Original transcript</label><button type="button" id="dictation-grammar">Check grammar</button></div>
       <div id="dictation-fixes" aria-live="polite"></div>
+      <div class="dictation-options" id="dictation-compare" hidden>
+        <button type="button" id="dictation-refine">Try higher accuracy</button>
+        <span id="dictation-detail" role="status"></span>
+      </div>
     </div>
     <p id="dictation-privacy">English · Up to 10 minutes. Audio stays in this browser. The first use downloads a 43 MB speech model from Arbor.</p>
     <div class="dictation-footer">

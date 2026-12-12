@@ -3,7 +3,7 @@
 const hesitation = /^(?:[Uu]m+|[Uu]h+|[Ee]rm+)([,;.!?]?)$/;
 const mention = /^(?:say|says|saying|said|spell|spelled|word|letter|sound|called|an)$/i;
 const restart = /^(?:i|we|they|he|she|the|a|an|my|our|your|to|and|or)$/i;
-const phrase = /^(?:i|we|they|he|she) (?:need|want|have|think|was|were|am|are|can|should|will|would|don't|don't want|need to|want to|have to|was going to|were going to)$/i;
+const phrase = /^(?:i|we|they|he|she) (?:need|want|have|think|was|were|am|are|can|should|will|would|could|(?:was|were|am|are) (?:hoping|wondering|trying|thinking|planning)|(?:want|need|have) (?:a|an|the)|would like to|don't|don't want|need to|want to|have to|was going to|were going to)$/i;
 
 function removeRestart(words) {
   // Keep the first spelling. Require a continuation

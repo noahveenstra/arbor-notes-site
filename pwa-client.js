@@ -347,17 +347,20 @@ export function startPwaClient(doc, win) {
         win.__arborShellRegistration = registration;
         updateRegistration = registration;
         if (settingsCheck) settingsCheck.disabled = false;
+        const download = doc.getElementById("pwa-settings-download");
         const progress = doc.getElementById("pwa-settings-progress");
+        const percent = doc.getElementById("pwa-settings-percent");
         let progressPort = null;
         let watchedWorker = null;
         let checking = false;
         let lastUpdateCheck = -Infinity;
 
         function watchProgress(worker) {
-          if (!progress) return;
+          if (!download) return;
           progressPort?.close();
           progressPort = null;
-          progress.hidden = !worker;
+          download.hidden = !worker;
+          percent.textContent = "";
           progress.removeAttribute("value");
           progress.removeAttribute("aria-valuetext");
           if (!worker || !win.MessageChannel) return;
@@ -367,7 +370,9 @@ export function startPwaClient(doc, win) {
             if (progressPort !== port1 || worker !== registration.installing) return;
             progress.max = data.total;
             progress.value = data.completed;
-            progress.setAttribute("aria-valuetext", data.completed + " of " + data.total + " files processed");
+            const label = Math.floor(progress.position * 100) + "%";
+            if (percent.textContent !== label) percent.textContent = label;
+            progress.setAttribute("aria-valuetext", label + ", " + data.completed + " of " + data.total + " files processed");
           };
           try {
             worker.postMessage({ type: "ARBOR_WATCH_UPDATE" }, [port2]);

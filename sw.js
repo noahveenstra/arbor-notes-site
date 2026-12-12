@@ -1,7 +1,7 @@
 // Cache one integrity-checked release of the static app shell.
 // This worker never caches CloudKit traffic or user data.
 
-importScripts("./arbor-shell-7e0e1b02b01da3280c48e75a63732089239524b2771d59bdac7ba6439193a5dd.js");
+importScripts("./arbor-shell-5680a6418cfb16c2ad89dcaa9135a307d6fa1f2265fb608c33dc1e8f309a5c9a.js");
 
 const APP_SHELL_CACHE = self.ARBOR_SHELL_RELEASE.cacheName;
 const RUNTIME_ASSET_CACHE = "arbor-runtime-v1";
@@ -80,9 +80,9 @@ async function cacheShellAsset(cache, asset) {
   return response;
 }
 
-// Track completed shell batches only. Retries and later runtime fetches
-// never count twice, and tabs opened mid-download get the current position.
-let progressPorts = null;
+// WebKit can deliver the watch request before the install event. Keep
+// early subscribers and give later tabs the current count immediately.
+let progressPorts = new Set();
 let completedFiles = 0;
 function reportProgress(port) {
   port.postMessage({ completed: completedFiles, total: SHELL_ASSETS.length });
@@ -97,14 +97,15 @@ async function precacheShell(cache) {
       } catch (error) {
         if (!isOptionalWritingAsset(asset)) throw error;
       }
+      // Count once after retries. Siblings may still finish after a required file failed.
+      if (!progressPorts) return;
+      completedFiles++;
+      for (const port of progressPorts) reportProgress(port);
     }));
-    completedFiles += batch.length;
-    for (const port of progressPorts) reportProgress(port);
   }
 }
 
 self.addEventListener("install", function (event) {
-  progressPorts = new Set();
   event.waitUntil(verifyWorkerRelease().then(function () {
     return caches.open(APP_SHELL_CACHE).then(precacheShell);
   }).finally(function () {

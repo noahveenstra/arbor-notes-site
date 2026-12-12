@@ -12,7 +12,7 @@ const WORKER_READY_TIMEOUT_MS = 45_000;
 const STARTUP_DEPENDENCY_TIMEOUT_MS = 15_000;
 const STARTUP_SLOW_STATUS_MS = 10_000;
 const CLOUDKIT_SCRIPT_URL = "https://cdn.apple-cloudkit.com/ck/2/cloudkit.js";
-const PWA_CLIENT_URL = "./pwa-client.js?v=arb-502";
+const PWA_CLIENT_URL = "./pwa-client.js?v=arb-505";
 const UNDO_HISTORY_URL = "./undo-history.js?v=arb-235-batched-archive-20261128-a";
 const PASSAGE_ANCHOR_URL = "./passage-anchor.js?v=arb-161-verify-1";
 const RUST_SEARCH_URL = "./rust-search.js?v=arb-125-integrity-20261126-a";

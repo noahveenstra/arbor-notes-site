@@ -872,15 +872,25 @@ label.settings-toggle-row, .settings-toggle-row label, .settings-toggle-row inpu
 }
 
 #pwa-status-icon:not(:empty) { margin-inline-end: var(--space-1); color: var(--workspace-accent); font-weight: 650; }
+#pwa-settings-download:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  inline-size: min(100%, 14rem);
+  color: var(--settings-subtle);
+  font: 500 .8rem/1.2 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+#pwa-settings-percent { min-inline-size: 4ch; text-align: end; }
 #pwa-settings-progress {
   appearance: none;
-  inline-size: min(100%, 12rem);
+  flex: 1;
+  min-inline-size: 0;
   block-size: 3px;
-  margin-block-start: 2px;
   border: 0;
   border-radius: 3px;
   overflow: hidden;
-  background: color-mix(in srgb, currentColor 14%, transparent);
+  background: color-mix(in srgb, var(--label) 16%, transparent);
   accent-color: var(--workspace-accent);
 }
 #pwa-settings-progress::-webkit-progress-bar { background: transparent; }

@@ -1,6 +1,12 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.81";
+export const WEB_VERSION = "0.1.82";
 export const releaseNotes = [
+  {
+    version: "0.1.82", date: "2026-12-11",
+    Fixed: [
+      "The download bar in App Updates now fills as Arbor checks each file and shows the percentage complete. It could stay empty in Safari."
+    ],
+  },
   {
     version: "0.1.81", date: "2026-12-11",
     Improved: [

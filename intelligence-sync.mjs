@@ -113,7 +113,7 @@ export function intelligenceStore({client, appleId, current}) {
   return {lookup,save,verifySources,forget};
 }
 
-export function intelligenceSync({client,appleId,current,isCurrentSource}) {
+export function intelligenceSync({client,appleId,current,isCurrentSource,retry}) {
   const store = intelligenceStore({client,appleId,current});
   const published = new Set(), running = new Set();
   const valid = s => current() && isCurrentSource(s);
@@ -125,6 +125,37 @@ export function intelligenceSync({client,appleId,current,isCurrentSource}) {
     if (!/^[0-9a-f]{64}$/u.test(source)) return null;
     return {...ref,source};
   }
+  // The private record is an expiring lease, never a lock on the document.
+  const owner=crypto.randomUUID(), deferred=new Map();
+  let wake;
+  function postpone(entry) {
+    const id=entry.note.id;
+    entry.waitForPeer=true;
+    deferred.set(id,{revision:entry.sourceRevision,until:Date.now()+6000});
+    if (retry && !wake) wake=setTimeout(()=>{
+      wake=null;
+      deferred.clear();
+      if (current()) retry();
+    },6200);
+  }
+  function waiting(entry) {
+    const held=deferred.get(entry.note.id);
+    return held?.revision===entry.sourceRevision && held.until>Date.now();
+  }
+  async function owns(s) {
+    const key="work-"+s.id, row=(await store.lookup([key])).get(key)?.value;
+    return valid(s) && row?.owner===owner && row.source===s.source && row.expiresAt>Date.now();
+  }
+  async function claim(s, active) {
+    const key="work-"+s.id, prior=(await store.lookup([key])).get(key);
+    if (!active() || !valid(s)) return false;
+    const now=Date.now(), value=prior?.value;
+    if (value?.source===s.source && value.expiresAt>now)
+      return value.owner===owner && !running.has(token(s,true));
+    await store.save(key,{version:1,recipe:RECIPE,source:s.source,owner,expiresAt:now+90000},
+      prior,()=>active() && valid(s));
+    return active() && await owns(s);
+  }
   // Fetch only a bounded cold batch. A failure must not delay capture or disable local search.
   async function restore(entries, active) {
     const refs = (await Promise.all(entries.map(async entry=>({entry,s:await identity(entry.note)}))))
@@ -134,19 +165,31 @@ export function intelligenceSync({client,appleId,current,isCurrentSource}) {
     if (!active()) return;
     const safe = refs.filter(({s})=>allowed.has(s.id) && valid(s));
     const rows = await store.lookup(safe.map(({s})=>"note-"+s.id));
-    for (const {s,entry} of safe) {
-      if (!active() || !valid(s)) continue;
-      const prior = rows.get("note-"+s.id);
-      entry.portableReceipt = {s,prior};
-      if (!prior) continue;
-      const restored = decodeIntelligence(prior.value,s,entry,entry.viewHashes);
-      if (!restored) continue;
+    await Promise.all(safe.map(async ({s,entry})=>{
+      if (!active() || !valid(s)) return;
+      const name="note-"+s.id;
+      let prior=rows.get(name);
+      let restored=decodeIntelligence(prior?.value,s,entry,entry.viewHashes);
+      let claimed=false;
+      if (!restored || (entry.requireViews && !restored.views)) {
+        entry.waitForPeer=true;
+        try {
+          claimed=await claim(s,active);
+          if (!active() || !valid(s) || !claimed) return;
+          prior=(await store.lookup([name])).get(name);
+          if (!active() || !valid(s)) return;
+          restored=decodeIntelligence(prior?.value,s,entry,entry.viewHashes);
+          entry.waitForPeer=false;
+        } catch { return; }
+      }
+      entry.portableReceipt = {s,prior,claimed};
+      if (!restored) return;
       entry.reusedVectors = restored.gte;
       entry.pendingInputs = [];
       entry.previousViews = restored.views || entry.previousViews;
       Object.assign(entry.artifacts,{topics:restored.topics,summary:restored.summary});
       if (restored.views || !entry.requireViews) published.add(token(s,restored.views));
-    }
+    }));
   }
 
   async function publish(entry, record) {
@@ -165,7 +208,8 @@ export function intelligenceSync({client,appleId,current,isCurrentSource}) {
           prior.value.kind !== s.kind || prior.value.id !== s.id)) return;
       const payload = encodeIntelligence(s,record);
       await store.save(name,payload,prior,async()=>valid(s) &&
-        (await store.verifySources([s])).has(s.id) && valid(s));
+        (await store.verifySources([s])).has(s.id) && valid(s) &&
+        (!entry.portableReceipt?.claimed || await owns(s)));
       published.add(key);
     } finally {running.delete(key);}
   }
@@ -217,5 +261,5 @@ export function intelligenceSync({client,appleId,current,isCurrentSource}) {
     for (const key of published) if (JSON.parse(key)[0]===source.id) published.delete(key);
     await store.forget(source);
   }
-  return {restore,publish,title,store,backfill,forget};
+  return {restore,publish,title,store,backfill,forget,waiting,postpone};
 }

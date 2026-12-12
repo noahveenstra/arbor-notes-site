@@ -516,7 +516,7 @@ export async function prepareSemanticQuery(query, notes) {
     options.portable.backfill(documents, memoryVectors);
   }
   const priorityIds = new Map((Array.isArray(options.priorityNoteIds) ? options.priorityNoteIds : []).map(function (id, index) { return [String(id), index]; }));
-  const pending = cached.missing.slice().sort(function (left, right) {
+  const pending = cached.missing.filter(d=>!options.portable?.waiting?.(d)).sort(function (left, right) {
     const leftPriority = priorityIds.has(String(left.note.id)) ? priorityIds.get(String(left.note.id)) : Infinity;
     const rightPriority = priorityIds.has(String(right.note.id)) ? priorityIds.get(String(right.note.id)) : Infinity;
     if (leftPriority !== rightPriority) return leftPriority - rightPriority;
@@ -574,10 +574,20 @@ export async function prepareSemanticQuery(query, notes) {
       // response cannot change input counts once handed to the worker.
       await Promise.race([
         options.portable.restore(entries,()=>waiting && current()),
-        new Promise(resolve=>{timer=setTimeout(resolve,options.indexOnly ? 10000 : 2000);})
+        new Promise(resolve=>{timer=setTimeout(()=>{
+          for(const entry of entries) if(!entry.portableReceipt) entry.waitForPeer=true;
+          resolve();
+        },options.indexOnly ? 10000 : 2000);})
       ]);
     } catch { /* Use the local model when iCloud is unavailable. */ }
     finally { waiting=false; clearTimeout(timer); }
+  }
+  let deferredCount=0;
+  for(let i=batch.length-1;i>=0;i--) {
+    if(!batch[i].waitForPeer) continue;
+    options.portable.postpone(batch[i]);
+    batch.splice(i,1);
+    deferredCount++;
   }
   for (const entry of batch) {
     if (entry.artifacts && !entry.artifacts.topics) Object.assign(entry.artifacts,enrich(entry.artifacts));
@@ -591,7 +601,7 @@ export async function prepareSemanticQuery(query, notes) {
 
   const skippedCount = cached.skipped.length + newSkipped.length;
   lastCacheStats = {
-    vector_cache_hits: eligibleDocuments.length - pending.length - cached.skipped.length,
+    vector_cache_hits: eligibleDocuments.length - cached.missing.length - cached.skipped.length,
     note_vectors_embedded: batch.filter(function (entry) { return entry.pendingInputs.length > 0; }).length,
     vector_cache_writes: 0
   };
@@ -607,9 +617,9 @@ export async function prepareSemanticQuery(query, notes) {
     vectors: cached.vectors,
     wholeNoteVectors: cached.wholeNoteVectors,
     passages: batch.flatMap(function (entry) { return entry.pendingInputs; }),
-    indexedCount: eligibleDocuments.length - pending.length - cached.skipped.length,
+    indexedCount: eligibleDocuments.length - cached.missing.length - cached.skipped.length,
     totalCount: eligibleDocuments.length,
-    remainingCount: Math.max(0, pending.length - batch.length - newSkipped.length),
+    remainingCount: Math.max(0, pending.length - deferredCount - batch.length - newSkipped.length),
     skippedCount: skippedCount
   };
 }

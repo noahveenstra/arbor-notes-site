@@ -7627,7 +7627,7 @@
     try {
       const {intelligenceSync} = await import("./intelligence-sync.mjs");
       if (!current()) return;
-      const sync = intelligenceSync({client:accountProfileClient(account),appleId,current,
+      const sync = intelligenceSync({client:accountProfileClient(account),appleId,current,retry:requestSemanticPreparation,
         isCurrentSource(source) {
           const live = portableSource(libraryNote(source.name));
           return live?.id === source.id && live.revision === source.revision &&
@@ -8078,7 +8078,7 @@
     richOwner = owner;
     const cacheKey = state.cacheKey, cacheSession = state.accountSession;
     const current = () => richReady === ready && browserLibraryOwner() === owner;
-    const ready = import("./rich-document/composition.mjs?v=body-first").then(adapter => {
+    const ready = import("./rich-document/composition.mjs?v=portable-026").then(adapter => {
       if (!current()) return;
       richLibrary = adapter.compositionLibrary({ owner, current,
         forgetIntelligence(name) { if (current()) forgetIntelligence(name,"rich",name.slice(10)); },

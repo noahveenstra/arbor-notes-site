@@ -1,6 +1,13 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.2.5";
+export const WEB_VERSION = "0.2.6";
 export const releaseNotes = [
+  {
+    version: "0.2.6", date: "2026-12-11",
+    Fixed: [
+      "Generated titles stay visible when you open a note after moving or restoring it.",
+      "Devices coordinate indexing in iCloud so one can reuse the other’s work on the same saved note."
+    ],
+  },
   {
     version: "0.2.5", date: "2026-12-11",
     Fixed: [

@@ -1,4 +1,5 @@
 import { decodeDocument, encodeDocument, matchingGeneratedTitle, mergeDisjointRichEdits, portableMarkdown } from "./writer.mjs";
+import { sha256 } from "../intelligence-wire.mjs";
 import { localNoteTitle, titleSource } from "../local-note-title.mjs";
 import { richSourceText } from "../filing-text.mjs";
 import { newUnfiledReceipt } from "../filing-eligibility.mjs";
@@ -169,10 +170,17 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
     }, 1200);
   }
 
+  // A move or archive restore can change the CloudKit revision while the
+  // saved document bytes stay identical. Keep that proof only for this open
+  // editor. Never advance its write baseline or certify a pending draft.
+  const openedBodies = new Map();
   function remember(row, doc) {
     const note = summary(row, doc);
     const indexed = remote.get(note.recordName);
-    const unchanged = indexed && row.base === row.draft && !row.sending && indexed.revision === row.revision;
+    const opened = openedBodies.get(row.id);
+    const sameBytes = opened && opened.base === row.base && opened.fingerprint === indexed?.bodyFingerprint;
+    const unchanged = indexed && row.base === row.draft && !row.sending && !row.removed &&
+      (indexed.revision === row.revision || (sameBytes && indexed.shared === false && !indexed.archived));
     notes.set(note.recordName, unchanged ? display({ ...note, bodyFingerprint: indexed.bodyFingerprint }) : note);
   }
   function persist(row) {
@@ -481,6 +489,12 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           row.modified = fresh.modified ?? row.modified;
           delete row.removed;
           persist(row);
+        }
+        if (cleanCache && row.shared === false && indexed?.shared === false &&
+            indexed.bodyFingerprint && row.revision && indexed.revision !== row.revision) {
+          const fingerprint = await sha256(row.base);
+          check();
+          openedBodies.set(id, { base: row.base, fingerprint });
         }
         check();
         remember(row, loaded);
@@ -845,6 +859,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
         resolve(handle);
         await lifetime;
         handles.delete(id);
+        openedBodies.delete(id);
         if (current()) {
           if (remote.get("rich-note-" + id) === null && !row.sending && row.base === row.draft) {
             persist({ ...row, removed: true });

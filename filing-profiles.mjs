@@ -1,3 +1,4 @@
+import {canonicalID} from "./intelligence-wire.mjs";
 import { matchExistingFolder, subjectTerms } from "./folder-matcher.mjs";
 import { topical } from "./organization-features.mjs";
 
@@ -126,13 +127,15 @@ function coldStartMatch(library, note, profiles, ordinary) {
   return { status: "matched", folderId: folder.id, reason: "cold-start-unique-folder-label", rankedCandidates };
 }
 
-export function filingFeedback(storage, accountId) {
+export function filingFeedback(storage, accountId, onUndo) {
   const prefix = "arbor.web.filing-feedback.v1." + encodeURIComponent(accountId) + ".";
   function record(noteId, folderId, disposition, text = "") {
     if (!accountId || !noteId || !folderId || !["pending","keep","undo","manual"].includes(disposition)) return false;
     const key = prefix + encodeURIComponent(noteId) + ":" + encodeURIComponent(folderId);
     try {
-      storage.setItem(key,JSON.stringify({ accountId, noteId, folderId, disposition, terms:subjectTerms(text).slice(0,24) }));
+      const signal = { accountId, noteId, folderId, disposition, terms:subjectTerms(text).slice(0,24), at:Date.now() };
+      storage.setItem(key,JSON.stringify(signal));
+      if (disposition === "undo") onUndo?.(signal);
       return true;
     } catch { return false; }
   }
@@ -155,14 +158,14 @@ export function filingFeedback(storage, accountId) {
 export function folderProfiles(library, feedback, cache = new Map()) {
   const account = library.snapshot.accountId;
   const signals = new Map(), entries = [], kept = new Set();
-  for (const f of feedback) if (f.accountId === account) signals.set(JSON.stringify([f.noteId,f.folderId]),f);
+  for (const f of feedback) if (f.accountId === account) signals.set(JSON.stringify([f.noteId,canonicalID(f.folderId)]),f);
   const folders = new Map(library.folders.map(f=>[f.id,{ id:f.id, accountId:account, path:f.path, members:[], counts:new Map() }]));
   for (const e of library.evidence) {
-    const folder = folders.get(e.folderId), signal = signals.get(JSON.stringify([e.id,e.folderId]));
+    const folder = folders.get(e.folderId), signal = signals.get(JSON.stringify([e.id,canonicalID(e.folderId)]));
     // Without a placement receipt an older note could be an unreviewed move
     // from another browser. Only confirmed placements train a private profile.
     const explicit = ["manual","keep"].includes(signal?.disposition);
-    if (!folder || e.accountId !== account || !explicit) continue;
+    if (!folder || e.accountId !== account || !explicit || (signal.revision && signal.revision !== e.revision)) continue;
     const key = JSON.stringify([account,e.id,e.revision,e.folderId]);
     const terms = cache.get(key) || e.organization?.subjects || subjectTerms(e.title + " " + e.text);
     cache.set(key,terms);
@@ -193,8 +196,69 @@ export function adaptiveMatch(library, note, profiles, options = {}) {
     result = coldStartMatch(library, note, profiles, result);
     if (result.status !== "matched") return result;
   }
+  return respectCorrections(note, profiles, result);
+}
+
+function respectCorrections(note, profiles, result) {
   const terms = new Set(note.organization?.subjects || subjectTerms(note.title + " " + note.body));
-  const veto = (profiles.feedback || []).some(f => f.folderId === result.folderId && f.disposition === "undo" &&
+  const veto = (profiles.feedback || []).some(f => canonicalID(f.folderId) === canonicalID(result.folderId) && f.disposition === "undo" &&
     f.terms.filter(t => terms.has(t)).length >= 2);
   return veto ? {status:"abstain",folderId:null,reason:"previously-corrected",rankedCandidates:result.rankedCandidates} : result;
+}
+
+// Only eligible new notes reach this path, after the deterministic matcher
+// found neither confirmed evidence nor a leading folder cue. Scores are cosine
+// similarities, not probabilities. Never break a tie with a folder's ordering.
+export async function semanticFolderMatch(library, note, profiles, prior, models) {
+  if (!models || prior.reason !== "cold-start-no-unique-folder-label") return prior;
+  const body = note.body;
+  if (!body || body.length > 1800 || uncertainColdStart.test(body) ||
+      /[?]|\b(?:not|never|except|ignore|instead|another topic|separately|unrelated|also|or)\b/iu.test(body)) return prior;
+  const subjects = note.organization?.subjects ?? subjectTerms(body);
+  if (subjects.length < 3) return prior;
+  // A useful label can itself be a routine action (e.g. Running).
+  const choices = library.folders.filter(folder => labelWords(folder.name).some(word =>
+    word.length >= 3 && !genericFolderWords.has(word) && !genericDocumentStructureTerms.has(word)));
+  if (!choices.length || choices.length > 64) return prior;
+  const names = choices.map(folder => folder.name);
+  const words = authoredWords(body);
+  const mentioned = choices.filter(folder => labelOccurrences(body, words, labelWords(folder.name)).length);
+  if (mentioned.length > 1) return prior;
+  const best = (scores, floor, margin) => {
+    if (scores?.length !== names.length || !scores.every(Number.isFinite)) return -1;
+    const highest = Math.max(...scores);
+    const index = scores.indexOf(highest);
+    return highest >= floor && scores.every((score, i) => i === index || highest - score >= margin) ? index : -1;
+  };
+  try {
+    const index = best(await models.staticScores(body, names), .20, .05);
+    if (index < 0) return prior;
+    const folder = choices[index];
+    const profile = profiles.folders.get(folder.id);
+    if (!profile || profile.members.length >= 2 || (mentioned.length && mentioned[0] !== folder)) return prior;
+    // Require at least two other topic words to support the label; repeating
+    // the label or including it incidentally is not independent support.
+    const label = new Set(subjectTerms(folder.name));
+    const terms = subjects.filter(term => !label.has(term) && !genericDocumentStructureTerms.has(term));
+    if (terms.length < 2) return prior;
+    const support = await models.staticScores(folder.name, terms);
+    if (support.filter(score => Number.isFinite(score) && score >= .15).length < 2) return prior;
+    // A second task can be hidden inside a long high-scoring note.
+    const parts = body.split(/(?:[.;!\n]+|\b(?:and then|then|and|but)\b)/iu).filter(part => subjectTerms(part).length >= 2);
+    if (parts.length > 6) return prior;
+    if (parts.length > 1) {
+      for (const part of parts) {
+        const scores = await models.staticScores(part, names);
+        if (scores.length !== names.length || !scores.every(Number.isFinite)) return prior;
+        const other = best(scores, .20, .05);
+        if (other >= 0 && other !== index) return prior;
+      }
+    }
+    // A second model sees the original prose and all competing names. A
+    // disagreement, missing weights or close alternative means no move.
+    if (best(await models.contextScores(body, names), .81, .028) !== index) return prior;
+    return respectCorrections(note, profiles, {
+      status: "matched", folderId: folder.id, reason: "local-models-agree", rankedCandidates: prior.rankedCandidates
+    });
+  } catch { return prior; }
 }

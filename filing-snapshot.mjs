@@ -1,3 +1,4 @@
+import {canonicalID} from "./intelligence-wire.mjs";
 // This reader has no dependency on the display cache. A change token is usable
 // only after the last page of the requested private account zone was observed.
 import { filingMarkdownSource, filingTitle } from "./filing-eligibility.mjs";
@@ -59,7 +60,7 @@ async function readText(record, native, fetchAsset, imported, rememberRaw) {
 }
 
 export async function filingSnapshot({ accountId, appleId, current, database, zoneID, native, richStore,
-  privateNote, preparePrivate, organizationFor, readLocalFilingBody, rememberLocalFilingBody,
+  privateNote, preparePrivate, organizationFor, readLocalFilingBody, rememberLocalFilingBody, adaptiveEnabled, markers,
   noteIds = new Set(), includeUnfiled = false, allowAbsentRichZone = includeUnfiled,
   proposalScan = includeUnfiled, importIds = new Set(), fetchAsset = fetch, localSnapshot = null }) {
   const zoneName = native ? "com.apple.coredata.cloudkit.zone" : "ArborNotes";
@@ -124,13 +125,15 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
       folderPathCounts.set(key, (folderPathCounts.get(key) || 0) + 1);
     }
   }
+  const canonicalFolders = new Set();
   for (const record of folderRows) {
     const id = value(record, native ? "id" : "folderUUID");
     if (proposalScan && !native) {
       const path = value(record, "relativePath");
       if (!textId(id) || !safePath(path) || folderIdCounts.get(id) !== 1 || folderPathCounts.get(pathKey(path)) !== 1) continue;
     }
-    requireFact(textId(id) && !folderIDs.has(id));
+    requireFact(textId(id) && !canonicalFolders.has(canonicalID(id)));
+    canonicalFolders.add(canonicalID(id));
     folderIDs.set(id, record);
   }
   function pathFor(id, seen = new Set()) {
@@ -312,15 +315,39 @@ export async function filingSnapshot({ accountId, appleId, current, database, zo
   }
 
   async function collectFilingEvidence() {
-    const visible = notes.filter(record => uniqueLegacy(record) && (includeUnfiled || noteIds.has(record.recordName) ||
-      (native ? value(record, "folderID") : directory(value(record, "relativePath") || ""))));
+    // A dangling path cannot be a destination or a reference. Exclude it
+    // before fetching bodies so it cannot block every other folder.
+    let visible = notes.filter(record => {
+      if (!uniqueLegacy(record)) return false;
+      if (includeUnfiled || noteIds.has(record.recordName)) return true;
+      if (native) return folderIDs.has(value(record, "folderID"));
+      const path = value(record, "relativePath");
+      return safePath(path) && byPath.has(directory(path));
+    });
     // Archived notes can retain paths to folders that no longer exist. They
     // and known shared notes are outside the filing evidence set, so their
     // paths must not affect whether the active library can be verified.
-    const richVisible = [...rich.records.values()].filter(row => uniqueRich(row.id) && !row.omitted &&
+    let richVisible = [...rich.records.values()].filter(row => uniqueRich(row.id) && !row.omitted &&
       !row.removed && !row.archived && (!localMode || (!row.shared && row.filingEligible)) &&
-      (row.folder || includeUnfiled || noteIds.has(row.id)));
-    requireFact(visible.length + richVisible.length <= 400 + noteIds.size && folders.length <= 200);
+      (byPath.has(row.folder) || includeUnfiled || noteIds.has(row.id)));
+    requireFact(folders.length <= 200);
+    if (localMode && adaptiveEnabled && visible.length + richVisible.length > 400 + noteIds.size) {
+      // Enforce the matcher cap on eligible evidence, not on unrelated older
+      // notes. Check the same revision-bound markers before loading bodies.
+      const identities = visible.map(record => ({
+        id: record.recordName, revision: record.recordChangeTag,
+        folderId: native ? value(record, "folderID") : byPath.get(directory(value(record, "relativePath")))?.id
+      })).concat(richVisible.map(row => ({ id: row.id, revision: row.revision, folderId: byPath.get(row.folder)?.id })));
+      const references = identities.filter(entry => entry.folderId && !noteIds.has(entry.id));
+      requireFact(references.length <= 2000 && references.every(entry => textId(entry.revision)));
+      const signals = await markers.read(references);
+      requireFact(current());
+      const approved = new Set(signals.filter(signal => signal.accountId === accountId &&
+        ["keep", "manual"].includes(signal.disposition)).map(signal => signal.noteId));
+      visible = visible.filter(record => noteIds.has(record.recordName) || approved.has(record.recordName));
+      richVisible = richVisible.filter(row => noteIds.has(row.id) || approved.has(row.id));
+    }
+    requireFact(visible.length + richVisible.length <= 400 + noteIds.size);
     if (!localMode && preparePrivate) await preparePrivate([...visible, ...richVisible.map(row => richRecord(row.id))]);
     const fetchedBodies = new Map();
     if (localMode) {

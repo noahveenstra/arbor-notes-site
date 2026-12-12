@@ -112,6 +112,19 @@ export function preloadFirstPass() {
   preloadExpiry=setTimeout(()=>{ if(!revisions.size && !requests.size) releaseFirstPass(); },120000);
 }
 
+export function localSimilarities(source, phrases) {
+  const worker = prepareFirstPass(), id = ++sequence;
+  preloadFirstPass();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      requests.delete(id);
+      reject(Error("Local scoring timed out"));
+    }, 8000);
+    requests.set(id, { resolve: result => resolve(result.scores), reject, timer });
+    worker.postMessage({ type: "similarity", id, source, phrases });
+  });
+}
+
 function boundedNotes(notes) {
   const selected=[];
   let characters=0;

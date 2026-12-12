@@ -1,3 +1,5 @@
+import {canonicalID,isUUID} from "./intelligence-wire.mjs";
+
 // The existing encrypted metadata record type is available in private custom zones.
 // A marker describes one placement at one revision. A later move or edit has a
 // different identity and cannot inherit an old Keep or a stale browser's approval.
@@ -32,7 +34,7 @@ export function placementMarkers(client, account, appleId, current) {
     return {accountId:account,noteId:value.noteId,folderId:value.folderId,revision:value.revision,
       disposition:value.disposition,moveId:value.moveId,tag:row.recordChangeTag,terms:[]};
   }
-  async function read(evidence) {
+  async function readExact(evidence) {
     if (Date.now() < zoneMissingUntil) return [];
     const now = Date.now(), signals = [], pending = [];
     for (const entry of evidence) {
@@ -69,6 +71,30 @@ export function placementMarkers(client, account, appleId, current) {
     }
     return signals;
   }
+  // Record names and change tags are opaque. Only the folder UUID inside the
+  // hashed tuple is canonicalized. Old clients used both UUID spellings.
+  async function read(evidence) {
+    const aliases = new Map();
+    const key = (id,rev,folder) => JSON.stringify([id,rev,canonicalID(folder)]);
+    for (const e of evidence) {
+      const id = canonicalID(e.folderId);
+      const forms = isUUID(id) ? new Set([id,id.toUpperCase(),e.folderId]) : [id];
+      for (const folderId of forms) aliases.set(JSON.stringify([e.id,e.revision,folderId]),{...e,folderId});
+    }
+    const rows = await readExact([...aliases.values()]);
+    const byKey = new Map();
+    for (const row of rows) {
+      const k = key(row.noteId,row.revision,row.folderId);
+      const prior = byKey.get(k);
+      if (prior && (row.moveId !== prior.moveId || row.disposition !== prior.disposition))
+        throw Error("Conflicting placement markers.");
+      if (!prior || row.folderId===canonicalID(row.folderId)) byKey.set(k,row);
+    }
+    return evidence.flatMap(e=>{
+      const row=byKey.get(key(e.id,e.revision,e.folderId));
+      return row ? [{...row,wireFolder:row.folderId,folderId:e.folderId}] : [];
+    });
+  }
   async function record(noteId,revision,folderId,disposition,moveId) {
     check();
     if (!noteId || !revision || !folderId || !moveId) throw Error("Incomplete placement identity.");
@@ -77,6 +103,7 @@ export function placementMarkers(client, account, appleId, current) {
     await ready;
     const key = {id:noteId,revision,folderId};
     let [known] = await read([key]);
+    folderId = known?.wireFolder ?? canonicalID(folderId);
     const name = await markerName(account,noteId,revision,folderId);
     const payload = JSON.stringify({account,noteId,revision,folderId,disposition,moveId});
     const confirmed = marker => marker?.moveId === moveId && marker.disposition === disposition;
@@ -94,7 +121,7 @@ export function placementMarkers(client, account, appleId, current) {
         cache.delete(name);
         [known] = await read([key]);
         if (confirmed(known)) return true;
-        if (!canConfirm(known)) throw error;
+        if (!canConfirm(known) || known.wireFolder!==folderId) throw error;
         continue;
       }
       cache.delete(name);

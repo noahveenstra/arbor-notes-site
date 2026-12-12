@@ -1,6 +1,16 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.2.0";
+export const WEB_VERSION = "0.2.1";
 export const releaseNotes = [
+  {
+    version: "0.2.1", date: "2026-12-11",
+    New: [
+      "Arbor can reuse search indexes, generated titles and folder learning from another compatible device through your private iCloud database."
+    ],
+    Improved: [
+      "Start writing in the body of a new note. Arbor fills in a title automatically, and your own title always takes priority.",
+      "Automatic filing can recognize a clear match even when an existing folder has few examples."
+    ],
+  },
   {
     version: "0.2.0", date: "2026-12-11",
     New: [

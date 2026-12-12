@@ -795,6 +795,7 @@
     notePinBusyNames.clear();
     richInputProblem = false;
     state.records = new Map();
+    portableSession = null;
     state.noteSaveFlights = new Map();
     state.pendingNewNoteRecords.clear();
     state.pendingNewNoteNavigation.clear();
@@ -1419,7 +1420,7 @@
     const rowID = "note-row-" + String(recordName).replace(/[^A-Za-z0-9_-]/g, "");
     const row = document.getElementById(rowID);
     if (!row) return;
-    const note = state.notes.find(function (item) { return item.recordName === recordName; });
+    const note = libraryNote(recordName);
     if (!note) return;
     const title = row.querySelector(".note-row-title");
     if (title) updateNoteCardTitle(title, note);
@@ -1461,6 +1462,9 @@
   }
 
   function renderNotePreview(preview, note) {
+    if (note.rich && !note.hasAuthoredTitle && !note.generatedTitle && state.previewVisibleNames.has(note.recordName)) {
+      richLibrary?.requestTitle(note.recordName);
+    }
     const text = note.preview || (state.previewLoadErrors.has(note.recordName) ? "Preview unavailable" : "");
     const loading = !text && state.previewVisibleNames.has(note.recordName) && previewCanLoad(note);
     if (loading) {
@@ -1654,7 +1658,7 @@
     const list = $("note-list");
     if (!list) return;
     list.querySelectorAll(".note-card").forEach(function (card) {
-      const note = state.notes.find(function (item) { return item.recordName === card.dataset.recordName; });
+      const note = libraryNote(card.dataset.recordName);
       if (note) observeNativePreview(card, note);
     });
     enqueueVisiblePreviews();
@@ -1957,6 +1961,13 @@
   function sharedDocumentID(record) {
     const value = noteUUID(record).toLowerCase();
     return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(value) ? value : "";
+  }
+
+  // New private records and portable keys use lowercase. Do not rename
+  // stored drafts, deterministic import IDs or legacy Core Data records.
+  function newLibraryUUID() {
+    const id = crypto.randomUUID();
+    return state.nativeSchema ? id.toUpperCase() : id;
   }
 
   function canonicalNoteID(value) {
@@ -2574,6 +2585,17 @@
     clearTimeout(proposalIdleTimer);
     proposalIdleTimer = setTimeout(() => refreshProposals(true), 5000);
   }
+  async function flushFilingCorrections() {
+    const accountId = browserLibraryOwner(), session = state.accountSession;
+    const current = () => Boolean(accountId && session===state.accountSession && accountId===browserLibraryOwner());
+    const sync = await portableKnowledge();
+    if (!sync || !current()) return;
+    const [{filingFeedback},{syncCorrections}] = await Promise.all([
+      import("./filing-profiles.mjs"),import("./portable-folders.mjs")
+    ]);
+    const items = filingFeedback(localStorage,accountId).read().filter(f=>f.disposition==="undo");
+    if (items.length && current()) await syncCorrections(sync.store,items,current);
+  }
   async function filingContext() {
     const accountId = browserLibraryOwner(), appleId = state.connectionUserID;
     const database = state.database, zoneID = state.nativeZoneID, native = state.nativeSchema;
@@ -2600,7 +2622,9 @@
     const { filingFeedback } = await import("./filing-profiles.mjs");
     if (!current()) return null;
     if (filingProfileCache?.accountId !== accountId) filingProfileCache = {accountId, terms:new Map()};
-    const feedback = filingFeedback(localStorage, accountId);
+    const feedback = filingFeedback(localStorage, accountId, () => {
+      if (current()) void flushFilingCorrections().catch(()=>{});
+    });
     const {placementMarkers} = await import("./filing-markers.mjs");
     const markers = placementMarkers(client,accountId,appleId,current);
     const sharedPlacements = sharedNotePlacements(client, accountId, appleId, current);
@@ -2648,6 +2672,27 @@
         return semanticIndexModule?.currentNoteArtifacts(appleId,id,semanticSourceRevision(note))?.organization;
       },
       adaptiveEnabled: config.adaptiveFilingEnabled === true,
+      async learnedProfiles(library, approvals, local) {
+        const sync = await portableKnowledge();
+        if (!sync || !current()) return;
+        const {syncCorrections, portableProfiles} = await import("./portable-folders.mjs");
+        const corrections = await syncCorrections(sync.store,local,current);
+        const signals = corrections.map(f=>({...f,accountId,disposition:"undo"})).concat(local,approvals);
+        const version = context.filingSnapshotVersion();
+        const live = () => current() && context.filingSnapshotVersion()===version;
+        if (!live() || !await library.unchanged()) throw Error("Folder evidence changed.");
+        return portableProfiles(sync.store,library,approvals,signals,context.profileCache,live);
+      },
+      folderModels: {
+        async staticScores(source, names) {
+          const model = await loadFirstPass();
+          if (!current()) return [];
+          return model.localSimilarities(source, names);
+        },
+        contextScores(source, names) {
+          return current() ? folderNameSimilarities(source, names) : [];
+        }
+      },
       cleanName: cleanFolderName,
       async ownsFolder(folder, op) {
         const value = folder.record.fields[native ? "CD_createdAt" : "createdAt"]?.value;
@@ -2861,7 +2906,7 @@
   }
 
   function filingControlsReady() {
-    filingReady ||= import("./filing-controls.mjs").then(module => {
+    filingReady ||= import("./filing-controls.mjs?v=body-first").then(module => {
       filingUI = module.filingControls({ contextFor: filingContext, enabled: () => currentAutoFilingPreference().enabled,
         verifyEnabled: verifyAutoFilingEnabled, active: () => activeRichNote, cooldown: cloudCooldown,
         onBackgroundMove(move) {
@@ -2952,8 +2997,12 @@
 
   async function verifyAutoFilingEnabled() {
     const account = autoFilingAccountID();
-    if (!currentAutoFilingPreference().enabled) return false;
-    if (filingPreferenceVerifiedAccount === account && Date.now() - filingPreferenceVerifiedAt < 60_000) {
+    // An unverified initial read must be retried after CloudKit backoff.
+    // An explicit opt-out must never be mistaken for a transient failure.
+    const preference = currentAutoFilingPreference();
+    if (!preference.enabled && preference.source !== "unverified" &&
+        !(preference.source === "pending" && preference.checked)) return false;
+    if (preference.enabled && filingPreferenceVerifiedAccount === account && Date.now() - filingPreferenceVerifiedAt < 60_000) {
       return currentAutoFilingPreference().enabled;
     }
     const run = filingPreferenceSync;
@@ -5545,7 +5594,7 @@
     $("note-history-back").disabled = state.noteHistory.index <= 0;
     $("note-history-forward").disabled = state.noteHistory.index < 0 || state.noteHistory.index >= state.noteHistory.recordNames.length - 1;
     track.hidden = !state.preferences.tabsEnabled;
-    strip.hidden = !state.selectedRecordName && !state.preferences.tabsEnabled;
+    strip.hidden = !historyNoteId() && !state.preferences.tabsEnabled;
     const listNewNoteButton = $("new-note-button");
     if (listNewNoteButton) listNewNoteButton.hidden = state.showingArchive || state.preferences.tabsEnabled;
 
@@ -7139,7 +7188,7 @@
       filingKind:note.rich ? "rich" : state.nativeSchema ? "native" : "markdown",
       filingRaw:loaded && !note.rich ? note.body : undefined, filingPath:note.path,
       complete:loaded, sourceBlocks:note.sourceBlocks, filingText:note.filingText,
-      authoredTitle:note.rich ? note.sourceBlocks?.find(b => !b.attachment && b.text.trim())?.text.slice(0,180) || "" : state.nativeSchema ? fieldValue(note.record,"userTitle") || "" : note.title === "Untitled" ? "" : note.title,
+      authoredTitle:note.rich ? (note.hasAuthoredTitle ? note.title : "") : state.nativeSchema ? fieldValue(note.record,"userTitle") || "" : note.title === "Untitled" ? "" : note.title,
       title: note.title,
       body: launchLibrary ? launchLibrary.searchBody(note, loaded) : (loaded ? (note.editorBody || note.body || "") : ""),
       folder: note.folderPath || "",
@@ -7150,7 +7199,23 @@
   }
 
   function searchCorpus() {
-    return allLibraryNotes().filter(note => isActiveSearchNote(note.recordName)).map(searchableDocument);
+    const notes = allLibraryNotes().filter(note => isActiveSearchNote(note.recordName));
+    const ids = new Set(), ambiguous = new Set();
+    return notes.map(note => {
+      const doc = searchableDocument(note);
+      if (doc.complete && !state.demo) {
+        const id = note.rich ? canonicalNoteID(note.recordName.slice(10)) : sharedDocumentID(note.record);
+        if (id && ids.has(id)) ambiguous.add(id);
+        if (id) ids.add(id);
+        // Reading the full draft journal for every note on every keystroke would block typing.
+        if (id) doc.portable = note.rich ? portableSource(note) :
+          {id,name:note.recordName,kind:"markdown",revision:note.record.recordChangeTag};
+      }
+      return doc;
+    }).map(doc => {
+      if (ambiguous.has(doc.portable?.id)) delete doc.portable;
+      return doc;
+    });
   }
 
   function refreshLexicalIndex(changedNoteID) {
@@ -7512,6 +7577,55 @@
   }
 
   let semanticIndexPromise, semanticIndexModule;
+  let portableSession;
+
+  function portableSource(note) {
+    if (!note || note.shared || note.archived || note.removed || note.omitted ||
+        !isActiveSearchNote(note.recordName) || state.pendingRemoteRecords.has(note.recordName)) return;
+    const name = note.recordName;
+    if (note.rich) {
+      const id = canonicalNoteID(name.slice(10));
+      if (id && name === "rich-note-" + id && note.shared === false && note.filingEligible && note.bodyFingerprint)
+        return {id, name, kind:"rich", revision:note.revision, source:note.bodyFingerprint};
+      return;
+    }
+    const id = sharedDocumentID(note.record);
+    if (!id || state.nativeSchema || note.record?.recordType !== "ArborNote" || note.record.share ||
+        note.record.parent || note.record.shareInfo || state.pendingNewNoteRecords.has(name) ||
+        state.noteSaveFlights.has(name) || (state.selectedRecordName === name && state.dirty) ||
+        pendingEditFor(name) || draftFor(name)) return;
+    return {id, name, kind:"markdown", revision:note.record.recordChangeTag};
+  }
+
+  function forgetIntelligence(name, kind, id) {
+    const session = state.accountSession;
+    void portableKnowledge().then(sync => {
+      if (sync && session===state.accountSession) return sync.forget({name,kind,id:canonicalNoteID(id)});
+    }).catch(()=>{});
+  }
+
+  async function portableKnowledge() {
+    if (state.demo || config.environment !== "production" || state.nativeSchema || browserOffline() ||
+        !state.connectionUserID || !state.arborCloudKitTransport?.hasToken() || !browserLibraryOwner()) return;
+    const session = state.accountSession, appleId = state.connectionUserID;
+    if (portableSession?.session===session && portableSession.current()) return portableSession.sync;
+    const account = accountProfileSession();
+    if (!account) return;
+    const current = () => session === state.accountSession && isCurrentProfileAccount(account) &&
+      state.connectionUserID === appleId && !browserOffline();
+    try {
+      const {intelligenceSync} = await import("./intelligence-sync.mjs");
+      if (!current()) return;
+      const sync = intelligenceSync({client:accountProfileClient(account),appleId,current,
+        isCurrentSource(source) {
+          const live = portableSource(libraryNote(source.name));
+          return live?.id === source.id && live.revision === source.revision &&
+            (source.kind !== "rich" || live.source === source.source);
+        }});
+      portableSession = {session,current,sync};
+      return sync;
+    } catch { return; }
+  }
 
   function loadSemanticIndex() {
     if (!semanticIndexPromise) semanticIndexPromise = import("./semantic-search-index.js?v=arb-158-hybrid-ranking").then(module => semanticIndexModule = module);
@@ -7592,6 +7706,35 @@
     } catch (error) { disableSemanticSearch(error); return null; }
   }
 
+  // Share Recall's GTE instance, but never treat a filing request as an
+  // index batch or query. Worker shutdown and timeout both leave the note put.
+  function folderNameSimilarities(source, names) {
+    const worker = !state.semanticWorkerUnavailable && startSemanticWorker();
+    if (!worker) return [];
+    const id = "filing-" + crypto.randomUUID();
+    return new Promise(resolve => {
+      function finish(scores) {
+        clearTimeout(timer);
+        worker.removeEventListener("message", receive);
+        worker.removeEventListener("error", failed);
+        if (worker === state.semanticWorker && !state.semanticWorkerBusy) scheduleSemanticWorkerIdleUnload();
+        resolve(scores);
+      }
+      function failed() { finish([]); }
+      function receive({ data }) {
+        if (data?.id !== id) return;
+        const [note, ...labels] = data.vectors || [];
+        if (!note || note.length !== 384 || labels.length !== names.length) return failed();
+        finish(labels.map(row => row.reduce((sum, value, index) => sum + value * note[index], 0)));
+      }
+      cancelSemanticWorkerIdleUnload();
+      const timer = setTimeout(failed, 30000);
+      worker.addEventListener("message", receive);
+      worker.addEventListener("error", failed);
+      worker.postMessage({ id, texts: [source, ...names] });
+    });
+  }
+
   function cancelSemanticPreparationTimer() {
     window.clearTimeout(state.semanticPreparationTimer);
     state.semanticPreparationTimer = 0;
@@ -7657,7 +7800,7 @@
       if (!semanticPreparationIsCurrent(request)) return;
       const prepared = await index.prepareSemanticIndex(searchCorpus(), {
         representation:"combined",
-        accountScope: request.accountScope, filingAccount:browserLibraryOwner(),
+        accountScope: request.accountScope, filingAccount:browserLibraryOwner(), portable:await portableKnowledge(),
         batchNotes: SEMANTIC_FIRST_ANSWER_NOTES,
         batchPassages: SEMANTIC_FIRST_ANSWER_PASSAGES
       });
@@ -7773,7 +7916,7 @@
       const index = await loadSemanticIndex();
       if (!semanticSearchIsCurrent(request)) { releaseSemanticWorker(); sendPendingSemanticSearch(); return; }
       const prepared = await index.prepareSemanticQuery(request.query, notes, {
-        accountScope: request.accountScope, filingAccount:browserLibraryOwner(),
+        accountScope: request.accountScope, filingAccount:browserLibraryOwner(), portable:await portableKnowledge(),
         priorityNoteIds: request.priorityNoteIds,
         rankPassages: true, representation:"combined", rankVersion:2, deferIndexing:!continuing,
         batchNotes: continuing ? SEMANTIC_BACKGROUND_BATCH_NOTES : SEMANTIC_FIRST_ANSWER_NOTES,
@@ -7924,9 +8067,19 @@
     richOwner = owner;
     const cacheKey = state.cacheKey, cacheSession = state.accountSession;
     const current = () => richReady === ready && browserLibraryOwner() === owner;
-    const ready = import("./rich-document/composition.mjs?v=title-roundtrip").then(adapter => {
+    const ready = import("./rich-document/composition.mjs?v=body-first").then(adapter => {
       if (!current()) return;
       richLibrary = adapter.compositionLibrary({ owner, current,
+        forgetIntelligence(name) { if (current()) forgetIntelligence(name,"rich",name.slice(10)); },
+        async portableTitle(note, generate, eligible) {
+          const sync = await portableKnowledge();
+          return sync && current() && eligible() ? sync.title(note,generate,eligible) : "";
+        },
+        async localSimilarities(text, phrases) {
+          const model = await loadFirstPass();
+          if (!current()) return [];
+          return model.localSimilarities(text, phrases);
+        },
         acknowledgedSave() {
           confirmedNoteWrite(cacheSession);
           if (current()) updateMoveFolderControl();
@@ -8090,7 +8243,7 @@
       state.showingArchive = false;
       $("empty-state").hidden = true;
       $("note-workspace").hidden = false;
-      // The first line lives in the editable document and supplies its list title.
+      // Only an explicit leading H1 is an authored title on a private rich note.
       $("note-title").hidden = true;
       $("note-title").readOnly = true;
       $("note-title").value = note.title;
@@ -8102,7 +8255,11 @@
       renderNotes();
       void refreshNotePins();
       if (window.matchMedia("(max-width: 760px)").matches) frame.classList.add("mobile-note-open", "mobile-editor-open");
-      $("note-body").focus();
+      const body = $("note-body");
+      body.focus();
+      if (folder !== undefined && body.firstElementChild?.matches("p")) {
+        window.getSelection()?.collapse(body.firstElementChild, 0);
+      }
       return true;
     } catch (error) {
       if (current()) showToast(readableError(error), true);
@@ -8195,8 +8352,8 @@
     }
     if (captureDraft?.opening) return;
     if (!captureDraft) {
-      const draft = { id: crypto.randomUUID().toUpperCase(), folder: "", owner: browserLibraryOwner(),
-        rich: desktop && usesRichComposition(), submitted: false, attempted: false, busy: false, opening: true };
+      const draft = { id: newLibraryUUID(), folder: "", owner: browserLibraryOwner(),
+        rich: desktop && usesRichComposition(), bodyFirst: true, submitted: false, attempted: false, busy: false, opening: true };
       captureDraft = draft;
       $("capture-input").value = "";
       $("capture-status").textContent = "";
@@ -8216,6 +8373,8 @@
           draft.folder = stored.folder;
           draft.rich = stored.rich === true;
           draft.submitted = stored.submitted === true;
+          // A create attempted before body-first capture must retry the same bytes.
+          draft.bodyFirst = !draft.submitted || stored.bodyFirst === true;
           draft.attempted = stored.attempted === true;
           draft.retryOnReconnect = stored.retryOnReconnect === true;
           draft.persistedText = stored.text;
@@ -8496,8 +8655,8 @@
     const text = $("capture-input").value;
     try {
       if (text.trim()) {
-        const { id, folder, rich, attempted, submitted, retryOnReconnect } = draft;
-        localStorage.setItem(draft.claim.key, JSON.stringify({ id, folder, rich, text, attempted, submitted, retryOnReconnect }));
+        const { id, folder, rich, bodyFirst, attempted, submitted, retryOnReconnect } = draft;
+        localStorage.setItem(draft.claim.key, JSON.stringify({ id, folder, rich, bodyFirst, text, attempted, submitted, retryOnReconnect }));
       } else localStorage.removeItem(draft.claim.key);
       draft.persistedText = text;
       return true;
@@ -8563,7 +8722,7 @@
 
   async function saveCaptureAsNew(draft) {
     if (captureDraft !== draft || draft.busy || !$("capture-input").value.trim()) return;
-    const id = crypto.randomUUID().toUpperCase();
+    const id = newLibraryUUID();
     const oldClaim = draft.claim;
     let claim = null;
     if (oldClaim) {
@@ -8706,7 +8865,7 @@
     if (!current()) return false;
     const id = draft.id.toLowerCase();
     const blocks = text.split("\n").map((line, index) => ({
-      ...(index ? { type: "paragraph" } : { type: "heading", level: 1 }),
+      ...(draft.bodyFirst || index ? { type: "paragraph" } : { type: "heading", level: 1 }),
       runs: line ? [{ text: line }] : []
     }));
     const bytes = encodeDocument({ format: "arbor.rich-text", version: 1, blocks });
@@ -8770,7 +8929,7 @@
   }
 
   async function loadFirstPass() {
-    return firstPassModule ||= await import("./recall-first-pass.mjs");
+    return firstPassModule ||= await import("./recall-first-pass.mjs?v=body-first");
   }
 
   function recallInList() {
@@ -9704,8 +9863,7 @@
     const block = editorBlockForNode(body, selection.anchorNode);
     const bullet = block.tagName === "LI" && block.parentElement.tagName === "UL" && block.parentElement.parentElement === body;
     const literal = block.textContent.replace(/\u00a0/g, " ");
-    // A new note starts in H1. An explicit prefix typed from an empty
-    // first block can choose a different format just as in a paragraph.
+    // An explicitly selected leading H1 can still accept a typed prefix.
     const initialHeading = block.tagName === "H1" && block === body.firstElementChild && typed === literal;
     if (!bullet && !initialHeading && (!["P", "DIV"].includes(block.tagName) || (block !== body && block.parentElement !== body))) return null;
     const caretOffset = editorTextOffset(block, selection.anchorNode, selection.anchorOffset);
@@ -10599,7 +10757,7 @@
     const emptyHeading = '<h1 data-arbor-empty-new-note-heading="true"><br></h1>';
     if (richDocument) readRichDocument = bindDocument(richDocument);
     else if (state.pendingNewNoteRecords.has(state.selectedRecordName) && !String(value || "").trim()) {
-      body.innerHTML = emptyHeading;
+      body.innerHTML = "<p><br></p>";
     } else renderEditableMarkdown(body, value);
     if (!richDocument) syncDuplicateTitleHeading(body, $("note-title") && $("note-title").value);
     const markdownTyping = trackMarkdownTyping(body);
@@ -13322,6 +13480,8 @@
       state.previewCacheRevision.set(record.recordName, previewRecordRevision(record));
     }
     if (permanentlyDeleted) {
+      if (!noteMetadata.isPermanentlyDeletedNote(previous))
+        forgetIntelligence(record.recordName,"markdown",sharedDocumentID(record));
       state.syncBaselines.delete(record.recordName);
       getNoteVersionContext().then(async context => {
         if (!context?.current()) return;
@@ -13332,6 +13492,9 @@
   }
 
   function removeLibraryRecord(name) {
+    const old = state.records.get(name);
+    if (old?.recordType==="ArborFolder") forgetIntelligence(name,"folder",fieldValue(old,"folderUUID"));
+    if (old?.recordType==="ArborNote") forgetIntelligence(name,"markdown",sharedDocumentID(old));
     state.records.delete(name);
     state.bodyCache.delete(name);
     state.previewCache.delete(name);
@@ -14909,6 +15072,8 @@
           window.clearTimeout(state.libraryTextRetryTimer);
           state.libraryTextRetryTimer = null;
           queueLibraryTextFill(state.accountSession);
+          requestSemanticPreparation();
+          void flushFilingCorrections().catch(()=>{});
           syncPersonalDictionary(state.accountSession);
           state.previewLoadErrors.clear();
           state.previewRetryBlocks.clear();
@@ -14925,6 +15090,8 @@
       document.addEventListener("visibilitychange", function () {
         if (document.visibilityState === "visible" && state.database && !state.accountCacheSuspended && !state.prepareInitialNotes) {
           queueLibraryTextFill(state.accountSession);
+          requestSemanticPreparation();
+          void flushFilingCorrections().catch(()=>{});
           syncPersonalDictionary(state.accountSession);
         }
       });
@@ -16964,7 +17131,7 @@
     const navigationBefore = navigationSnapshot();
     try {
       if (!(await prepareEditorNavigation()) || !current() || eligible?.() === false) return;
-      const id = crypto.randomUUID().toUpperCase();
+      const id = newLibraryUUID();
       const recordName = state.nativeSchema ? "CD_CapturedNote_" + id : "Note-" + id;
       let record;
       if (state.nativeSchema) {
@@ -17062,7 +17229,7 @@
         showToast("The imported folder no longer exists. Nothing was written there.", true);
         return false;
       }
-      const id = importID || (draft ? draft.id : crypto.randomUUID().toUpperCase());
+      const id = importID || (draft ? draft.id : newLibraryUUID());
       const requestedTitle = String(initialTitle || "").trim();
       const noteTitle = (importing ? requestedTitle.replace(/[\r\n]+/g, " ") : requestedTitle.slice(0, 180)) || "Untitled";
       const noteBody = String(initialBody || "");
@@ -17855,7 +18022,7 @@
     const taken = new Set(state.folders.filter(function (folder) { return parentPath(folder.path) === parent; }).map(function (folder) { return folder.path.split("/").pop().toLocaleLowerCase(); }));
     const name = uniqueFolderName(label, taken);
     const path = parent ? parent + "/" + name : name;
-    const uuid = crypto.randomUUID().toUpperCase();
+    const uuid = newLibraryUUID();
     const now = new Date();
     const record = nativeSchema ? {
       recordName: "CD_NoteFolder_" + uuid,
@@ -18026,7 +18193,7 @@
         const zoneID = state.nativeSchema ? state.nativeZoneID : cloudKitWebZone.ARBOR_WEB_ZONE_ID;
         assertResponse(await state.database.deleteRecords(deletedRecords, { zoneID: zoneID }));
         if (!accountSessionCurrent(session)) return false;
-        deletedRecords.forEach(function (record) { state.records.delete(record.recordName); });
+        deletedRecords.forEach(function (record) { removeLibraryRecord(record.recordName); });
       }
       if (preferencesAfter) {
         state.preferences = Object.assign({}, state.preferences, preferencesAfter);
@@ -18343,7 +18510,7 @@
       try {
         const { filingFeedback } = await import("./filing-profiles.mjs");
         if (!isCurrent() || browserLibraryOwner() !== owner) return;
-        const feedback = filingFeedback(localStorage,owner);
+        const feedback = filingFeedback(localStorage,owner,()=>void flushFilingCorrections().catch(()=>{}));
         const rejected = feedback.read().find(f => f.folderId === previous && f.noteId === recordName && f.disposition === "pending");
         if (rejected) feedback.record(recordName,previous,"undo",rejected.terms.join(" "));
         if (destinationId) {

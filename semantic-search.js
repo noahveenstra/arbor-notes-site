@@ -12,6 +12,33 @@ env.allowLocalModels = true;
 env.localModelPath = "./models/";
 env.useBrowserCache = true;
 
+// Verify downloads against the bundled GTE revision, including background
+// folder scoring. Other local pipelines configure their own weights.
+const gteIntegrity = new Map([
+  ["config.json", "sha384-9vO7PMqhXRoRuzLgUQle9gCg/li46q4Y+6+0xj6urWjxN76k5X8phyjBT5A4zjQe"],
+  ["onnx/model_quantized.onnx", "sha384-ctEQuXR4LeMeKQ0qKpf5Nyqh/4tnaKe3D/d+M7/XAz+BmYro4ReSxaeTB+LcpAh5"],
+  ["tokenizer.json", "sha384-HeIPz/OAMjwtnfFErZ6kWdiJRpcbONSVdxzAE+biELjHwSEz+zKlWycqhKVwoUIm"],
+  ["tokenizer_config.json", "sha384-xHBxbVoN4jt7GbzXUufPhmzBYyWYg/1Uab3aCgRowjyfLEeEq4Jey241ElbweNZg"],
+  ["vocab.txt", "sha384-7yYjTFUssjIHpL7SN2oG7s8dCe0AAYUZdV3w5XVRwuVbyX4Yd7ACngiwzr3GWwyC"],
+]);
+const gteRoot = new URL("./models/" + LOCAL_MODEL_ID + "/", import.meta.url);
+const e5Root = new URL("./models/e5-small-v2@02af79985278377e65c724a76275707cb0333c70/", import.meta.url);
+const e5Integrity = new Map([
+  ["config.json","sha384-B5sbIxEvWSONTHRBSF/y8M0WVlbNa7P7ECjUH79PXt935fmHEFLowSqSxsfG7LD2"],
+  ["tokenizer.json","sha384-Ob2gdYuB0Qk+GxaRHHnnaVTRs4aFr0c4C9nFv7LJ+1umD4lZ00Jry2TgO3Yx3Ipr"],
+  ["tokenizer_config.json","sha384-s2OUOywvuyq3/mr/XkhConOHUtTmss1QXx1hmqRsNXREg3PYA5zH1p2vSYbXAYVH"],
+  ["onnx/model_quantized.onnx","sha384-EtUIFiO2jjWJlDIh3MHajiiOa4PJnfjJGtLEZ6vj3LziIv5DG/gdPhXMaujVWZRc"],
+]);
+const modelFetch = env.fetch;
+env.fetch = (input, init) => {
+  const url = new URL(input.url || input, import.meta.url);
+  const root = url.href.startsWith(gteRoot.href) ? gteRoot : url.href.startsWith(e5Root.href) ? e5Root : null;
+  if (!root) return modelFetch(input, init);
+  const integrity = (root === gteRoot ? gteIntegrity : e5Integrity).get(url.pathname.slice(root.pathname.length));
+  if (!integrity) throw new Error("Unrecognized retrieval model asset");
+  return modelFetch(url.href, { ...init, integrity });
+};
+
 const preset = env.backends && env.backends.onnx && env.backends.onnx.wasm && env.backends.onnx.wasm.wasmPaths;
 const presetWasm = preset && typeof preset === "object" ? String(preset.wasm || "") : "";
 const presetFile = presetWasm.slice(presetWasm.lastIndexOf("/") + 1);

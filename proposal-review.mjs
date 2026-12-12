@@ -161,7 +161,8 @@ export function proposalReview({ host, contextFor, enabled, owner, viewing, canS
 
         if (!scanAllowed()) return;
         const approvals = await c.markers.read(library.evidence);
-        const profiles = folderProfiles(library,approvals,c.profileCache);
+        const profiles = await c.learnedProfiles?.(library,approvals,[]) ??
+          folderProfiles(library,approvals,c.profileCache);
         if (!scanAllowed()) return;
         const proposals = await detect(library,profiles);
         const ignored = dismissals(account);

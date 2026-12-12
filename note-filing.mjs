@@ -1,7 +1,8 @@
+import {canonicalID} from "./intelligence-wire.mjs";
 import { matchExistingFolder } from "./folder-matcher.mjs";
 import { filingSnapshot } from "./filing-snapshot.mjs";
 import { filingReceiptCurrent, importReceiptPrefix } from "./filing-eligibility.mjs";
-import { adaptiveMatch, folderProfiles } from "./filing-profiles.mjs";
+import { adaptiveMatch, folderProfiles, semanticFolderMatch } from "./filing-profiles.mjs";
 import { createNoteMetadataUpdate } from "./note-metadata.mjs";
 import { verifiedOrganization } from "./organization-features.mjs";
 
@@ -95,9 +96,11 @@ export async function proposeFilings(context, receipts, reportDecision) {
   if (context.adaptiveEnabled) {
     reportDecision?.("placement-provenance-unavailable");
     const approvals = await context.markers.read(library.evidence);
-    const localCorrections = corrections.filter(signal => library.sources.has(signal.noteId) &&
-      library.folders.some(folder=>folder.id === signal.folderId));
-    profiles = folderProfiles(library,[...localCorrections,...approvals],context.profileCache);
+    const localCorrections = corrections.filter(signal => signal.accountId === context.accountId &&
+      library.folders.some(folder=>canonicalID(folder.id) === canonicalID(signal.folderId)));
+    profiles = await context.learnedProfiles?.(library,approvals,localCorrections) ??
+      folderProfiles(library,[...localCorrections,...approvals],context.profileCache);
+    if (!context.current()) return [];
   }
   const moves = [];
   reportDecision?.("source-ineligible");
@@ -107,8 +110,12 @@ export async function proposeFilings(context, receipts, reportDecision) {
         revision: source.projection.revision, folder: source.folderId, archived: false, writable: true })) continue;
     if (!context.current() || !context.receiptCurrent(receipt)) continue;
     const coldStartEligible = receipt.origin === "capture" || receipt.origin === "authored";
-    const match = profiles ? adaptiveMatch(library, source.projection, profiles, { coldStartEligible }) :
+    let match = profiles ? adaptiveMatch(library, source.projection, profiles, { coldStartEligible }) :
       matchExistingFolder({...library, note:source.projection});
+    if (profiles && coldStartEligible && context.folderModels && match.status !== "matched") {
+      match = await semanticFolderMatch(library, source.projection, profiles, match, context.folderModels);
+      if (!context.current() || !context.receiptCurrent(receipt)) continue;
+    }
     reportDecision?.(match.reason);
     const folder = library.folders.find(folder => folder.id === match.folderId);
     if (match.status === "matched" && folder) moves.push({ receipt, folder, source, library, context,

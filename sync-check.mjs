@@ -1,0 +1,120 @@
+// Opt-in, aggregate-only check of the shipping adapters. No URL-controlled
+// keys, queries, automatic writes or access to the ordinary search cache.
+import {createCloudKitAuthTransport, CloudKitEncryptedWebServices} from "./cloudkit-encrypted-web-services.mjs";
+import {cloudKitDocuments,encodeDocument,decodeDocument} from "./rich-document/writer.mjs";
+import {richSourceText} from "./filing-text.mjs";
+import {intelligenceSync} from "./intelligence-sync.mjs";
+import {localNoteTitle,titleSource} from "./local-note-title.mjs";
+import {localSimilarities,releaseFirstPass} from "./recall-first-pass.mjs";
+import {prepareSemanticIndex,completeSemanticIndex,resetSemanticIndex} from "./semantic-search-index.js";
+import {embedTexts} from "./semantic-search.js";
+
+const web = {id:"68e405ac-e487-4f65-aeb8-35021e3365ad",text:"Arbor portability check from Web. Glasshouse seedlings need blue irrigation lines."};
+const phone = {id:"50ac7d29-e6a7-46e3-984d-640b46006ba1",text:"Arbor portability check from iPhone. Cedar planters need copper drip valves."};
+const status = document.querySelector("#result"), buttons = [...document.querySelectorAll("button")];
+const show = message => { status.textContent = message; };
+const disable = value => buttons.forEach(b=>b.disabled=value);
+const signedOut = "Sign in through Open Arbor in this browser, then reload this page.";
+const check = value=>{if (!value) throw Error("Verification incomplete");};
+async function start() {
+  const config = window.ARBOR_CLOUDKIT_CONFIG;
+  if (window.top!==window || config?.environment!=="production" ||
+      config.containerIdentifier!=="iCloud.com.noahveenstra.arbor") return show("Unavailable.");
+  const {containerIdentifier,apiToken,environment}=config;
+  const transport=createCloudKitAuthTransport({containerIdentifier});
+  if (!transport.hasToken()) return show(signedOut);
+  const {authTokenStore}=transport;
+  CloudKit.configure({services:{authTokenStore,fetch:transport.fetch},containers:[
+    {containerIdentifier,environment,apiTokenAuth:{apiToken,persist:true}}
+  ]});
+  const user=await CloudKit.getDefaultContainer().setUpAuth();
+  const appleId=user?.userRecordName;
+  let connected=true;
+  window.addEventListener("pagehide",()=>{connected=false;disable(true);});
+  const current=()=>Boolean(connected && appleId && localStorage.getItem("arbor.web.account-id")===appleId && transport.hasToken());
+  if (!current()) return show(signedOut);
+  const client=new CloudKitEncryptedWebServices({containerIdentifier,apiToken,environment,databaseScope:"private",
+    authTokenStore,fetchImpl:(url,init)=>transport.fetchForSession(url,init,current)});
+  const docs=cloudKitDocuments({config,transport,isCurrent:current,accountID:appleId});
+  const inspect=async sample=>{
+    check(current());
+    const {id,text}=sample, name="rich-note-"+id;
+    const raw=encodeDocument({format:"arbor.rich-text",version:1,blocks:[{type:"paragraph",runs:[{text}]}]});
+    let row=await docs.read(id);
+    if (!row && sample===web) {
+      check(current());
+      row=await docs.create(id,raw,"");
+    }
+    if (!row) return show("Waiting for the iPhone sample. Check again after it has synced.");
+    if (row.archived || row.shared || row.body.length!==raw.length || !row.body.every((b,i)=>b===raw[i]))
+      return show("The sample ID is in use or unavailable. Nothing was overwritten.");
+    const portable={kind:"rich",name,id,source:row.bodyFingerprint,revision:row.revision};
+    const {body,blocks,filingText}=richSourceText(decodeDocument(row.body));
+    const note={id:name,portable,complete:true,sourceRevision:row.revision,revision:row.revision,
+      bodyFingerprint:row.bodyFingerprint,authoredTitle:"",title:"Untitled",shared:false,
+      recordName:name,filingKind:"rich",filingEligible:true,body,sourceBlocks:blocks,filingText};
+    const sync=intelligenceSync({client,appleId,current,isCurrentSource:s=>current() &&
+      s.id===id && s.source===row.bodyFingerprint && s.revision===row.revision});
+    const options={accountScope:"check-"+crypto.randomUUID(),verification:true,representation:"combined",portable:sync};
+    const read=()=>prepareSemanticIndex([note],options);
+    const titleKey="generated-title-"+id, rich={zoneName:"ArborRichDocuments-v1"};
+    const titleRecord=async()=>(await sync.store.lookup([titleKey],rich)).get(titleKey)?.value;
+    await resetSemanticIndex();
+    let prepared=await read();
+    const entry=prepared.missing[0];
+    check(current() && entry?.portableReceipt);
+    const previous=entry.portableReceipt.prior;
+    if (!previous && sample===phone) return show("iPhone note received. Waiting for its portable index.");
+    if (previous && (prepared.passages.length || !entry.previousViews))
+      return show("The saved index did not match the current recipe or source. No model ran.");
+    let message="";
+    if (!previous) {
+      show("Computing the Web sample once and saving its private index…");
+      const jobs=[];
+      prepared.portable={...sync,publish(...args) {
+        const job=sync.publish(...args);
+        jobs.push(job);
+        return job;
+      }};
+      const {rows}=await embedTexts(prepared.passages);
+      await completeSemanticIndex(prepared,rows);
+      check(jobs.length===1);
+      await Promise.all(jobs);
+      message="Created Web index. New GTE inputs "+rows.length+", E5/static inputs "+prepared.supplementalInputs+".\n";
+    }
+    if (sample===web && !await titleRecord()) {
+      await sync.title(note,()=>localNoteTitle(titleSource(note),localSimilarities),current);
+    }
+    // A second cold import must consume verified CloudKit bytes. Do not
+    // let the check repair missing results or fall back to model inference.
+    await resetSemanticIndex();
+    prepared=await read();
+    const restored=prepared.missing[0];
+    check(current() && restored?.portableReceipt?.prior && !prepared.passages.length &&
+      restored.previousViews && restored.artifacts.summary && restored.artifacts.topics.length);
+    prepared.portable=null;
+    await completeSemanticIndex(prepared,[]);
+    check(prepared.supplementalInputs===0);
+    const title=await titleRecord();
+    const same=await docs.read(id);
+    check(current() && same?.revision===row.revision && same.bodyFingerprint===row.bodyFingerprint && !same.shared && !same.archived);
+    const verifiedTitle=title?.version===1 && title.noteID===id && title.bodyFingerprint===row.bodyFingerprint &&
+      typeof title.title==="string" && title.title.trim();
+    show(message+(sample===web?"Web readback":"iPhone → Web")+
+      " verified. GTE rows "+restored.reusedVectors.length+", E5/static rows "+restored.previousViews.vectors.length+
+      ". New document inputs 0. Passage ranges, topics and summary received. "+
+      (verifiedTitle?"Title verified.":"Waiting for a matching title."));
+  };
+  for (const button of buttons) button.onclick=async()=>{
+    disable(true);
+    show("Checking the saved revision and the model inputs…");
+    try {await inspect(button.id==="send"?web:phone);}
+    catch(error){
+      const code=["ZONE_NOT_FOUND","ACCESS_DENIED","AUTHENTICATION_REQUIRED","THROTTLED","SERVER_RECORD_CHANGED","INVALID_ARGUMENTS"].includes(error.code)?error.code:"";
+      show(current() ? "Check incomplete. "+code+" Retry after sync finishes." : signedOut);
+    } finally {releaseFirstPass();await resetSemanticIndex();disable(!current());}
+  };
+  show("Signed in. Choose a sample to check.");
+  disable(false);
+}
+window.addEventListener("load",()=>start().catch(()=>show(signedOut)));

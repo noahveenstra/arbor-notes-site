@@ -1,3 +1,4 @@
+import { enrich, RECIPE } from "./intelligence-wire.mjs";
 import { LOCAL_MODEL_ID, MODEL_REVISION, loadWordPieceVocab, countWordPieces } from "./recall-tokenizer.mjs";
 import {encodeRecallViews,recallWorkerRequest,releaseRecallWorker} from "./recall-views.mjs";
 import { organizationFingerprint } from "./organization-features.mjs";
@@ -454,7 +455,7 @@ function limitedNotes(notes) {
     const body = String(note.body || "");
     return {
       id: note.id,
-      filingKind:note.filingKind, filingRaw:note.filingRaw, filingPath:note.filingPath,
+      portable:note.portable, filingKind:note.filingKind, filingRaw:note.filingRaw, filingPath:note.filingPath,
       sourceBlocks: note.sourceBlocks, filingText:note.filingText, authoredTitle: note.authoredTitle, complete: note.complete,
       title: note.title,
       body: body,
@@ -479,10 +480,12 @@ export async function prepareSemanticQuery(query, notes) {
   // The corpus-relative confidence gate compares the first, third and tenth
   // nearest sources. For a smaller library use the existing absolute GTE gate.
   const useViews = supportsViews && documents.filter(d=>d.note.complete !== false).length >= 10;
-  const recipe = options.representation ? PROJECTION_VERSION + "-" + options.representation + (supportsViews ? "-local-recall-views-v1" : "") : "";
+  const recipe = options.representation ? RECIPE + "-" + PROJECTION_VERSION + "-" + options.representation + (supportsViews ? "-local-recall-views-v1" : "") : "";
   const accountPrefix = MODEL_CACHE_KEY + ":" + accountDigest + ":";
   if (startedIn === generation && options.representation === "combined") activePrefixes.set(accountScope,accountPrefix);
-  documents.forEach(function (document) { document.key = accountPrefix + String(document.note.id || ""); document.recipe = recipe; document.requireViews = useViews; });
+  documents.forEach(function (document) { document.key = accountPrefix + String(document.note.id || ""); document.recipe = recipe; // The ranker still needs ten notes, but every portable private record
+    // must carry the complete input set used by iPhone, even on first capture.
+    document.requireViews = useViews || Boolean(supportsViews && options.portable && document.note.portable); });
 
   // Older callers without a source revision still get content-keyed reuse.
   // The web app supplies modifiedAt plus its local edit generation so stable
@@ -491,7 +494,7 @@ export async function prepareSemanticQuery(query, notes) {
     if (document.sourceRevision || document.note.complete === false) continue;
     await fillDocument(document);
   }
-  const database = await openDatabase();
+  const database = options.verification ? null : await openDatabase();
   if (!current()) {
     // The account changed while this search was being prepared. Use nothing from it.
     return { stale: true, generation: startedIn, queryText: "", documents: [], missing: [], vectors: new Map(), passages: [], indexedCount: 0, totalCount: 0, remainingCount: 0 };
@@ -509,6 +512,9 @@ export async function prepareSemanticQuery(query, notes) {
       document.artifacts = cached.artifacts.get(document.note.id);
     }
   });
+  if (options.portable && options.indexOnly && current() && !options.verification) {
+    options.portable.backfill(documents, memoryVectors);
+  }
   const priorityIds = new Map((Array.isArray(options.priorityNoteIds) ? options.priorityNoteIds : []).map(function (id, index) { return [String(id), index]; }));
   const pending = cached.missing.slice().sort(function (left, right) {
     const leftPriority = priorityIds.has(String(left.note.id)) ? priorityIds.get(String(left.note.id)) : Infinity;
@@ -557,10 +563,28 @@ export async function prepareSemanticQuery(query, notes) {
     passageCount += document.pendingInputs.length;
   }
 
+  if (options.portable && batch.length && current()) {
+    const entries = batch.filter(entry=>entry.note.portable && entry.artifacts);
+    for (const entry of entries) {
+      entry.viewHashes = await Promise.all(viewInputs(entry).map(fingerprint));
+    }
+    let timer, waiting = true;
+    try {
+      // A stalled transport must not block a foreground query. A late
+      // response cannot change input counts once handed to the worker.
+      await Promise.race([
+        options.portable.restore(entries,()=>waiting && current()),
+        new Promise(resolve=>{timer=setTimeout(resolve,options.indexOnly ? 10000 : 2000);})
+      ]);
+    } catch { /* Use the local model when iCloud is unavailable. */ }
+    finally { waiting=false; clearTimeout(timer); }
+  }
+  for (const entry of batch) {
+    if (entry.artifacts && !entry.artifacts.topics) Object.assign(entry.artifacts,enrich(entry.artifacts));
+  }
   if (!current()) return { stale: true, generation: startedIn, queryText: "", documents: [], missing: [], vectors: new Map(), passages: [], indexedCount: 0, totalCount: 0, remainingCount: 0, skippedCount: 0 };
   try {
     await saveVectors(database, newSkipped);
-    if (!current()) return { stale: true, generation: startedIn, queryText: "", documents: [], missing: [], vectors: new Map(), passages: [], indexedCount: 0, totalCount: 0, remainingCount: 0, skippedCount: 0 };
     if (!current()) return { stale: true, documents: [], missing: [], passages: [] };
     newSkipped.forEach(function (entry) { memoryVectors.set(entry.key, entry); });
   } catch (error) { console.warn("Local semantic-index skip status could not be saved.", error); }
@@ -573,7 +597,7 @@ export async function prepareSemanticQuery(query, notes) {
   };
   const cues = options.rankPassages ? recallQueryCues(query,options.rankVersion) : null;
   return {
-    generation: startedIn, current, useViews, explicitQuery:Boolean(options.deferIndexing),
+    generation: startedIn, current, portable:options.portable, verification:options.verification, useViews, explicitQuery:Boolean(options.deferIndexing),
     queryText: QUERY_PREFIX + String(query || ""),
     cues: cues, rankVersion:options.rankVersion, trace:options.trace,
     queryTexts: cues?.map(function (cue) { return QUERY_PREFIX + cue; }),
@@ -598,19 +622,30 @@ const emptyCoverage = () => ({ indexed: 0, total: 0, remaining: 0, skipped: 0 })
 
 // Hash the actual encoder inputs. Formatting-only edits and untouched passages
 // reuse their existing vectors even when surrounding source offsets move.
-async function supplementalViews(entries) {
-  const work=[], pending=new Map();
-  for(const entry of entries) {
+function sameViewInputs(entry) {
+  return entry.viewHashes?.length === entry.previousViews.hashes.length &&
+    entry.viewHashes.every((hash,i)=>hash===entry.previousViews.hashes[i]);
+}
+
+function viewInputs(entry) {
     const title=entry.artifacts.title;
     const visible = new Map(entry.artifacts.passages.map(p=>[p.start+":"+p.end,p.text]));
     const body=entry.passages.map(p=>visible.get(p.start+":"+p.end) ?? entry.note.body.slice(p.start,p.end));
     const texts=[title,title+"\n"+body.join("\n\n"),...entry.chunks,...body];
-    const hashes=await Promise.all(texts.map(fingerprint));
+    return texts;
+}
+
+async function supplementalViews(entries, prepared) {
+  const work=[], pending=new Map();
+  for(const entry of entries) {
+    const texts = viewInputs(entry);
+    const hashes=entry.viewHashes || await Promise.all(texts.map(fingerprint));
     const previous=entry.previousViews;
     const saved=new Map(previous?.hashes.map((key,i)=>[key,previous.vectors[i]]) || []);
     for(let i=0;i<texts.length;i++)if(!saved.has(hashes[i]))pending.set(hashes[i],texts[i]);
     work.push({hashes,saved});
   }
+  prepared.supplementalInputs = pending.size;
   const newlyEncoded=await encodeRecallViews([...pending.values()]);
   let i=0;
   for(const key of pending.keys())pending.set(key,newlyEncoded[i++]);
@@ -668,15 +703,17 @@ async function persistSemanticVectors(prepared, rows) {
   verifyDimension(rows);
   const writes = [];
   let views=[];
-  if(prepared.useViews && prepared.missing.length){
-    try { views=await supplementalViews(prepared.missing); }
+  const needingViews = prepared.missing.filter(entry=>entry.requireViews);
+  if (needingViews.length) {
+    try { views=await supplementalViews(needingViews, prepared); }
     catch(error){ console.warn("Supplemental local Recall model unavailable.",error); }
     if(prepared.current?.()===false || prepared.generation!==generation) return null;
   }
   const writeEntries = [];
   let vectorOffset = 0;
   if (!prepared.wholeNoteVectors) prepared.wholeNoteVectors = new Map();
-  prepared.missing.forEach(function (entry,index) {
+  prepared.missing.forEach(function (entry) {
+    const index = needingViews.indexOf(entry);
     const embedded = entry.reusedVectors.map(function (vector) { return vector || rows[vectorOffset++]; });
     const wholeNoteVector = embedded[0];
     const passageVectors = embedded.slice(1);
@@ -686,8 +723,8 @@ async function persistSemanticVectors(prepared, rows) {
       sourceRevision: entry.sourceRevision,
       modelCacheKey: MODEL_CACHE_KEY,
       status: "indexed",
-      recipe: entry.recipe, artifacts: entry.artifacts, recallViews:views[index],
-      recallRetryAfter: prepared.useViews && !views[index] ? Date.now()+60_000 : undefined,
+      recipe: entry.recipe, artifacts: entry.artifacts, recallViews:views[index] || (entry.portableReceipt && !prepared.useViews && entry.previousViews && sameViewInputs(entry) ? entry.previousViews : undefined),
+      recallRetryAfter: entry.requireViews && !views[index] ? Date.now()+60_000 : undefined,
       vectors: passageVectors,
       wholeNoteVector: wholeNoteVector,
       inputHashes: entry.inputHashes,
@@ -698,7 +735,7 @@ async function persistSemanticVectors(prepared, rows) {
   });
   if (prepared.current?.() === false || prepared.generation !== generation) return null;
   try {
-    const database = await openDatabase();
+    const database = prepared.verification ? null : await openDatabase();
     if (prepared.current?.() === false || prepared.generation !== generation) return null;
     await saveVectors(database, writes);
     lastCacheStats.vector_cache_writes = writes.length;
@@ -711,6 +748,9 @@ async function persistSemanticVectors(prepared, rows) {
     prepared.wholeNoteVectors.set(written.entry.note.id, written.wholeNoteVector);
     memoryVectors.set(written.entry.key, written.record);
     written.entry.passages = written.record.passages;
+    if (prepared.portable && written.entry.note.portable && (!written.entry.requireViews || written.record.recallViews)) {
+      void prepared.portable.publish(written.entry, written.record).catch(()=>{});
+    }
   });
 
   return {

@@ -1,4 +1,5 @@
 import { decodeDocument, encodeDocument, matchingGeneratedTitle, mergeDisjointRichEdits, portableMarkdown } from "./writer.mjs";
+import { localNoteTitle, titleSource } from "../local-note-title.mjs";
 import { richSourceText } from "../filing-text.mjs";
 import { newUnfiledReceipt } from "../filing-eligibility.mjs";
 import { editableDocument, remapTextSelection } from "./editor.mjs";
@@ -7,7 +8,7 @@ export { editableDocument };
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
-const empty = decoder.decode(encodeDocument({ format: "arbor.rich-text", version: 1, blocks: [{ type: "heading", level: 1, runs: [] }] }));
+const empty = decoder.decode(encodeDocument({ format: "arbor.rich-text", version: 1, blocks: [{ type: "paragraph", runs: [] }] }));
 
 function renameDocumentTitle(document, title, privateNote) {
     // iPhone projects only a leading H1 into userTitle. Match the inline
@@ -70,7 +71,7 @@ function renameDocumentTitle(document, title, privateNote) {
 
 // Discovery keeps the searchable text projection in memory. Opened bodies and unsent edits
 // use the account-scoped journal with the existing sign-out purge prefix.
-export function compositionLibrary({ owner, current, notice, changed, mergeText, preferLocalEdit, canReconcile, paintReconciled, historyAuthor, writeHistory, historyError, filingRevision, readSharedPlacements, moveSharedPlacement, readIndexSnapshot, writeIndexSnapshot, acknowledgedSave, requestDiscovery, sharedCooldown = () => 0 }) {
+export function compositionLibrary({ owner, current, notice, changed, mergeText, preferLocalEdit, canReconcile, paintReconciled, historyAuthor, writeHistory, historyError, filingRevision, readSharedPlacements, moveSharedPlacement, readIndexSnapshot, writeIndexSnapshot, localSimilarities, portableTitle, forgetIntelligence, acknowledgedSave, requestDiscovery, sharedCooldown = () => 0 }) {
   const prefix = "arbor.web.draft.rich-v1." + encodeURIComponent(owner) + ".";
   const notes = new Map();
   const handles = new Map();
@@ -110,7 +111,8 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
   function summary(row, doc) {
     const name = "rich-note-" + row.id;
     const {body:text, blocks:sourceBlocks, attachments:searchFiles, filingText} = richSourceText(doc);
-    const firstLine = text.split("\n", 1)[0];
+    const lead = doc.blocks[0];
+    const firstLine = row.shared || (lead?.type === "heading" && lead.level === 1) ? text.split("\n", 1)[0] : "";
     return { rich: true, shared: row.shared, filingEligible: !row.sending && row.draft === row.base && !row.removed,
       filingFolderId: row.filingFolderId,
       filingPlacementRevision: row.filingPlacementRevision, filingMove: row.filingMove,
@@ -119,10 +121,54 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
       sourceBlocks, searchFiles, filingText, hasLocation: row.hasLocation, archived: Boolean(row.archived), archivedAt: row.archivedAt ?? null,
       preview: text.slice(0, 240), editorBody: text, folderPath: row.folder || "", createdAt: new Date(row.created), modifiedAt: new Date(row.modified) };
   }
+  // Local suggestions live outside the saved document and the iCloud metadata
+  // stream. A matching synced suggestion always takes precedence.
+  const localTitles = new Map(), pendingTitles = new Map();
   function display(note) {
-    const generatedTitle = matchingGeneratedTitle(note, generatedTitles.get(note.recordName));
+    if (note.archived || note.removed || !note.filingEligible) return note;
+    const generatedTitle = matchingGeneratedTitle(note, generatedTitles.get(note.recordName)) ||
+      matchingGeneratedTitle(note, localTitles.get(note.recordName));
     return generatedTitle ? { ...note, title: generatedTitle, generatedTitle } : note;
   }
+
+  function requestTitle(name) {
+    const note = notes.get(name);
+    if (!localSimilarities || !note || note.generatedTitle || note.hasAuthoredTitle ||
+        !note.bodyFingerprint || !note.filingEligible || note.shared || note.archived) return;
+    const fingerprint = note.bodyFingerprint;
+    const prior = pendingTitles.get(name);
+    if (prior?.fingerprint === fingerprint || localTitles.get(name)?.bodyFingerprint === fingerprint) return;
+    const eligible = () => {
+      if (!current() || pendingTitles.get(name) !== job) return false;
+      const latest = notes.get(name);
+      return latest?.bodyFingerprint === fingerprint && latest.filingEligible && !latest.generatedTitle &&
+        !latest.hasAuthoredTitle && latest.shared === false && !latest.removed && !latest.archived;
+    };
+    clearTimeout(prior?.timer);
+    const job = { fingerprint };
+    pendingTitles.set(name, job);
+    job.timer = setTimeout(async () => {
+      try {
+        if (!eligible()) return;
+        const source = titleSource(notes.get(name));
+        if (!source) return;
+        let work;
+        const generate = () => work ||= localNoteTitle(source, localSimilarities);
+        let title;
+        try { title = await portableTitle?.(notes.get(name),generate,eligible); }
+        catch { /* Offline titles are still available locally. */ }
+        if (!eligible()) return;
+        if (!title) title = await generate();
+        if (!title || !eligible()) return;
+        localTitles.set(name, { noteID: name.slice(10), bodyFingerprint: fingerprint, title });
+        const previous = notes.get(name);
+        notes.set(name, display(previous));
+        changed(name, previous);
+      } catch { /* Title generation must never block a save or a subsequent edit. */ }
+      finally { if (pendingTitles.get(name) === job) pendingTitles.delete(name); }
+    }, 1200);
+  }
+
   function remember(row, doc) {
     const note = summary(row, doc);
     const indexed = remote.get(note.recordName);
@@ -201,6 +247,13 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           title.version === 1 && name === "rich-note-" + title.noteID) titles.set(name, title);
     }
     remote = new Map(cached.entries);
+    // Older index snapshots promoted a plain first paragraph to a title.
+    for (const entry of remote.values()) {
+      if (entry?.shared === false && entry.sourceBlocks?.[0]?.level !== 1) {
+        entry.title = "Untitled";
+        entry.hasAuthoredTitle = false;
+      }
+    }
     generatedTitles = titles;
     cursor = cached.cursor || undefined;
     loadIndex();
@@ -323,7 +376,11 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
           else generatedTitles.delete(name);
         }
         for (const [name, entry] of merged) {
-          if (entry === null) generatedTitles.delete(name);
+          if (entry === null) {
+            generatedTitles.delete(name);
+            localTitles.delete(name);
+            if (updates.has(name) && atStart.has(name)) forgetIntelligence?.(name);
+          }
         }
         for (const [name, entry] of sharedEntries) {
           if (remote.get(name) !== entry) continue;
@@ -427,6 +484,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
         }
         check();
         remember(row, loaded);
+        requestTitle("rich-note-" + id);
         let timer, flight, locationFlight, closing = false, deferredMerge = false;
         // Commit each editing boundary to the same journal as its document. The
         // queue survives a closed tab between the local edit and the IndexedDB write.
@@ -563,10 +621,18 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
               filingRevision?.(id,row.revision,confirmed.revision,row.folder,confirmed.createdHere && newFolder !== undefined);
             }
             row = acknowledged;
-            const indexEntry = notes.get("rich-note-" + id);
-            if (indexEntry) notes.set(indexEntry.recordName, { ...indexEntry, revision: row.revision });
             void deliverHistory();
-            remote.set("rich-note-" + id, summary({ ...row, bodyFingerprint: confirmed.bodyFingerprint, modified: confirmed.modified ?? row.modified }, decodeDocument(confirmed.body)));
+            const name = "rich-note-" + id;
+            const saved = summary({ ...row, draft: row.base, bodyFingerprint: confirmed.bodyFingerprint,
+              modified: confirmed.modified ?? row.modified }, decodeDocument(confirmed.body));
+            remote.set(name, saved);
+            // Typing may have continued while the write was in flight.
+            if (row.draft === row.base) {
+              notes.set(name, display(saved));
+              requestTitle(name);
+            } else if (notes.has(name)) {
+              notes.set(name, { ...notes.get(name), revision: row.revision });
+            }
             if (confirmed.writtenHere) acknowledgedSave?.();
           }
         }
@@ -822,6 +888,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
       const document = decodeDocument(saved.body);
       remote.set("rich-note-" + saved.id, summary({ ...row, bodyFingerprint: saved.bodyFingerprint }, document));
       remember(row, document);
+      requestTitle("rich-note-" + saved.id);
       changed();
       if (saved.writtenHere) acknowledgedSave?.();
       return Boolean(receipt);
@@ -849,7 +916,7 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
       });
     },
     connect(authenticatedStore) { check(); store = authenticatedStore; },
-    notes, current, prefix, loadIndex, adoptIndex, discover, editableDocument, remapTextSelection,
+    notes, current, prefix, loadIndex, adoptIndex, discover, editableDocument, remapTextSelection, requestTitle,
     get discoveryReady() { return discoveryReady && !discovery && !pendingDiscovery; },
     get saving() { return [...handles.values()].some(handle => handle.saving()); },
     retry: retryPending

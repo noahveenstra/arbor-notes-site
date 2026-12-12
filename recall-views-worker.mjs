@@ -30,7 +30,7 @@ async function load() {
   const [encoder, tokenize, response] = await Promise.all([
     pipeline("feature-extraction", smallEncoder, { dtype: "q8", device: "wasm", local_files_only: true }),
     recallTokenizer(),
-    fetch(new URL(wordTable, import.meta.url)),
+    fetch(new URL(wordTable, import.meta.url), { integrity:"sha384-erRmcJxA/d+F7eAJP1xIZHTH6E3RDpPskf2jv8X0lDBYatRetGmiUDk8ctFW9YX9" }),
   ]);
   if (!response.ok) throw Error("Local retrieval vocabulary unavailable");
   const bytes = await response.arrayBuffer();

@@ -12,7 +12,9 @@ export async function localResource(path, as) {
       ? JSON.parse(bytes.toString("utf8"))
       : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
   }
-  const response = await fetch(url);
+  const response = await fetch(url, path === tableURL ? {
+    integrity: "sha384-Cgm6r8zs3A/ILMYJsGN7iRy2uPA1fY8T8TGTXoK8slvg3TC9weaQGq80W3RcW7GQ"
+  } : {});
   if (!response.ok) throw Error("Local Recall resource unavailable");
   return response[as]();
 }

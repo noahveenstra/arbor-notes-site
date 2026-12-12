@@ -20,7 +20,9 @@ async function readTokenizerText(url) {
     const fs = await import("node:fs/promises");
     return fs.readFile(url, "utf8");
   }
-  const response = await fetch(url.href);
+  const response = await fetch(url.href, {
+    integrity: "sha384-HeIPz/OAMjwtnfFErZ6kWdiJRpcbONSVdxzAE+biELjHwSEz+zKlWycqhKVwoUIm"
+  });
   if (!response.ok) throw new Error("The on-device tokenizer could not be read from Arbor");
   return response.text();
 }

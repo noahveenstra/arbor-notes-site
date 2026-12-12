@@ -86,6 +86,13 @@ loaded.catch(()=>{}); // Report a failed preload to the calling search.
 self.onmessage = async ({data}) => {
   try {
     const bundle=await loaded;
+    if (data.type === "similarity") {
+      // Stateless requests must not replace Recall's account or search snapshot.
+      const source = normalized(bundle.encode(data.source));
+      const scores = data.phrases.map(text => dot(source, normalized(bundle.encode(text))));
+      self.postMessage({ id: data.id, scores });
+      return;
+    }
     if(data.type==="sync") { update(data,bundle); return; }
     if(snapshot?.epoch!==data.epoch) throw Error("First-pass corpus was superseded");
     self.postMessage({id:data.id, ...search(data.query,snapshot,bundle)});

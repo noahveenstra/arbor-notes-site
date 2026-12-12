@@ -1,3 +1,27 @@
+// Run before any preference, account or draft reads. A setup sample uses
+// the app's own renderers with a separate, disposable browsing context.
+if (window.parent !== window && new URLSearchParams(location.search).get("preview") === "setup") {
+  function temporaryStorage() {
+    const data = new Map();
+    return {
+      get length() { return data.size; },
+      key: index => [...data.keys()][index] ?? null,
+      getItem: key => data.get(String(key)) ?? null,
+      setItem: (key, value) => { data.set(String(key), String(value)); },
+      removeItem: key => { data.delete(String(key)); },
+      clear: () => data.clear()
+    };
+  }
+  Object.defineProperties(window, {
+    localStorage: { value: temporaryStorage() },
+    sessionStorage: { value: temporaryStorage() },
+    indexedDB: { value: undefined },
+    BroadcastChannel: { value: undefined }
+  });
+  window.addEventListener("storage", event => event.stopImmediatePropagation(), true);
+  window.arborSetupSample = true;
+}
+
 (function () {
   "use strict";
 

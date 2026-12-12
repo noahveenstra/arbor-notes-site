@@ -1,6 +1,13 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.73";
+export const WEB_VERSION = "0.1.74";
 export const releaseNotes = [
+  {
+    version: "0.1.74", date: "2026-12-11",
+    Improved: [
+      "Try themes, text sizes and colors in a full-window workspace during setup. The sample notes stay out of your library.",
+      "Sign in to iCloud in the same tab on supported browsers. When you reconnect, Arbor brings you back to your note and cursor, with pending edits preserved."
+    ],
+  },
   {
     version: "0.1.73", date: "2026-12-11",
     Fixed: [

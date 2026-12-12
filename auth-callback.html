@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-kAvHKJmfnAfmJGN8uVuR2psGXYFbajBlB2uXo8nmPyo='; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-WSAF7UaCUf+ly/mv9xamfiry2cYQFHUNxTGSR6+POS0='; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Return to Arbor Notes</title>
   <script>
@@ -33,10 +33,10 @@
           document.referrer.startsWith("https://idmsa.apple.com/IDMSWebAuth/");
         if (age >= 0 && age <= 600000 && fromApple && !fragment && tokens.length === 1 &&
             token && token.length <= 4096 && !/[\s\u0000-\u001f\u007f]/.test(token)) {
-          sessionStorage.setItem("arbor.web.apple-redirect-return", JSON.stringify({ token, receivedAt: Date.now() }));
+          sessionStorage.setItem("arbor.web.apple-redirect-return", JSON.stringify({ startedAt, token, receivedAt: Date.now() }));
           location.replace("./");
         } else {
-          sessionStorage.setItem("arbor.web.apple-redirect-popup", "1");
+          if (sessionStorage.getItem("arbor.web.apple-resume.v1")) location.replace("./");
         }
       } catch (_) {
         // An unavailable opener or browser storage leaves the recovery link available.
@@ -47,7 +47,7 @@
 <body>
   <main>
     <h1>Return to Arbor Notes</h1>
-    <p>Go back to the Notes tab where you started signing in. If Notes still asks you to sign in, reload that tab and try again.</p>
+    <p>Sign-in didn’t finish. Return to Arbor to try again.</p>
     <a href="./">Open Notes</a>
   </main>
 </body>

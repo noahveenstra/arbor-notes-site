@@ -21,7 +21,7 @@ const CLOUDKIT_WEB_ZONE_URL = "./cloudkit-web-zone.mjs?v=arb-17-native-field-con
 const CLOUDKIT_WEB_SERVICES_URL = "./cloudkit-encrypted-web-services.mjs?v=arb-441-fixed-length-upload-20261204";
 const NOTE_SELECTION_URL = "./note-selection.mjs?v=arb-221-post370-20261127-a";
 const NOTE_METADATA_URL = "./note-metadata.mjs?v=arb-288-delete-marker";
-const APP_SCRIPT_URL = "./app.js?v=title-roundtrip";
+const APP_SCRIPT_URL = "./app.js?v=apple-return";
 const UI_SCALE_URL = "./ui-scale.mjs?v=arb-446-scale-baseline-20261204";
 const PROOFREADING_SCHEDULE_URL = "./proofreading-schedule.mjs?v=arb-260-coverage";
 let startupStatusTimer = null;
@@ -204,7 +204,9 @@ async function startApp() {
     "Starting Arbor…",
     "Arbor is still starting. It is preparing the workspace and Apple sign-in connection."
   );
-  if (!(await prepareShell())) return;
+  const setupSample = new URLSearchParams(location.search).get("preview") === "setup";
+  if (setupSample && !window.arborSetupSample) throw new Error("The sample workspace needs an isolated frame.");
+  if (!setupSample && !(await prepareShell())) return;
   for (const script of document.querySelectorAll("script[data-required-global]")) {
     if (!window[script.dataset.requiredGlobal]) throw new Error("A required Arbor component is unavailable: " + script.dataset.requiredGlobal);
   }
@@ -215,7 +217,7 @@ async function startApp() {
     "Arbor is still loading its workspace. Keep this page open; it will show a retry option if a required component fails."
   );
   const preview = new URLSearchParams(window.location.search).get("preview");
-  const isSamplePreview = preview === "sample" || preview === "large";
+  const isSamplePreview = setupSample || preview === "sample" || preview === "large";
   // Known shared notes use the regular editor immediately after launch. Load
   // their code alongside sign-in, before the first library row can be clicked.
   if (!isSamplePreview) {
@@ -237,7 +239,8 @@ async function startApp() {
       cloudKitLoaded = true;
       return error;
     });
-  await importModule(PWA_CLIENT_URL);
+  if (!isSamplePreview) globalThis.ArborAppleHandoff = await importModule("./apple-handoff.mjs");
+  if (!setupSample) await importModule(PWA_CLIENT_URL);
   globalThis.ArborUndoHistory = await importModule(UNDO_HISTORY_URL);
   globalThis.ArborPassageAnchor = await importModule(PASSAGE_ANCHOR_URL);
   globalThis.ArborCloudKitWebZone = await importModule(CLOUDKIT_WEB_ZONE_URL);

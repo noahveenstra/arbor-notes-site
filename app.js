@@ -59,7 +59,8 @@
   const previewMode = new URLSearchParams(window.location.search).get("preview");
   const largeDemoMode = previewMode === "large";
   const metadataFixtureMode = previewMode === "metadata-test";
-  const demoMode = Boolean(config.demoMode) || previewMode === "sample" || largeDemoMode || metadataFixtureMode;
+  const setupSample = window.arborSetupSample === true;
+  const demoMode = setupSample || Boolean(config.demoMode) || previewMode === "sample" || largeDemoMode || metadataFixtureMode;
 
   function clearNoteDragPreview() {
     if (noteDragPreviewElement) noteDragPreviewElement.remove();
@@ -866,6 +867,9 @@
 
   let stopStorageMeter;
   function resetSignedOutAccount() {
+    cancelAppleDeparture();
+    appleHandoff?.clearAttempt();
+    resumePosition = reconnectPosition = lastEditorPosition = null;
     stopStorageMeter?.();
     pendingSharedInvite = null;
     stopAppearanceSync();
@@ -2328,6 +2332,7 @@
   }
 
   function showApp() {
+    cancelAppleDeparture();
     stopWelcomePreparation();
     $("welcome-screen").hidden = true;
     $("setup-screen").hidden = true;
@@ -2456,16 +2461,12 @@
     paper: { accent: "sienna", theme: "light", uiScale: "100", headerFont: "averia-bold-italic", bodyFont: "averia", textSize: "medium", margins: "roomy", tabsEnabled: false },
     night: { accent: "purple", theme: "dark", uiScale: "100", headerFont: "sans", bodyFont: "sans", textSize: "medium", margins: "compact", tabsEnabled: true }
   };
-  const PREVIEW_NOTES = {
-    studio: { title: "A place to think", body: "Keep the good ideas close. Give the unfinished ones a little room to grow." },
-    walk: { title: "Field notes", body: "I took the long way home through the park. On the next walk, bring a notebook and leave the phone behind." }
-  };
   let welcomeRevisit = false;
   let welcomeDraft = null;
   let welcomeImportCount = 0;
   let welcomeImportBusy = false;
-  let welcomePreviewFolder = "all";
-  let welcomePreviewNote = "studio";
+  let welcomeFiling = {};
+  let welcomeChanges = {};
 
   function renderWelcomeProgress(step) {
     const keys = Object.keys(WELCOME_STEPS);
@@ -2481,18 +2482,23 @@
     for (const key of keys) $("welcome-step-" + key).hidden = key !== step;
   }
 
-  function setWelcomePreviewMode(full) {
-    const screen = $("welcome-screen");
-    if (full) screen.dataset.previewMode = "full";
-    else delete screen.dataset.previewMode;
-    $("welcome-preview-toggle").setAttribute("aria-pressed", String(full));
-    screen.scrollTop = 0;
+  function showWelcomePreferences(open) {
+    $("welcome-preferences").hidden = !open;
+    $("welcome-preview-toggle").setAttribute("aria-expanded", String(open));
+    if (open) $("welcome-preset").focus();
+  }
+
+  function disposeWelcomePreview() {
+    $("welcome-preview").replaceChildren();
+    $("welcome-step-personalize").style.removeProperty("color-scheme");
+    showWelcomePreferences(false);
   }
 
   function showWelcomeStep(step) {
+    cancelAppleDeparture();
     stopWelcomePreparation();
     const screen = $("welcome-screen");
-    if (step !== "personalize") setWelcomePreviewMode(false);
+    if (step !== "personalize") disposeWelcomePreview();
     const heading = WELCOME_STEPS[step];
     screen.hidden = false;
     screen.dataset.step = step;
@@ -2515,6 +2521,7 @@
       ? "Your Apple Account is connected. Continue to bring your notes into Arbor."
       : "Sign in with your Apple Account to store and sync your notes in your private iCloud database.";
     $("welcome-auth").hidden = connected;
+    if (step === "auth" && !connected) updateAppleControl();
     $("welcome-auth-continue").hidden = !connected;
     $("welcome-auth-back").hidden = false;
     $("welcome-close").hidden = !welcomeRevisit;
@@ -2522,8 +2529,6 @@
       if (!welcomeDraft) {
         welcomeDraft = {
           ...state.appearance,
-          headerFont: boldHeaderFont(state.appearance.headerFont),
-          accent: welcomeRevisit ? state.appearance.accent : "cobalt",
           tabsEnabled: state.preferences.tabsEnabled
         };
         syncWelcomePreferenceControls();
@@ -2532,6 +2537,7 @@
     }
     frame.hidden = true;
     screen.scrollTop = 0;
+    screen.querySelector(".welcome-content").scrollTop = 0;
     $(heading).focus({ preventScroll: true });
   }
 
@@ -2874,6 +2880,9 @@
   }
 
   function fileNewImports(ids, target) {
+    // An import is an explicit write. Respect a staged opt-out immediately,
+    // but never auto-file on the strength of an uncommitted opt-in.
+    if (target.setup && welcomeFiling.auto === false) return;
     if (state.demo || !currentAutoFilingPreference().enabled || !ids.length) return;
     const current = () => accountSessionCurrent(target.session);
     void filingControlsReady().then(ui => ui.imported(ids, current)).catch(() => {});
@@ -3102,13 +3111,14 @@
     for (const row of document.querySelectorAll("[data-folder-suggestions]")) row.hidden = !released;
     for (const id of ["welcome-suggest-folders","settings-suggest-folders"]) {
       $(id).disabled = !released || !pref.available;
-      $(id).checked = suggestionsEnabled();
+      $(id).checked = id === "welcome-suggest-folders" ? welcomeFiling.suggest ?? suggestionsEnabled() : suggestionsEnabled();
     }
     const result = currentAutoFilingPreference();
     if (filingWasTurnedOff(result)) filingUI?.stopPending();
     [$("welcome-auto-filing-enabled"), $("settings-auto-filing-enabled")].forEach(function (control) {
       if (!control) return;
-      control.checked = Boolean(result.checked ?? result.enabled);
+      const saved = Boolean(result.checked ?? result.enabled);
+      control.checked = control.id === "welcome-auto-filing-enabled" ? welcomeFiling.auto ?? saved : saved;
       control.disabled = !result.available;
     });
     $("settings-reorganize").disabled = config.autoFilingEnabled === false;
@@ -3132,6 +3142,17 @@
       onboardingStatus.hidden = result.available && !["invalid", "unverified", "pending"].includes(result.source);
       onboardingStatus.textContent = message;
     }
+  }
+
+  function saveSuggestionPreference(enabled) {
+    const account = autoFilingAccountID();
+    if (suggestionPreference.write(autoFilingStorage(), account, enabled)) suggestionSessionOptOut = null;
+    else {
+      if (!enabled) suggestionSessionOptOut = account;
+      showToast("This browser couldn’t save the folder suggestion preference.", true);
+    }
+    syncAutoFilingControls();
+    refreshProposals(true);
   }
 
   function saveAutoFilingPreference(control) {
@@ -3181,9 +3202,9 @@
       $(id).disabled = false;
     }
     $("welcome-import-next").textContent = "Skip import";
-    welcomePreviewFolder = "all";
-    welcomePreviewNote = "studio";
-    setWelcomePreviewMode(false);
+    welcomeChanges = {};
+    welcomeFiling = {};
+    disposeWelcomePreview();
     $("welcome-preset").value = "";
   }
 
@@ -3197,56 +3218,57 @@
     for (const key of Object.keys(WELCOME_PRESETS.studio)) {
       const input = form.elements.namedItem(key);
       if (key === "tabsEnabled") input.checked = welcomeDraft[key];
-      else input.value = welcomeDraft[key];
+      else input.value = key === "headerFont" ? boldHeaderFont(welcomeDraft[key]) : welcomeDraft[key];
     }
   }
 
+  function applyWorkspaceLook(changes, save) {
+    const { tabsEnabled = state.preferences.tabsEnabled, ...appearance } = changes;
+    const sharedBefore = sharedAppearanceValues();
+    const tabsChanged = tabsEnabled !== state.preferences.tabsEnabled;
+    const changed = Object.keys(appearance).some(key => appearance[key] !== state.appearance[key]);
+    state.appearance = { ...state.appearance, ...appearance };
+    state.appearance = withSharedAppearance(state.appearance);
+    state.preferences.tabsEnabled = tabsEnabled;
+    if (save && changed) persistAppearance();
+    if (save && !sameSharedAppearance(sharedBefore, sharedAppearanceValues())) queueWebAppearanceSync();
+    if (save && tabsChanged) persistSettingsPreferences();
+    applyAppearance();
+    if (tabsChanged) reconcileNoteTabPreference();
+  }
+
   function renderWelcomePreview() {
-    const preview = $("welcome-preview");
-    const draft = welcomeDraft;
-    preview.dataset.theme = draft.theme;
-    preview.dataset.accent = draft.accent;
-    preview.style.setProperty("--preview-scale", uiScale.uiScaleFactor(draft.uiScale));
-    preview.style.setProperty("--preview-note-width", MARGIN_OPTIONS[draft.margins] + "%");
-    preview.style.setProperty("--preview-note-size", TEXT_SIZE_OPTIONS[draft.textSize] + "px");
-    applyFontVariables("header", "preview", draft.headerFont, preview);
-    applyFontVariables("body", "preview", draft.bodyFont, preview);
-    $("welcome-preview-tab").hidden = !draft.tabsEnabled;
-    $("welcome-preview-folder-name").textContent = welcomePreviewFolder === "all" ? "All Notes" : "Ideas";
-    for (const button of preview.querySelectorAll("[data-preview-folder]")) {
-      button.setAttribute("aria-pressed", String(button.dataset.previewFolder === welcomePreviewFolder));
+    const host = $("welcome-preview");
+    $("welcome-step-personalize").style.colorScheme = welcomeDraft.theme === "system" ? "light dark" : welcomeDraft.theme;
+    const sample = host.firstElementChild;
+    if (!sample) {
+      const workspace = document.createElement("iframe");
+      workspace.title = "Sample notes workspace";
+      workspace.src = "./?preview=setup";
+      workspace.addEventListener("arbor-sample-ready", () => {
+        if (workspace.isConnected && welcomeDraft) renderWelcomePreview();
+      });
+      workspace.addEventListener("arbor-sample-exit", () => {
+        showWelcomePreferences(false);
+        $("welcome-preview-toggle").focus();
+      });
+      host.append(workspace);
+      return;
     }
-    for (const button of preview.querySelectorAll("[data-preview-note]")) {
-      button.hidden = welcomePreviewFolder === "ideas" && button.dataset.previewNote !== "studio";
-      button.setAttribute("aria-pressed", String(button.dataset.previewNote === welcomePreviewNote));
-    }
-    const note = PREVIEW_NOTES[welcomePreviewNote];
-    $("welcome-preview-title").textContent = note.title;
-    $("welcome-preview-tab").textContent = note.title;
-    $("welcome-preview-body").textContent = note.body;
+    sample.contentWindow.arborWeb?.previewLook?.({ ...welcomeDraft }, { ...state.layout }, state.preferences.showBreadcrumbs);
   }
 
   function finishWelcome() {
     if (!welcomeDraft || !welcomeRevisit && (!state.connectionUserID || !state.database)) return;
     const before = capturePreferences();
     const revisit = welcomeRevisit;
-    const { tabsEnabled, ...appearance } = welcomeDraft;
-    state.appearance = {
-      ...appearance,
-      uiScaleVersion: 2,
-      font: appearance.bodyFont,
-      bodyWidth: MARGIN_OPTIONS[appearance.margins],
-      bodySize: TEXT_SIZE_OPTIONS[appearance.textSize]
-    };
-    state.preferences.tabsEnabled = tabsEnabled;
-    persistAppearance();
-    queueWebAppearanceSync();
-    persistSettingsPreferences();
+    if (welcomeFiling.auto !== undefined) saveAutoFilingPreference({ checked: welcomeFiling.auto });
+    if (welcomeFiling.suggest !== undefined) saveSuggestionPreference(welcomeFiling.suggest);
+    const changes = welcomeChanges;
     if (!revisit) setFirstRunProgress(state.connectionUserID, "1");
     resetWelcomeFlow();
     showApp();
-    applyAppearance();
-    if (tabsEnabled !== before.preferences.tabsEnabled) reconcileNoteTabPreference();
+    applyWorkspaceLook(changes, true);
     recordPreferenceChange(before, "Personalize workspace", "onboarding");
     if (revisit) $("settings-open").focus();
     else {
@@ -3309,7 +3331,7 @@
     const files = Array.from(input.files);
     input.value = "";
     if (!files.length || welcomeImportBusy || !state.database && !state.demo) return;
-    const target = { session: state.accountSession, folder: "" };
+    const target = { session: state.accountSession, folder: "", setup: true };
     const controls = ["welcome-import-markdown", "welcome-import-folder", "welcome-import-back", "welcome-import-next", "welcome-close"];
     const status = $("welcome-import-status");
     const report = function (text) {
@@ -3354,12 +3376,12 @@
     $("settings-open-setup").addEventListener("click", openWelcomeRevisit);
     const screen = $("welcome-screen");
     const previewToggle = $("welcome-preview-toggle");
-    previewToggle.addEventListener("click", () => setWelcomePreviewMode(screen.dataset.previewMode !== "full"));
+    previewToggle.addEventListener("click", () => showWelcomePreferences($("welcome-preferences").hidden));
     screen.addEventListener("keydown", function (event) {
       if (event.key !== "Escape") return;
-      if (screen.dataset.previewMode === "full") {
+      if (!$("welcome-preferences").hidden) {
         event.stopPropagation();
-        setWelcomePreviewMode(false);
+        showWelcomePreferences(false);
         previewToggle.focus();
       } else if (welcomeRevisit) {
         event.stopPropagation();
@@ -3376,21 +3398,13 @@
       const input = event.target;
       if (input.id === "welcome-preset") {
         if (!input.value) return;
-        welcomeDraft = { ...welcomeDraft, ...WELCOME_PRESETS[input.value] };
+        Object.assign(welcomeChanges, WELCOME_PRESETS[input.value]);
+        Object.assign(welcomeDraft, welcomeChanges);
         syncWelcomePreferenceControls();
       } else {
-        welcomeDraft[input.name] = input.type === "checkbox" ? input.checked : input.value;
+        welcomeChanges[input.name] = welcomeDraft[input.name] = input.type === "checkbox" ? input.checked : input.value;
         $("welcome-preset").value = "";
       }
-      renderWelcomePreview();
-    });
-    $("welcome-preview").addEventListener("click", function (event) {
-      const button = event.target.closest("button[data-preview-folder], button[data-preview-note]");
-      if (!button) return;
-      if (button.dataset.previewFolder) {
-        welcomePreviewFolder = button.dataset.previewFolder;
-        if (welcomePreviewFolder === "ideas") welcomePreviewNote = "studio";
-      } else welcomePreviewNote = button.dataset.previewNote;
       renderWelcomePreview();
     });
     $("settings-accent").addEventListener("change", function () {
@@ -7519,6 +7533,7 @@
   }
 
   function startSemanticWorker() {
+    if (setupSample) return null;
     if (state.semanticWorker) return state.semanticWorker;
     try {
       const worker = new Worker("./semantic-search-worker.js?v=arb-158-hybrid-ranking", { type: "module" });
@@ -7560,7 +7575,7 @@
   }
 
   function canPrepareSemanticIndex() {
-    return state.semanticPreparationNeeded && !state.semanticWorkerUnavailable &&
+    return !setupSample && state.semanticPreparationNeeded && !state.semanticWorkerUnavailable &&
       !state.semanticWorkerBusy && !state.semanticPendingRequest && !state.semanticLoadingQuery &&
       !state.accountCacheSuspended && !state.loadingRecords && !frame.inert &&
       (state.demo || Boolean(state.connectionUserID)) && document.visibilityState !== "hidden";
@@ -10307,6 +10322,7 @@
   }
 
   function ensureProofreadingWorker() {
+    if (setupSample) return null;
     if (!proofreadingDictionary || !window.ArborProofreading) return null;
     if (state.proofreadingWorker) return state.proofreadingWorker;
     if (typeof Worker !== "function") return null;
@@ -10913,6 +10929,7 @@
   }
 
   function ensureCascadeWorker() {
+    if (setupSample) return null;
     if (!proofreadingDictionary || !window.ArborProofreading || !window.ArborProofreadingSchedule) return null;
     if (state.cascadeWorker) return state.cascadeWorker;
     if (typeof Worker !== "function") return null;
@@ -12303,6 +12320,7 @@
   }
 
   function ensureWritingContextWorker() {
+    if (setupSample) return null;
     if (!proofreadingDictionary || !window.ArborProofreading) return null;
     if (state.writingContextWorker) return state.writingContextWorker;
     if (typeof Worker !== "function") return null;
@@ -14004,7 +14022,7 @@
       if (!accountSessionCurrent(session)) return;
       if (state.prepareInitialNotes) {
         retryPreparation(state.loadRecordsErrorMessage || "Arbor couldn’t load your notes from iCloud.");
-      } else { showApp(); await startRealtimeSync(session); }
+      } else { showApp(); await resumeAppleWorkspace(session); await startRealtimeSync(session); }
       return;
     }
     if (!accountSessionCurrent(session)) return;
@@ -14052,6 +14070,7 @@
     } else if (state.notes.length || state.folders.length || firstRunComplete(userID)) {
       setFirstRunProgress(userID, "1");
       showApp();
+      await resumeAppleWorkspace(session);
     } else {
       advanceWelcome("import");
     }
@@ -14133,40 +14152,54 @@
       window.location.reload();
       return;
     }
+    // Reading scrollTop on the hidden workspace always returns zero.
+    reconnectPosition = applePosition();
+    showReconnectStep();
+    restoreAppleSession(true);
+  }
+
+  function showReconnectStep() {
     showWelcomeStep("auth");
     $("welcome-auth-title").textContent = "Reconnect to iCloud.";
     $("welcome-auth-back").hidden = true;
-    $("welcome-auth-description").textContent = "Sign in with the Apple Account used for these notes. Signing in with a different account clears this browser’s saved copy to keep accounts separate.";
+    $("welcome-auth-description").textContent = $("apple-same-tab").hidden
+      ? "Use the Apple Account for these notes. Switching accounts clears this browser’s saved copy."
+      : "Use the Apple Account for these notes. Your edits stay in this browser while you reconnect.";
     const returnButton = $("welcome-retry");
     returnButton.dataset.action = "return-to-cache";
     returnButton.textContent = "Back to saved notes";
     returnButton.hidden = false;
-    restoreAppleSession(true);
   }
 
   function restoreAppleSession(reconnecting, redirectReturn) {
     const attempt = ++authRestoreAttempt;
     const session = state.accountSession;
-    const isCurrent = function () {
-      return attempt === authRestoreAttempt && session === state.accountSession;
-    };
-    const offerPopupAfterReturn = function () {
+    const isCurrent = () => attempt === authRestoreAttempt && session === state.accountSession;
+    const failedReturn = function (message = "Apple sign-in didn’t finish. You can try again.") {
       if (!redirectReturn || !isCurrent()) return false;
-      const store = state.arborCloudKitTransport.authTokenStore;
-      if (store.getToken(config.containerIdentifier) !== redirectReturn) return false;
-      store.putToken(config.containerIdentifier, null);
-      showWelcomeStep("auth");
-      setWelcomeStatus("Arbor couldn’t finish signing in. Try the Apple pop-up.", false);
+      ++authRestoreAttempt;
+      redirectReturn.store.resolve(false);
+      reconnectPosition = redirectReturn.resume;
+      resumePosition = null;
+      if (state.paintedFromCache) {
+        state.loadRecordsErrorMessage = message;
+        setListMessage(message, true, true, true);
+        showReconnectStep();
+      } else showWelcomeStep("auth");
+      setWelcomeStatus(message, false);
       return true;
     };
     const showFailure = function () {
-      if (offerPopupAfterReturn()) return;
+      if (failedReturn()) return;
       setConnection("Sign-in needs attention", false);
       if (state.paintedFromCache) {
         showCachedSignInFailure("Arbor couldn’t restore its iCloud session. These notes are the unencrypted copy saved in this browser. Try again to reconnect.");
       } else showWelcomeCheckError();
     };
-    if (reconnecting) setWelcomeStatus("Checking your Apple Account session…", true);
+    if (reconnecting) {
+      $("welcome-auth").hidden = true;
+      setWelcomeStatus("Checking your Apple Account session…", true);
+    }
     const slowTimer = window.setTimeout(function () {
       if (!isCurrent() || $("welcome-screen").hidden) return;
       setWelcomeStatus("Still checking your Apple Account session. This is taking longer than usual; keep this page open.", true);
@@ -14179,15 +14212,37 @@
       return state.container.setUpAuth();
     }).then(function (identity) {
       if (!isCurrent()) return;
-      if (identity) connectUser(identity);
-      else if (offerPopupAfterReturn()) return;
+      if (identity) {
+        if (redirectReturn) {
+          const userID = String(identity.userRecordName || "").trim();
+          const { resume, store } = redirectReturn;
+          if (!userID || (resume?.owner && (resume.owner !== libraryCacheKey(userID) ||
+              resume.owner !== browserLibraryOwner())) ||
+              (state.connectionUserID && state.connectionUserID !== userID)) {
+            failedReturn("That Apple Account doesn’t match these notes. Use the original account to reconnect.");
+            return;
+          }
+          if (!store.resolve(true)) {
+            failedReturn("Your iCloud session changed. Reload Arbor to check the current account.");
+            return;
+          }
+          resumePosition = resume?.recordName ? resume : null;
+        }
+        connectUser(identity);
+      } else if (failedReturn()) return;
       else if (reconnecting && !$("welcome-screen").hidden) {
+        $("welcome-auth").hidden = false;
         setWelcomeStatus("Sign in to open notes stored in iCloud. Your saved browser copy is still available below.", false);
       } else if (state.paintedFromCache) {
         showCachedSignInFailure("This browser is not signed in to iCloud. These notes are the unencrypted copy saved in this browser. Sign in again to reconnect.");
       } else {
         setConnection("Not connected", false);
         showWelcomeSignedOut();
+        if (interruptedAppleSignIn) {
+          interruptedAppleSignIn = false;
+          showWelcomeStep("auth");
+          setWelcomeStatus("Sign-in canceled or interrupted. You can try again.", false);
+        }
       }
     }, function () {
       if (isCurrent()) showFailure();
@@ -14197,24 +14252,124 @@
     });
   }
 
-  const APPLE_REDIRECT_PENDING = "arbor.web.apple-redirect-pending";
-  const APPLE_REDIRECT_RETURN = "arbor.web.apple-redirect-return";
-  // A previous release could start sign-in in this tab. Accept only the
-  // callback's validated, short-lived handoff while those attempts finish.
-  function takeAppleRedirectReturn(store) {
-    try {
-      const raw = sessionStorage.getItem(APPLE_REDIRECT_RETURN);
-      sessionStorage.removeItem(APPLE_REDIRECT_RETURN);
-      sessionStorage.removeItem(APPLE_REDIRECT_PENDING);
-      if (!raw || store.getToken(config.containerIdentifier)) return null;
-      const result = JSON.parse(raw);
-      const age = Date.now() - result.receivedAt;
-      if (!Number.isFinite(age) || age < 0 || age > 60_000 ||
-          typeof result.token !== "string" || !result.token || result.token.length > 4096 ||
-          /[\s\u0000-\u001f\u007f]/.test(result.token)) return null;
-      store.putToken(config.containerIdentifier, result.token);
-      return store.getToken(config.containerIdentifier) === result.token ? result.token : null;
-    } catch (_) { return null; }
+  const appleHandoff = window.ArborAppleHandoff;
+  let appleDeparture, interruptedAppleSignIn = false, lastEditorPosition, resumePosition, reconnectPosition;
+
+  function updateAppleControl() {
+    // An invitation secret deliberately lives in RAM only. Preserve that tab.
+    const sameTab = appleHandoff?.canRedirect() && pendingSharedInvite === null;
+    $("apple-same-tab").hidden = !sameTab;
+    $("apple-sign-in-button").hidden = sameTab;
+    $("apple-handoff-hint").textContent = sameTab
+      ? "You’ll go to Apple in this tab, then return to Arbor."
+      : "Apple will open in a separate window to keep this page available.";
+  }
+
+  function cancelAppleDeparture() {
+    appleDeparture?.abort();
+    appleDeparture = null;
+    $("apple-same-tab").disabled = false;
+  }
+
+  function rememberApplePosition(event) {
+    if (state.database || !state.paintedFromCache) return;
+    const recordName = historyNoteId();
+    const title = $("note-title"), body = $("note-body");
+    if (!recordName || (event.target !== title && event.target !== body)) return;
+    lastEditorPosition = event.target === title
+      ? { recordName, focused: "title", titleSelection: { start: title.selectionStart, end: title.selectionEnd, direction: title.selectionDirection } }
+      : { recordName, focused: "body", bodySelection: captureEditorSelection(body) };
+  }
+
+  function applePosition() {
+    const recordName = historyNoteId();
+    return {
+      owner: browserLibraryOwner(), recordName,
+      selection: recordName && lastEditorPosition?.recordName === recordName ? lastEditorPosition : null,
+      scroll: $("note-page").parentElement.scrollTop
+    };
+  }
+
+  async function resumeAppleWorkspace(session) {
+    const position = resumePosition;
+    if (!position || !accountSessionCurrent(session)) return;
+    const note = libraryNote(position.recordName);
+    if (position.owner !== browserLibraryOwner() || launchingInvitation || sharedPage || !note || noteIsArchived(note)) {
+      resumePosition = null;
+      return;
+    }
+    if (historyNoteId() !== position.recordName &&
+        !await openNote(position.recordName, { skipBrowserHistory: true, eligible: () => resumePosition === position })) return;
+    requestAnimationFrame(() => {
+      if (resumePosition !== position) return;
+      resumePosition = null;
+      if (!accountSessionCurrent(session) || historyNoteId() !== position.recordName ||
+          position.owner !== browserLibraryOwner() || frame.hidden || sharedPage) return;
+      if (position.selection?.recordName === position.recordName && $("note-body")) {
+        restoreEditorSnapshotSelection(position.selection);
+      }
+      const scroller = $("note-page").parentElement;
+      const offset = Number(position.scroll) || 0;
+      scroller.scrollTop = offset;
+    });
+  }
+
+  function canLeaveForApple() {
+    if (state.connectionUserID && !browserLibraryOwner()) return false;
+    if (sharedPage || hasUnsavedCapture() || state.saveFlightCount || richInputProblem) return false;
+    if (!persistCurrentDraft()) return false;
+    return state.editQueue.every(edit => !edit.revision || !state.editsStartedHere.has(edit.recordName) ||
+      storedJournalEdit(draftAccountKey(), edit));
+  }
+
+  function enableAppleDeparture() {
+    const button = $("apple-same-tab");
+    $("note-page").addEventListener("focusout", rememberApplePosition);
+    // A slow restore must not pull someone away from a new selection.
+    const keepCurrentPosition = () => { resumePosition = null; };
+    frame.addEventListener("pointerdown", keepCurrentPosition, true);
+    frame.addEventListener("keydown", keepCurrentPosition, true);
+    window.addEventListener("pageshow", event => {
+      if (!event.persisted || !appleDeparture) return;
+      appleHandoff.clearAttempt();
+      cancelAppleDeparture();
+      setWelcomeStatus("Sign-in canceled. You can try again.", false);
+      button.focus();
+    });
+    button.addEventListener("click", async event => {
+      if (!event.isTrusted || appleDeparture || state.database || state.user || button.hidden) return;
+      const transport = state.arborCloudKitTransport;
+      if (transport.hasToken()) {
+        setWelcomeStatus("Your iCloud session changed. Reload Arbor to check it.", false);
+        return;
+      }
+      if (browserOffline() || cloudCooldown() > 0) {
+        setWelcomeStatus(browserOffline() ? "You’re offline. Reconnect to the internet to sign in." : ICLOUD_BUSY_MESSAGE, false);
+        return;
+      }
+      const session = state.accountSession;
+      const controller = appleDeparture = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 10_000);
+      button.disabled = true;
+      setWelcomeStatus("Connecting to Apple…", true);
+      try {
+        const url = await appleHandoff.appleChallenge(config, controller.signal);
+        if (appleDeparture !== controller || session !== state.accountSession || state.database || state.user) return;
+        if (transport.hasToken() || controller.signal.aborted || pendingSharedInvite !== null) throw Error();
+        if (!canLeaveForApple()) {
+          cancelAppleDeparture();
+          setWelcomeStatus("Keep this tab open. Return to your notes and save or copy your pending work before signing in.", false);
+          return;
+        }
+        const position = reconnectPosition || applePosition();
+        if (position.owner !== browserLibraryOwner()) throw Error();
+        appleHandoff.depart(url, position);
+      } catch {
+        if (appleDeparture !== controller) return;
+        cancelAppleDeparture();
+        setWelcomeStatus("Couldn’t open Apple in this tab. Check your connection and browser storage, then try again.", false);
+      } finally { clearTimeout(timeout); }
+    });
   }
 
   // CloudKit JS opens a new window synchronously from its sign-in control.
@@ -14285,10 +14440,19 @@
     try {
       let redirectReturn = null;
       if (window.ArborCloudKitWebServices && typeof window.ArborCloudKitWebServices.createCloudKitAuthTransport === "function") {
+        const container = config.containerIdentifier;
+        const store = window.ArborCloudKitWebServices.createCloudKitCookieAuthTokenStore(container);
+        const attempt = appleHandoff.consumeAttempt();
+        interruptedAppleSignIn = attempt.interrupted;
+        if (attempt.token && !store.getToken(container)) {
+          redirectReturn = {
+            resume: attempt.resume,
+            store: appleHandoff.isolateReturn(store, container, attempt.token)
+          };
+        }
         state.arborCloudKitTransport = window.ArborCloudKitWebServices.createCloudKitAuthTransport({
-          containerIdentifier: config.containerIdentifier
+          containerIdentifier: container, tokenStore: redirectReturn?.store || store
         });
-        redirectReturn = takeAppleRedirectReturn(state.arborCloudKitTransport.authTokenStore);
       }
       CloudKit.configure({
         locale: "en-us",
@@ -14308,17 +14472,26 @@
         }]
       });
       state.container = CloudKit.getDefaultContainer();
-      if (state.arborCloudKitTransport) enableApplePopupReturn(state.arborCloudKitTransport.authTokenStore);
-      if (state.paintedFromCache) setConnection("Checking your Apple Account…", false);
+      if (state.arborCloudKitTransport) {
+        enableAppleDeparture();
+        enableApplePopupReturn(state.arborCloudKitTransport.authTokenStore);
+      }
+      if (redirectReturn) {
+        showWelcomeChecking();
+        setWelcomeStatus("Returning to Arbor…", true);
+      } else if (state.paintedFromCache) setConnection("Checking your Apple Account…", false);
       else {
         setConnection("Checking your Apple Account session…", false);
         showWelcomeChecking();
       }
+      // The redirect is verified solely by setUpAuth, including any SDK
+      // sign-in notification that arrives before its promise settles.
       state.container.whenUserSignsIn().then(function (identity) {
-        connectUser(identity);
+        if (!redirectReturn) connectUser(identity);
       });
       restoreAppleSession(false, redirectReturn);
       state.container.whenUserSignsOut().then(function () {
+        if (redirectReturn && !state.user) return;
         if (state.accountCacheSuspended && !state.connectionUserID) return;
         const hadUnsaved = state.dirty || state.saveFlightCount > 0 || hasStoredDrafts() || state.editQueue.length > 0;
         clearDrafts();
@@ -14735,7 +14908,12 @@
       });
     }
 
-    const sampleNotes = metadataFixtureMode ? [] : [
+    const sampleNotes = metadataFixtureMode ? [] : setupSample ? [
+      demoNoteRecord(1, "Studio kickoff", "Saturday, 9 am · North workshop\n\n## The space\nMove the benches closer to the windows. Keep a clear path from the door to the back wall for the rolling shelves.\n\n## Bring along\n- A tape measure and a pencil\n- Two lengths of linen\n- The small brass lamp\n\n## Before we leave\nTake a photograph of the room in the afternoon light.", "Home/Projects", 0, 10),
+      demoNoteRecord(2, "Field notes", "The morning light reaches the east wall first. Try a warmer white on the shelves.", "Home/Projects", 1, 8),
+      demoNoteRecord(3, "Wood samples", "Ash for the tabletop, walnut for the handles.", "Home/Projects", 3, 14),
+      demoNoteRecord(4, "Sunday walk", "Follow the canal path to the old footbridge.", "Personal", 4, 13)
+    ] : [
       demoNoteRecord(1, "Demo Website — Product Knowledge", "A sample project note showing how a longer document reads in Arbor.\n\n## Purpose\nGive visitors the details they need in a calm, easy-to-scan place.\n\n## Sections\n- Welcome and overview\n- Schedule and location\n- Questions and useful links\n\n## Next step\nReview the mobile layout and trim anything that does not help a visitor.", "Home/Projects", 0, 20),
       demoNoteRecord(2, "Project Runway — Project Knowledge", "A fictional product brief for the preview library.\n\n## Goal\nMake the first version useful in a few quiet, dependable steps.\n\n## Notes\n- Keep the main action obvious.\n- Let people edit immediately.\n- Prefer clear defaults over setup work.", "Home/Projects", 4, 14),
       demoNoteRecord(3, "An Analysis on Ed Sheeran’s Composition", "A sample research note with a short observation and a few supporting points.\n\n## Observation\nSmall changes in rhythm and repetition can make a chorus feel familiar before the listener notices why.\n\n## Listen for\n- Repeated melodic shapes\n- Contrast between verse and chorus\n- How the arrangement builds over time", "Home/Projects", 6, 11),
@@ -14773,6 +14951,22 @@
     else if (currentNoteFromHistory()) selectRestoredNote(currentNoteFromHistory());
     else if (first && !metadataFixtureMode) selectRestoredNote(first);
     reconcileDisplayNameDictionary();
+    if (setupSample) {
+      $("settings-open").disabled = true;
+      // Keep the setup controls reachable from the editor without cycling
+      // through every item in the sample library.
+      document.addEventListener("keydown", event => {
+        if (event.key !== "Escape" || event.defaultPrevented || !window.frameElement) return;
+        window.frameElement.dispatchEvent(new Event("arbor-sample-exit"));
+      });
+      window.arborWeb.previewLook = (draft, layout, breadcrumbs) => {
+        state.layout = { ...layout };
+        state.preferences.showBreadcrumbs = breadcrumbs;
+        applyLayout();
+        applyWorkspaceLook(draft, false);
+      };
+      window.frameElement?.dispatchEvent(new Event("arbor-sample-ready"));
+    }
   }
 
   function currentEditorBodyMarkdown() {
@@ -16784,7 +16978,12 @@
   }
 
   function manifestImportDestinationCurrent(target) {
-    if (!target || !accountSessionCurrent(target.session) || state.showingArchive || state.selectedFolder !== target.folder) return false;
+    if (!target || !accountSessionCurrent(target.session)) return false;
+    // Setup always imports at library root. The selected folder behind the
+    // full-window flow is unrelated to this explicit destination.
+    if (target.setup) return target.folder === "" && welcomeImportBusy &&
+      !$("welcome-screen").hidden && !$("welcome-step-import").hidden;
+    if (state.showingArchive || state.selectedFolder !== target.folder) return false;
     return !target.folder || state.folders.some(folder => folder.path === target.folder);
   }
 
@@ -19726,6 +19925,7 @@
   }
 
   function openSettings() {
+    if (setupSample) return;
     syncArborsBetaUI();
     syncFlagshipMigrationSettingsUI();
     if (flagshipMigrationAccountReady()) void ensureFlagshipMigrationSettings().catch(reportFlagshipMigrationSetupFailure);
@@ -20547,6 +20747,7 @@
   }
 
   function handleShortcut(event) {
+    if (!$("welcome-screen").hidden) return;
     if (event.defaultPrevented || (event.key === "Enter" && event.target?.closest?.(".note-tab-close"))) return;
     if ($("folder-create-dialog").open || $("shared-note-dialog").open) return;
     if (event.key === "Tab" && !$("settings-modal").hidden && !$("shortcut-help").open) trapFocus(event, $("settings-modal"));
@@ -20739,22 +20940,11 @@
     $("settings-reorganize").addEventListener("click", () => {
       void filingControlsReady().then(ui => ui.reorganize()).catch(() => showToast("Couldn’t open folder organization.", true));
     });
-    for (const id of ["welcome-suggest-folders","settings-suggest-folders"]) {
-      $(id).addEventListener("change", event => {
-        const enabled = event.currentTarget.checked, account = autoFilingAccountID();
-        if (suggestionPreference.write(autoFilingStorage(),account,enabled)) suggestionSessionOptOut = null;
-        else {
-          if (!enabled) suggestionSessionOptOut = account;
-          showToast("This browser couldn’t save the folder suggestion preference.",true);
-        }
-        syncAutoFilingControls();
-        refreshProposals(true);
-      });
-    }
+    $("welcome-suggest-folders").addEventListener("change", event => { welcomeFiling.suggest = event.target.checked; });
+    $("welcome-auto-filing-enabled").addEventListener("change", event => { welcomeFiling.auto = event.target.checked; });
+    $("settings-suggest-folders").addEventListener("change", event => saveSuggestionPreference(event.target.checked));
     $("use-auto-filing-on-account").addEventListener("click", () => saveAutoFilingPreference($("settings-auto-filing-enabled")));
-    for (const id of ["welcome-auto-filing-enabled", "settings-auto-filing-enabled"]) {
-      $(id).addEventListener("change", event => saveAutoFilingPreference(event.currentTarget));
-    }
+    $("settings-auto-filing-enabled").addEventListener("change", event => saveAutoFilingPreference(event.currentTarget));
     window.addEventListener("storage", event => {
       if (filingPreferenceSync?.manager && event.key === filingPreferenceSync.manager.pendingKey) {
         syncAutoFilingControls();
@@ -21411,6 +21601,7 @@
     const discardDraftButton = $("draft-discard");
     if (discardDraftButton) discardDraftButton.addEventListener("click", discardRecoveredDraft);
     window.addEventListener("beforeunload", function (event) {
+      if (setupSample) return;
       if (richInputProblem && richLibrary?.current()) { event.preventDefault(); event.returnValue = ""; return; }
       const durable = persistCurrentDraft();
       const unprotectedCapture = hasUnsavedCapture() && captureDraft.persistedText !== $("capture-input").value;

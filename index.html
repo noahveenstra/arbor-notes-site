@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.apple-cloudkit.com 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://*.icloud-content.com https://api.apple-cloudkit.com https://arbor-icloud-asset-relay.noahveenstra.workers.dev https://feedbackws.apple-cloudkit.com https://feedbackws.icloud.com https://feedbackws.icloud.com.cn; frame-src https://cdn.apple-cloudkit.com/applications/ck-share-ui/current/; worker-src 'self' blob:; media-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.apple-cloudkit.com 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://*.icloud-content.com https://api.apple-cloudkit.com https://arbor-icloud-asset-relay.noahveenstra.workers.dev https://feedbackws.apple-cloudkit.com https://feedbackws.icloud.com https://feedbackws.icloud.com.cn; frame-src 'self' https://cdn.apple-cloudkit.com/applications/ck-share-ui/current/; worker-src 'self' blob:; media-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
   <meta id="theme-color-light" name="theme-color" content="#f4f4f4" media="(prefers-color-scheme: light)">
   <meta id="theme-color-dark" name="theme-color" content="#141414" media="(prefers-color-scheme: dark)">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -16,7 +16,7 @@
   <link rel="icon" href="./icons/favicon.ico" sizes="any">
   <link rel="icon" href="./icons/favicon-32.png" type="image/png" sizes="32x32">
   <link rel="icon" href="./icons/favicon-16.png" type="image/png" sizes="16x16">
-  <script src="./theme-bootstrap.js?v=arb-446-scale-baseline-20261204"></script>
+  <script src="./theme-bootstrap.js?v=full-setup"></script>
   <script src="./rust-search.js?v=arb-125-integrity-20261126-a" defer></script>
   <style>
     /* First paint matches the desktop canvas: #141414 dark, #f4f4f4 light. */
@@ -32,7 +32,7 @@
   </style>
   <link rel="preload" href="./vendor/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./fonts.css?v=arb-271-averia">
-  <link rel="stylesheet" href="./styles.css?v=rail-polish-066">
+  <link rel="stylesheet" href="./styles.css?v=full-setup">
   <link rel="stylesheet" href="./ui.css?v=synced-title-070">
   <link rel="stylesheet" href="./arbor-view.css">
   <link rel="stylesheet" href="./settings.css?v=arb-488-review">
@@ -59,7 +59,7 @@
   <script src="./launch-library.js?v=arb-14-edit-journal" data-required-global="ArborLaunchLibrary" defer></script>
   <script src="./auto-filing-preference.js" data-required-global="ArborAutoFilingPreference" defer></script>
   <script src="./home-greeting.js?v=rail-polish-066" data-required-global="ArborHomeGreeting" defer></script>
-  <script src="./app-bootstrap.js?v=title-roundtrip" defer></script>
+  <script src="./app-bootstrap.js?v=apple-return" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -68,10 +68,19 @@
   </div>
   <div id="app-status" class="shortcut-visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
   <main class="welcome-screen" id="welcome-screen" aria-labelledby="welcome-status" data-step="checking">
+    <aside class="welcome-rail">
+      <div class="welcome-brand"><span aria-hidden="true"></span>Arbor</div>
+      <ol class="welcome-progress" id="welcome-progress" aria-label="Setup progress" hidden>
+        <li data-welcome-progress="intro"><span>1</span> Welcome</li>
+        <li data-welcome-progress="auth"><span>2</span> Account Login</li>
+        <li data-welcome-progress="import"><span>3</span> Import</li>
+        <li data-welcome-progress="personalize"><span>4</span> Personalization</li>
+      </ol>
+    </aside>
     <div class="welcome-content">
-      <img class="welcome-mark" src="./icons/icon-monochrome-192.png" alt="">
       <section class="welcome-step welcome-step-intro" id="welcome-step-intro" aria-labelledby="welcome-title" hidden>
         <h1 id="welcome-title" tabindex="-1">Welcome to your Arbor.</h1>
+        <p class="welcome-description">Write freely. Find a note again with just a few words you remember.</p>
         <button class="welcome-action" id="welcome-continue" type="button">Begin</button>
       </section>
       <section class="welcome-step welcome-step-auth" id="welcome-step-auth" aria-labelledby="welcome-auth-title" hidden>
@@ -81,13 +90,17 @@
           <summary>How Arbor handles your data</summary>
           <p id="welcome-privacy">Apple can read note text stored in Arbor’s standard iCloud fields, even with Advanced Data Protection turned on. The text of your notes is downloaded to this browser and stored unencrypted. Attachments and audio load when needed. Unfinished Quick Captures are stored here unencrypted too. Signing out deletes that cache and any unfinished captures, and keeps your iCloud notes.</p>
         </details>
-        <div class="welcome-auth" id="welcome-auth" hidden><div id="apple-sign-in-button"></div></div>
+        <div class="welcome-auth" id="welcome-auth" hidden>
+          <button class="welcome-action" id="apple-same-tab" type="button" hidden>Continue with Apple</button>
+          <div id="apple-sign-in-button" hidden></div>
+          <p id="apple-handoff-hint" class="welcome-status"></p>
+        </div>
         <button class="welcome-action" id="welcome-auth-continue" type="button" hidden>Continue</button>
         <button class="welcome-secondary" id="welcome-auth-back" type="button">Back</button>
       </section>
       <section class="welcome-step welcome-step-import" id="welcome-step-import" aria-labelledby="welcome-import-title" hidden>
-        <h1 id="welcome-import-title" tabindex="-1">Import.</h1>
-        <p class="welcome-description">Bring your notes with you. Open a guide in a new tab, then come back here when your export is ready.</p>
+        <h1 id="welcome-import-title" tabindex="-1">Bring your notes.</h1>
+        <p class="welcome-description">Start fresh or bring notes from another app. These guides open in a new tab.</p>
         <ul class="welcome-import-sources" aria-label="Import guides">
           <li><a class="source-apple-notes" href="https://usearbor.app/support/import/apple-notes/" target="_blank" rel="noopener">Apple Notes</a></li>
           <li><a class="source-craft" href="https://usearbor.app/support/import/craft/" target="_blank" rel="noopener">Craft Docs</a></li>
@@ -95,38 +108,38 @@
           <li><a class="source-obsidian" href="https://usearbor.app/support/import/obsidian/" target="_blank" rel="noopener">Obsidian</a></li>
           <li><a class="source-bear" href="https://usearbor.app/support/import/bear/" target="_blank" rel="noopener">Bear</a></li>
         </ul>
-          <div class="welcome-auto-filing" data-folder-suggestions hidden>
-            <label><input id="welcome-suggest-folders" type="checkbox"> Suggest folders</label>
-            <p>See groups of related notes in Unfiled. Review their names and contents before creating a folder.</p>
-          </div>
-          <div class="welcome-auto-filing">
-            <label><input id="welcome-auto-filing-enabled" type="checkbox" checked> Automatically file new notes</label>
-            <p>After you pause, Arbor can file a new unfiled note when it clearly matches an existing folder. You can undo the move. This also applies to new imports.</p>
-            <p id="welcome-auto-filing-status" role="status" hidden></p>
-          </div>
         <div class="welcome-import-actions">
-          <button class="welcome-action" id="welcome-import-markdown" type="button">Choose Markdown files</button>
+          <button class="welcome-secondary" id="welcome-import-markdown" type="button">Choose Markdown files</button>
           <button class="welcome-secondary" id="welcome-import-folder" type="button">Choose Apple Notes export folder</button>
           <input type="file" id="welcome-markdown-files" accept=".md,.markdown" multiple hidden>
           <input type="file" id="welcome-exporter-files" webkitdirectory directory multiple hidden>
         </div>
         <p class="welcome-import-status" id="welcome-import-status" role="status" hidden></p>
         <div class="filing-actions" id="welcome-filing-result" aria-live="polite" hidden></div>
+          <div class="welcome-auto-filing" data-folder-suggestions hidden>
+            <label><input id="welcome-suggest-folders" type="checkbox"> Suggest folders</label>
+            <p>See groups of related notes in Unfiled. Review their names and contents before creating a folder.</p>
+          </div>
+          <div class="welcome-auto-filing">
+            <label><input id="welcome-auto-filing-enabled" type="checkbox" checked> Automatically file new notes</label>
+            <p>Arbor moves new notes into existing folders only for clear matches. You can undo a move. Turn this off before importing to leave new imports unfiled.</p>
+            <p id="welcome-auto-filing-status" role="status" hidden></p>
+          </div>
         <div class="welcome-step-actions">
           <button class="welcome-secondary" id="welcome-import-back" type="button">Back</button>
-          <button class="welcome-secondary welcome-next" id="welcome-import-next" type="button">Skip import</button>
+          <button class="welcome-action welcome-next" id="welcome-import-next" type="button">Skip import</button>
         </div>
       </section>
       <section class="welcome-step welcome-step-personalize" id="welcome-step-personalize" aria-labelledby="welcome-personalize-title" hidden>
-        <h1 id="welcome-personalize-title" tabindex="-1">Personalization.</h1>
-        <p class="welcome-description">Let’s make your Arbor feel like home.</p>
-        <div class="welcome-personalization">
-
-          <div class="welcome-preview-heading">
-            <span id="welcome-preview-label">Workspace preview</span>
-            <button class="welcome-secondary welcome-preview-toggle" id="welcome-preview-toggle" type="button" aria-controls="welcome-preview" aria-pressed="false">Full-page preview</button>
+        <div id="welcome-preview"></div>
+        <div class="welcome-dock">
+          <h1 id="welcome-personalize-title" tabindex="-1">Personalize Arbor</h1>
+          <div class="welcome-step-actions">
+            <button class="welcome-secondary" id="welcome-personalize-back" type="button">Back</button>
+            <button class="welcome-secondary" id="welcome-preview-toggle" type="button" aria-controls="welcome-preferences" aria-expanded="false">Appearance</button>
+            <button class="welcome-action" id="welcome-finish" type="button">Open Arbor</button>
           </div>
-          <form id="welcome-preferences" class="welcome-preferences">
+          <form id="welcome-preferences" class="welcome-preferences" aria-label="Appearance" hidden>
             <div class="welcome-preference">
               <label for="welcome-preset">Starter look</label>
               <select id="welcome-preset">
@@ -138,7 +151,6 @@
             </div>
             <fieldset class="welcome-colors">
               <legend>Primary Color</legend>
-              <p>Sets the accent for folders and workspace controls.</p>
               <div class="welcome-swatches">
                 <label><input type="radio" name="accent" value="teal"><span class="swatch-teal">Teal</span></label>
                 <label><input type="radio" name="accent" value="cobalt"><span class="swatch-cobalt">Cobalt</span></label>
@@ -173,33 +185,7 @@
             </div>
             <label class="welcome-preference welcome-tabs-control" for="welcome-tabs">Note tabs <input id="welcome-tabs" name="tabsEnabled" type="checkbox"></label>
           </form>
-          <figure class="welcome-preview" aria-labelledby="welcome-preview-label">
-            <div class="welcome-preview-frame" id="welcome-preview">
-              <div class="welcome-preview-inner">
-                <nav class="welcome-preview-sidebar" aria-label="Sample folders">
-                  <span class="welcome-preview-brand">Arbor</span>
-                  <button type="button" data-preview-folder="all" aria-pressed="true">All Notes</button>
-                  <button type="button" data-preview-folder="ideas" aria-pressed="false"><span class="welcome-preview-folder-icon" aria-hidden="true"></span>Ideas</button>
-                </nav>
-                <div class="welcome-preview-list" role="group" aria-label="Sample notes">
-                  <strong id="welcome-preview-folder-name">All Notes</strong>
-                  <button type="button" data-preview-note="studio" aria-pressed="true">A place to think<small>Keep the good ideas close.</small></button>
-                  <button type="button" data-preview-note="walk" aria-pressed="false">Field notes<small>From an afternoon walk.</small></button>
-                </div>
-                <div class="welcome-preview-editor">
-                  <div class="welcome-preview-tab" id="welcome-preview-tab" hidden>A place to think</div>
-                  <article>
-                    <h2 id="welcome-preview-title">A place to think</h2>
-                    <p id="welcome-preview-body">Keep the good ideas close. Give the unfinished ones a little room to grow.</p>
-                  </article>
-                </div>
-              </div>
-            </div>
-          </figure>
-        </div>
-        <div class="welcome-step-actions">
-          <button class="welcome-secondary" id="welcome-personalize-back" type="button">Back</button>
-          <button class="welcome-action" id="welcome-finish" type="button">Open Arbor</button>
+          <p>Try these sample notes. Only your settings carry over.</p>
         </div>
       </section>
       <p class="welcome-status is-pending" id="welcome-status" role="status" aria-live="polite">Starting Arbor…</p>
@@ -210,12 +196,6 @@
       </section>
       <button class="welcome-retry" id="welcome-retry" type="button" hidden>Reload Arbor</button>
       <button class="welcome-retry" id="welcome-open-available" type="button" hidden>Open Available Notes</button>
-      <ol class="welcome-progress" id="welcome-progress" aria-label="Setup progress" hidden>
-        <li data-welcome-progress="intro"><span>1</span> Welcome</li>
-        <li data-welcome-progress="auth"><span>2</span> Account Login</li>
-        <li data-welcome-progress="import"><span>3</span> Import</li>
-        <li data-welcome-progress="personalize"><span>4</span> Personalization</li>
-      </ol>
       <button class="welcome-secondary welcome-close" type="button" id="welcome-close" hidden>Close setup</button>
     </div>
   </main>

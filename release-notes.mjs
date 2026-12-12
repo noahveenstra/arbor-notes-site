@@ -1,6 +1,15 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.2.2";
+export const WEB_VERSION = "0.2.3";
 export const releaseNotes = [
+  {
+    version: "0.2.3", date: "2026-12-11",
+    New: [
+      "Dictate in Quick Capture or a note. Arbor recognizes speech locally, formats spoken lists and headings, and keeps your original transcript available for review and undo."
+    ],
+    Improved: [
+      "Clear false starts and corrections as you speak. Apply personal dictionary spellings and choose individual local grammar suggestions."
+    ],
+  },
   {
     version: "0.2.2", date: "2026-12-11",
     Improved: [
@@ -496,6 +505,7 @@ export const releaseNotes = [
 ];
 
 export const releaseTitles = {
+  "0.2.3": { title: "Local dictation in notes and Quick Capture", summary: "Format speech, correct clear restarts and keep the original for review." },
   "0.1.72": { title: "Upload privacy details" },
   "0.1.71": { title: "Safer attachments" },
   "0.1.70": { title: "Edit synced titles and read note details" },

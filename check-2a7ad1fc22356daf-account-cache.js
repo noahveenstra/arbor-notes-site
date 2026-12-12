@@ -1,6 +1,6 @@
-import { LEARNING_DATABASE } from "./check-0465f1cb0036707d-proofreading-learning.mjs";
-import { OWNER_CHECKPOINT_DATABASE } from "./check-0465f1cb0036707d-shared-note-owner-cache.mjs";
-import { SHARED_NOTE_OUTBOX_DATABASE } from "./check-0465f1cb0036707d-shared-note-outbox.mjs";
+import { LEARNING_DATABASE } from "./check-2a7ad1fc22356daf-proofreading-learning.mjs";
+import { OWNER_CHECKPOINT_DATABASE } from "./check-2a7ad1fc22356daf-shared-note-owner-cache.mjs";
+import { SHARED_NOTE_OUTBOX_DATABASE } from "./check-2a7ad1fc22356daf-shared-note-outbox.mjs";
 
 // Browser copies of note metadata, note bodies, and semantic vectors.
 // Sign-out and an Apple ID change delete these databases. There is no
@@ -148,7 +148,7 @@ export async function claimCapture(storage, locks, accountKey, newID, { recover 
       const stored = JSON.parse(storage.getItem(key));
       if (stored && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(stored.id) &&
           key === prefix + stored.id && typeof stored.text === "string" &&
-          stored.text.trim() && stored.text.length <= 2000 && typeof stored.folder === "string") {
+          stored.text.trim() && stored.text.length <= (stored.dictated === true ? 100000 : 2000) && typeof stored.folder === "string") {
         return { key, release, stored };
       }
     } catch (_) { /* Leave unreadable data in place. */ }

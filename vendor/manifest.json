@@ -465,6 +465,51 @@
       "path": "models/static-retrieval-mrl-en-v1@f60985c706f192d45d218078e49e5a8b6f15283a/prefix-128.q8",
       "bytes": 4028904,
       "sha384": "Cgm6r8zs3A/ILMYJsGN7iRy2uPA1fY8T8TGTXoK8slvg3TC9weaQGq80W3RcW7GQ"
+    },
+    {
+      "path": "models/whisper-tiny.en@79fb389fc764e7c395bd330e9531d9d32ada7049/LICENSE-apache.txt",
+      "bytes": 11358,
+      "sha384": "II9e1ieUDl5AxyiVq3/FflTua1Sr0kMJ25e6imG7rXg7SiAsA2VemsvEqVsLqM7/"
+    },
+    {
+      "path": "models/whisper-tiny.en@79fb389fc764e7c395bd330e9531d9d32ada7049/LICENSE-whisper.txt",
+      "bytes": 1063,
+      "sha384": "liIfKiVVffBjUYuMdN3sAQEBotK7k0IfR3lo018+GwYJ/tpQz7UsaVJGFMkpR/xW"
+    },
+    {
+      "path": "models/whisper-tiny.en@79fb389fc764e7c395bd330e9531d9d32ada7049/config.json",
+      "bytes": 2202,
+      "sha384": "ZEWMzZJ9o8K/yxftW0c+bxjU2TmK4fPDDY7IAovtLrqS9TfFrTOnX35wlLyrFtSd"
+    },
+    {
+      "path": "models/whisper-tiny.en@79fb389fc764e7c395bd330e9531d9d32ada7049/generation_config.json",
+      "bytes": 1590,
+      "sha384": "aQFQ5Z6Fnr8Sy/nAdAiZQz5yYNz6ToRljxFUITWOA7cHJU8Tj1DgDrjjn/xjXJkW"
+    },
+    {
+      "path": "models/whisper-tiny.en@79fb389fc764e7c395bd330e9531d9d32ada7049/onnx/decoder_model_merged_quantized.onnx",
+      "bytes": 30727382,
+      "sha384": "wJlhTFnUlPEqh0mnCAzCTU7NFA+rsp1Lg6+AsT3XepFEI0cAggYeh/ZM6hGCKDK2"
+    },
+    {
+      "path": "models/whisper-tiny.en@79fb389fc764e7c395bd330e9531d9d32ada7049/onnx/encoder_model_quantized.onnx",
+      "bytes": 10124913,
+      "sha384": "goejOsCy9FYyF9yAcy5BhdmSHYsElOlwaYrRb0LfwwZqrkMZZMOoUDFElcodi6gh"
+    },
+    {
+      "path": "models/whisper-tiny.en@79fb389fc764e7c395bd330e9531d9d32ada7049/preprocessor_config.json",
+      "bytes": 339,
+      "sha384": "NcKvp3I824YpM5BtNsaZWsgNoxKmNH5nCXqEeJZFZaDbLshye1RSZNhxjXdOSYVW"
+    },
+    {
+      "path": "models/whisper-tiny.en@79fb389fc764e7c395bd330e9531d9d32ada7049/tokenizer.json",
+      "bytes": 2128494,
+      "sha384": "n2KI3z4Kw2tIAQCI2IIwVxK0UTEMek74YkqfqF0JH9pw762G1lttdRfzM11gyBgd"
+    },
+    {
+      "path": "models/whisper-tiny.en@79fb389fc764e7c395bd330e9531d9d32ada7049/tokenizer_config.json",
+      "bytes": 835,
+      "sha384": "Bhu8TGDQjvX+vP5OywsBThecDll2AaHd+C3Cu5JIH39TTQEUSWNmnBHo3y8ADcAE"
     }
   ],
   "fonts": {
@@ -494,5 +539,12 @@
     "license": "apache-2.0",
     "published": "2026-11-22",
     "note": "Published checkpoint is FP32 ONNX (434,210,042 bytes). This copy uses per-channel dynamic INT8 for MatMul and Gemm, and per-channel INT8 word embeddings with DequantizeLinear before Gather. Each ONNX external data file is served in two integrity-checked parts."
+  },
+  "dictationModel": {
+    "id": "Xenova/whisper-tiny.en",
+    "revision": "79fb389fc764e7c395bd330e9531d9d32ada7049",
+    "source": "openai/whisper-tiny.en",
+    "dtype": "q8",
+    "license": "Apache-2.0 and MIT; see model directory"
   }
 }

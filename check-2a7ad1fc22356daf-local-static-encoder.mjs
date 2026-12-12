@@ -1,4 +1,4 @@
-import { recallTokenizer } from "./check-0465f1cb0036707d-recall-tokenizer.mjs";
+import { recallTokenizer } from "./check-2a7ad1fc22356daf-recall-tokenizer.mjs";
 
 const dimensions = 128;
 const vocabularySize = 30522;

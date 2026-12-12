@@ -1,14 +1,14 @@
 // Opt-in, aggregate-only check of the shipping adapters. No URL-controlled
 // keys, queries, automatic writes or access to the ordinary search cache.
-import {createCloudKitAuthTransport, CloudKitEncryptedWebServices} from "./check-0465f1cb0036707d-cloudkit-encrypted-web-services.mjs";
+import {createCloudKitAuthTransport, CloudKitEncryptedWebServices} from "./check-2a7ad1fc22356daf-cloudkit-encrypted-web-services.mjs";
 import {cloudKitDocuments,encodeDocument,decodeDocument} from "./rich-document/writer.mjs";
-import {richSourceText} from "./check-0465f1cb0036707d-filing-text.mjs";
-import {intelligenceStore,intelligenceSync} from "./check-0465f1cb0036707d-intelligence-sync.mjs";
-import {portableProfiles,syncCorrections} from "./check-0465f1cb0036707d-portable-folders.mjs";
-import {localNoteTitle,titleSource} from "./check-0465f1cb0036707d-local-note-title.mjs";
-import {localSimilarities,releaseFirstPass} from "./check-0465f1cb0036707d-recall-first-pass.mjs";
-import {prepareSemanticIndex,completeSemanticIndex,resetSemanticIndex} from "./check-0465f1cb0036707d-semantic-search-index.js";
-import {embedTexts} from "./check-0465f1cb0036707d-semantic-search.js";
+import {richSourceText} from "./check-2a7ad1fc22356daf-filing-text.mjs";
+import {intelligenceStore,intelligenceSync} from "./check-2a7ad1fc22356daf-intelligence-sync.mjs";
+import {portableProfiles,syncCorrections} from "./check-2a7ad1fc22356daf-portable-folders.mjs";
+import {localNoteTitle,titleSource} from "./check-2a7ad1fc22356daf-local-note-title.mjs";
+import {localSimilarities,releaseFirstPass} from "./check-2a7ad1fc22356daf-recall-first-pass.mjs";
+import {prepareSemanticIndex,completeSemanticIndex,resetSemanticIndex} from "./check-2a7ad1fc22356daf-semantic-search-index.js";
+import {embedTexts} from "./check-2a7ad1fc22356daf-semantic-search.js";
 
 const web = {id:"68e405ac-e487-4f65-aeb8-35021e3365ad",text:"Arbor portability check from Web. Glasshouse seedlings need blue irrigation lines."};
 const phone = {id:"50ac7d29-e6a7-46e3-984d-640b46006ba1",text:"Arbor portability check from iPhone. Cedar planters need copper drip valves."};

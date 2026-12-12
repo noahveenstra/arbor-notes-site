@@ -1,5 +1,5 @@
-import { canonicalID, isUUID, sha256 } from "./check-0465f1cb0036707d-intelligence-wire.mjs";
-import { folderProfiles } from "./check-0465f1cb0036707d-filing-profiles.mjs";
+import { canonicalID, isUUID, sha256 } from "./check-2a7ad1fc22356daf-intelligence-wire.mjs";
+import { folderProfiles } from "./check-2a7ad1fc22356daf-filing-profiles.mjs";
 
 const correctionsName = "corrections-v1";
 const strings = (list,n) => Array.isArray(list) && list.length<=n &&

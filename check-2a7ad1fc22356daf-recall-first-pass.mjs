@@ -1,6 +1,6 @@
-import { sourcePassages } from "./check-0465f1cb0036707d-note-intelligence.mjs";
-import { recallQueryCues } from "./check-0465f1cb0036707d-recall-ranking.mjs";
-import { requestedValueEvidence } from "./check-0465f1cb0036707d-recall-source-support.mjs";
+import { sourcePassages } from "./check-2a7ad1fc22356daf-note-intelligence.mjs";
+import { recallQueryCues } from "./check-2a7ad1fc22356daf-recall-ranking.mjs";
+import { requestedValueEvidence } from "./check-2a7ad1fc22356daf-recall-source-support.mjs";
 
 const stop = new Set(
   "about after again also and are around been before being both but can could did does entry entries find for from had has have how into its just like mention mentions might more much note notes one our out over really remember should some something than that the their them then there these they think this those through until use want was were what when where whether which while who why will with would write wrote you your".split(
@@ -92,7 +92,7 @@ export function releaseFirstPass() {
 
 export function prepareFirstPass() {
   if (!quickWorker) {
-    quickWorker=new Worker(new URL("./check-0465f1cb0036707d-recall-first-pass-worker.mjs",import.meta.url),{type:"module"});
+    quickWorker=new Worker(new URL("./check-2a7ad1fc22356daf-recall-first-pass-worker.mjs",import.meta.url),{type:"module"});
     quickWorker.onmessage=({data})=>{
       const task=requests.get(data.id);
       if(!task) return;

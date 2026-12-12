@@ -14,7 +14,7 @@ export function releaseRecallWorker() {
 }
 export function recallWorkerRequest(message) {
   if (!worker) {
-    worker = new Worker(new URL("./check-0465f1cb0036707d-recall-views-worker.mjs", import.meta.url), { type: "module" });
+    worker = new Worker(new URL("./check-2a7ad1fc22356daf-recall-views-worker.mjs", import.meta.url), { type: "module" });
     worker.onmessage = ({ data }) => {
       const task = pending.get(data.id);
       if (!task) return;

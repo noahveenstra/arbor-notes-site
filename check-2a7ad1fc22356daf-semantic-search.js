@@ -1,5 +1,5 @@
 import { env, pipeline } from "./vendor/transformers/transformers.min.js";
-import { CHUNKER_VERSION, EMBEDDING_DIMENSION, LOCAL_MODEL_ID, MODEL_ID, MODEL_REVISION, QUERY_PREFIX, getCacheStats } from "./check-0465f1cb0036707d-semantic-search-index.js?v=arb-158-hybrid-ranking";
+import { CHUNKER_VERSION, EMBEDDING_DIMENSION, LOCAL_MODEL_ID, MODEL_ID, MODEL_REVISION, QUERY_PREFIX, getCacheStats } from "./check-2a7ad1fc22356daf-semantic-search-index.js?v=arb-158-hybrid-ranking";
 
 const runtimeByDevice = new Map();
 const extractorPromises = new Map();

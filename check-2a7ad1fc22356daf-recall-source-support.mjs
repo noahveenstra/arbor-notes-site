@@ -3,7 +3,7 @@ import {
   parseRecallCalendar,
   scoreSourceCalendar,
   sourceCalendar,
-} from "./check-0465f1cb0036707d-recall-calendar.mjs";
+} from "./check-2a7ad1fc22356daf-recall-calendar.mjs";
 
 // Compute query-specific token alignment against the account's authored texts.
 // Vectors and document frequencies are disposable and never leave the worker.

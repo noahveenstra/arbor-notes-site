@@ -1,6 +1,6 @@
-import { filingMarkdownSource, filingTitle } from "./check-0465f1cb0036707d-filing-eligibility.mjs";
-import { organizationFeatures } from "./check-0465f1cb0036707d-organization-features.mjs";
-import { markdownFilingText, markdownSourceBlocks } from "./check-0465f1cb0036707d-filing-text.mjs";
+import { filingMarkdownSource, filingTitle } from "./check-2a7ad1fc22356daf-filing-eligibility.mjs";
+import { organizationFeatures } from "./check-2a7ad1fc22356daf-organization-features.mjs";
+import { markdownFilingText, markdownSourceBlocks } from "./check-2a7ad1fc22356daf-filing-text.mjs";
 
 export const PROJECTION_VERSION = "authored-sections-v2.2";
 const sentences = typeof Intl.Segmenter === "function" && new Intl.Segmenter("en", {granularity:"sentence"});

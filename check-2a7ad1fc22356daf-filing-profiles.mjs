@@ -1,6 +1,6 @@
-import {canonicalID} from "./check-0465f1cb0036707d-intelligence-wire.mjs";
-import { matchExistingFolder, subjectTerms } from "./check-0465f1cb0036707d-folder-matcher.mjs";
-import { topical } from "./check-0465f1cb0036707d-organization-features.mjs";
+import {canonicalID} from "./check-2a7ad1fc22356daf-intelligence-wire.mjs";
+import { matchExistingFolder, subjectTerms } from "./check-2a7ad1fc22356daf-folder-matcher.mjs";
+import { topical } from "./check-2a7ad1fc22356daf-organization-features.mjs";
 
 const genericFolderWords = new Set(["admin", "archive", "archives", "document", "documents", "file", "files", "folder", "general", "home", "idea", "ideas", "important", "inbox", "life", "misc", "miscellaneous", "note", "notes", "other", "personal", "project", "projects", "task", "tasks", "todo", "unfiled", "work"]);
 const genericDocumentStructureTerms = new Set(["appendix", "chapter", "content", "contents", "document", "draft", "heading", "introduction", "outline", "overview", "page", "paragraph", "part", "preface", "section", "summary", "table", "text", "title"]);

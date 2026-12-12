@@ -422,6 +422,7 @@
   if (window.ArborShortcuts) state.shortcutBindings = window.ArborShortcuts.resolveShortcutBindings(state.shortcutOperations);
   let captureResizeAnimation = null;
   let captureDraft = null;
+  let dictation;
   let captureCommand = null;
   let captureWriting;
   const desktopWorkspace = window.matchMedia("(min-width: 900px)");
@@ -513,7 +514,7 @@
     if (!accountCacheModulePromise) {
       const script = document.querySelector("script[src*='app.js']");
       const base = script && script.src ? script.src : window.location.href;
-      accountCacheModulePromise = import(new URL("./account-cache.js?v=arb-504-capture", base).href);
+      accountCacheModulePromise = import(new URL("./account-cache.js?v=dictation", base).href);
     }
     return accountCacheModulePromise;
   }
@@ -725,6 +726,7 @@
   }
 
   async function releaseAccountCacheConnections() {
+    dictation?.discardDictation();
     await detachUndoHistory();
     stopSemanticWorker();
     // The vector cache is opened on the page itself, not only in the worker.
@@ -870,6 +872,7 @@
   }
 
   function resetSignedOutAccount() {
+    dictation?.discardDictation();
     cancelAppleDeparture();
     appleHandoff?.clearAttempt();
     resumePosition = reconnectPosition = lastEditorPosition = null;
@@ -8373,6 +8376,19 @@
           draft.id = stored.id;
           draft.folder = stored.folder;
           draft.rich = stored.rich === true;
+          draft.dictated = stored.dictated === true;
+          if (draft.dictated && Array.isArray(stored.voiceMarkers)) {
+            draft.voiceMarkers = stored.voiceMarkers.filter(item => Number.isSafeInteger(item?.offset) && typeof item.prefix === "string");
+            draft.markedText = stored.text;
+          }
+          if (draft.dictated) {
+            $("capture-input").maxLength = 100000;
+            if (draft.voiceMarkers?.length) {
+              try { dictation ||= await import("./dictation.mjs"); }
+              catch { /* Keep the editable draft available. Retry loading the formatter on submission. */ }
+              if (draft !== captureDraft || browserLibraryOwner() !== draft.owner) return;
+            }
+          }
           draft.submitted = stored.submitted === true;
           draft.needsFreshID = stored.needsFreshID === true;
           // A create attempted before body-first capture must retry the same bytes.
@@ -8654,14 +8670,22 @@
     menu.querySelector("button")?.focus({ preventScroll: true });
   }
 
+  function refreshVoiceMarkers(draft) {
+    if (!dictation || !draft.voiceMarkers?.length) return;
+    const value = $("capture-input").value;
+    draft.voiceMarkers = dictation.moveMarkers(draft.voiceMarkers, draft.markedText, value);
+    draft.markedText = value;
+  }
+
   function persistCapture(draft) {
+    refreshVoiceMarkers(draft);
     if (!draft.claim) return false;
     if (browserLibraryOwner() !== draft.owner) { clearCapture(); return false; }
     const text = $("capture-input").value;
     try {
       if (text.trim()) {
-        const { id, folder, rich, bodyFirst, attempted, submitted, retryOnReconnect, needsFreshID } = draft;
-        localStorage.setItem(draft.claim.key, JSON.stringify({ id, folder, rich, bodyFirst, text, attempted, submitted, retryOnReconnect, needsFreshID }));
+        const { id, folder, rich, bodyFirst, dictated, attempted, submitted, retryOnReconnect, needsFreshID } = draft;
+        localStorage.setItem(draft.claim.key, JSON.stringify({ id, folder, rich, bodyFirst, dictated, voiceMarkers: draft.voiceMarkers, text, attempted, submitted, retryOnReconnect, needsFreshID }));
       } else localStorage.removeItem(draft.claim.key);
       draft.persistedText = text;
       return true;
@@ -8680,6 +8704,7 @@
     input.style.height = "auto";
     input.style.height = input.scrollHeight + "px";
     $("capture-submit").disabled = !input.value.trim() || input.readOnly;
+    $("capture-dictate").disabled = input.readOnly;
     const nextHeight = dialog.offsetHeight;
     if (!previousHeight || nextHeight === previousHeight ||
         typeof dialog.animate !== "function" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -8698,6 +8723,7 @@
 
   function clearCapture() {
     captureWriting?.stop();
+    dictation?.forget("capture");
     dismissCaptureCommand();
     if (captureDraft?.claim) {
       try { localStorage.removeItem(captureDraft.claim.key); } catch (_) {}
@@ -8705,6 +8731,7 @@
     }
     if ($("capture-dialog").open) closeCapture();
     captureDraft = null;
+    $("capture-input").maxLength = 2000;
     $("capture-input").value = "";
     $("capture-input").readOnly = false;
     $("capture-folder-trigger").disabled = false;
@@ -8832,6 +8859,7 @@
     persistCapture(draft);
     if (draft !== captureDraft) return;
     input.readOnly = true;
+    $("capture-dictate").disabled = true;
     $("capture-submit").disabled = true;
     $("capture-folder-trigger").disabled = true;
     closeCaptureFolderMenu();
@@ -8869,6 +8897,7 @@
         draft.busy = false;
         input.readOnly = false;
         $("capture-submit").disabled = !input.value.trim();
+        $("capture-dictate").disabled = false;
         $("capture-folder-trigger").disabled = false;
         captureWriting?.schedule();
       }
@@ -8894,7 +8923,12 @@
     const store = await openPrivateRichNotes();
     if (!current()) return false;
     const id = draft.id.toLowerCase();
-    const blocks = text.split("\n").map((line, index) => ({
+    if (draft.voiceMarkers?.length) {
+      dictation ||= await import("./dictation.mjs");
+      if (!current()) return false;
+      refreshVoiceMarkers(draft);
+    }
+    const blocks = draft.voiceMarkers?.length ? dictation.dictationBlocks(text, draft.voiceMarkers) : text.split("\n").map((line, index) => ({
       ...(draft.bodyFirst || index ? { type: "paragraph" } : { type: "heading", level: 1 }),
       runs: line ? [{ text: line }] : []
     }));
@@ -10758,6 +10792,7 @@
     const container = $("rich-editor"); container.replaceChildren();
     const body = createNoteBody();
     const handle = activeRichNote;
+    $("editor-dictate").hidden = Boolean(sharedPage || state.showingArchive || handle && !handle.attachmentPrivate());
     const owner = browserLibraryOwner();
     const current = () => richLibrary?.current() && activeRichNote === handle && handle.attachmentPrivate() && browserLibraryOwner() === owner;
     let attachments;
@@ -10964,6 +10999,8 @@
         scheduleCascadeProofreading(body, 1000);
       },
       destroy: function () {
+        dictation?.forget("editor");
+        $("editor-dictate").hidden = true;
         attachments?.close();
         if (richAttachments === attachments) richAttachments = null;
         markdownTyping.destroy();
@@ -21408,6 +21445,7 @@
   }
 
   function handleShortcut(event) {
+    if ($("dictation-dialog").open) return;
     if (!$("welcome-screen").hidden) return;
     if (event.defaultPrevented || (event.key === "Enter" && event.target?.closest?.(".note-tab-close"))) return;
     if ($("folder-create-dialog").open || $("shared-note-dialog").open) return;
@@ -22286,6 +22324,7 @@
     const discardDraftButton = $("draft-discard");
     if (discardDraftButton) discardDraftButton.addEventListener("click", discardRecoveredDraft);
     window.addEventListener("beforeunload", function (event) {
+      if ($("dictation-dialog").open) { event.preventDefault(); event.returnValue = ""; return; }
       if (setupSample) return;
       if (richInputProblem && richLibrary?.current()) { event.preventDefault(); event.returnValue = ""; return; }
       const durable = persistCurrentDraft();
@@ -22389,6 +22428,119 @@
           proofreadingLearningBlocks(item, item.word, ignoredCorrectionKey(source, item));
       }
     });
+    let dictationCaret;
+    $("editor-dictate").addEventListener("pointerdown", () => {
+      const selection = getSelection();
+      dictationCaret = selection?.rangeCount && $("note-body")?.contains(selection.focusNode)
+        ? selection.getRangeAt(0).cloneRange() : null;
+    });
+    $("editor-dictate").addEventListener("click", event => {
+      const body = $("note-body");
+      if (!body?.isContentEditable || sharedPage || state.showingArchive) return;
+      const selection = getSelection();
+      const range = event.detail && dictationCaret ? dictationCaret :
+        selection?.rangeCount && body.contains(selection.focusNode) ? selection.getRangeAt(0).cloneRange() : null;
+      dictationCaret = null;
+      const editor = state.editor, name = historyNoteId(), session = state.accountSession;
+      const rich = activeRichNote;
+      const snapshot = () => rich ? JSON.stringify(readRichDocument()) : editor.getMarkdown();
+      const before = snapshot();
+      let expected = before;
+      const position = range ? {
+        path: editorNodePath(body, range.endContainer), offset: range.endOffset
+      } : null;
+      beginDictation({
+        kind: "editor",
+        button: "Insert into note",
+        context: () => dictation.caretContext(body, range),
+        validate: () => session === state.accountSession && name === historyNoteId() && editor === state.editor &&
+          body.isConnected && body.isContentEditable && !sharedPage && !state.showingArchive &&
+          (!rich || (rich === activeRichNote && rich.attachmentPrivate() && editor.canPaintRich())) &&
+          snapshot() === expected ? "" : "This note changed. Copy your transcript before closing.",
+        insert(value, formatted) {
+          let caret = range;
+          if (expected !== before) {
+            if (rich) editor.replaceRichDocument(JSON.parse(before));
+            else editor.replaceMarkdown(before);
+            const point = position && resolveEditorNodePath(body, position.path);
+            caret = null;
+            if (point && position.offset <= (point.nodeType === 3 ? point.length : point.childNodes.length)) {
+              caret = document.createRange();
+              caret.setStart(point, position.offset);
+              caret.collapse(true);
+            }
+          }
+          if (value) dictation.insertDictation(body, caret, value, formatted);
+          else body.focus();
+          scheduleSave(true, { label: "Dictate", groupKey: null });
+          expected = snapshot();
+          scheduleProofreading(body, 450);
+        }
+      });
+    });
+    $("capture-dictate").addEventListener("click", () => {
+      const draft = captureDraft, input = $("capture-input");
+      if (!draft || draft.busy || input.readOnly) return;
+      dismissCaptureCommand();
+      closeCaptureFolderMenu();
+      const before = input.value, at = input.selectionEnd;
+      const left = before.slice(0, at), right = before.slice(at);
+      const oldMarkers = draft.voiceMarkers || [];
+      let expected = before;
+      beginDictation({
+        kind: "capture",
+        button: "Add to capture",
+        context: () => ({
+          inline: /\w\s*$/u.test(left) ? "continuation" : null, following: !!right.trim(),
+          contextBefore: left.slice(-180), contextAfter: right.slice(0, 180)
+        }),
+        validate: value => {
+          if (draft !== captureDraft || input.value !== expected || draft.busy || !$("capture-dialog").open ||
+              draft.owner && draft.owner !== browserLibraryOwner()) return "The capture changed. Copy your transcript before closing.";
+          return value && before.length + value.length + 2 > 100000 ? "This is too long for Quick Capture. Copy the transcript into a note." : "";
+        },
+        insert(value, formatted) {
+          const markers = formatted ? dictation.markersFor(value) : [];
+          const prefix = !value || !left || left.endsWith("\n") ? "" : markers[0]?.offset === 0 ? "\n" :
+            /\S$/.test(left) && !/^[.,;:?!]/.test(value) ? " " : "";
+          const suffix = !value || !right || right.startsWith("\n") ? "" : markers.length ? "\n" :
+            /^\S/.test(right) && !/^[.,;:?!]/.test(right) ? " " : "";
+          const added = prefix + value + suffix;
+          input.maxLength = 100000;
+          draft.dictated = true;
+          input.setRangeText(added, at, expected.length - right.length, "end");
+          expected = input.value;
+          draft.voiceMarkers = dictation.moveMarkers(oldMarkers, before, expected)
+            .concat(markers.map(m => ({ ...m, offset: m.offset + at + prefix.length })));
+          draft.markedText = expected;
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          input.focus();
+        }
+      });
+    });
+    async function beginDictation(destination) {
+      hideShortcutTooltip();
+      try {
+        dictation ||= await import("./dictation.mjs");
+        if (destination.validate("")) return;
+        destination.format = {
+          ...destination.context(),
+          terms: dictionaryTerms(),
+          grammar: state.preferences.checkGrammarSuggestions !== false
+        };
+        destination.compare = async (sentence, previous) => {
+          const model = await loadFirstPass();
+          if (destination.validate("")) return [];
+          return model.localSimilarities(sentence, previous);
+        };
+        destination.proofreader = ensureWritingContextWorker;
+        dictation.startDictation(destination);
+      } catch {
+        const message = "Dictation couldn’t load. Reconnect and try again.";
+        if ($("capture-dialog").open) $("capture-status").textContent = message;
+        else showToast(message, true);
+      }
+    }
     $("capture-form").addEventListener("submit", function (event) {
       event.preventDefault();
       if (captureCommand?.matches.length && captureCommand.end > captureCommand.start + 1) {
@@ -22443,6 +22595,7 @@
       clearCaptureConflictNotice();
       resizeCaptureInput();
       updateCaptureCommand(event);
+      if (captureDraft) refreshVoiceMarkers(captureDraft);
       if (!captureDraft) return;
       captureWriting?.schedule(event);
       // Erasing a submitted capture ends that attempt, even if this dialog
@@ -23179,7 +23332,7 @@
   });
   async function prepareForShellUpdate() {
     const capture = $("capture-dialog");
-    if (hasUnsavedCapture()) return { ok: false, reason: "capture" };
+    if (hasUnsavedCapture() || $("dictation-dialog").open) return { ok: false, reason: "capture" };
     if (state.demo && state.dirty) return { ok: false, reason: "sample" };
     if (activeRichNote && richInputProblem && !persistRichInput()) return { ok: false, reason: "save" };
 

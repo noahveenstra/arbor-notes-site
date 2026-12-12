@@ -41,6 +41,7 @@
   <link rel="stylesheet" href="./arbor-reflection.css">
   <link rel="stylesheet" href="./arbor-explorer.css">
   <link rel="stylesheet" href="./desktop-workspace.css?v=arb-512">
+  <link rel="stylesheet" href="./dictation.css?v=dictation">
   <script src="./cloudkit-config.js?v=arb-215-popup-20261128-b" data-required-global="ARBOR_CLOUDKIT_CONFIG"></script>
   <script type="module" src="./shortcuts.js?v=arb-509" data-required-global="ArborShortcuts"></script>
   <script src="./markdown.js?v=arb-264-list-spacing" data-required-global="ArborMarkdown" defer></script>
@@ -62,7 +63,7 @@
   <script src="./auto-filing-preference.js" data-required-global="ArborAutoFilingPreference" defer></script>
   <script src="./home-greeting.js?v=rail-polish-066" data-required-global="ArborHomeGreeting" defer></script>
   <script src="./capture-writing.js?v=arb-512" defer></script>
-  <script src="./app-bootstrap.js?v=arb-512" defer></script>
+  <script src="./app-bootstrap.js?v=dictation" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -387,6 +388,7 @@
           <div class="editor-date" id="modified-at" tabindex="0" aria-label="Note dates" title="Hover to show creation date"></div>
           <input id="note-attachment-picker" type="file" multiple hidden>
           <div class="note-header-actions" role="group" aria-label="Note controls">
+            <button class="note-actions-button dictate-button" id="editor-dictate" type="button" aria-label="Dictate into note" aria-haspopup="dialog" data-shortcut-tooltip hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8.5" y="2" width="7" height="13" rx="3.5"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4m-3 0h6"/></svg></button>
             <button class="note-actions-button" id="note-attach-button" type="button" aria-label="Attach files" data-shortcut-tooltip hidden>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m20.5 11.5-8.7 8.7a6 6 0 0 1-8.5-8.5l9.1-9.1a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8L14.5 6"/></svg>
             </button>
@@ -407,6 +409,7 @@
             <div id="shared-attachment-files" role="group" aria-label="Shared attachments" hidden></div>
             <div class="note-attachment-drop-feedback" id="note-attachment-drop-feedback" role="status" aria-live="polite" hidden>Drop files to attach</div>
             <div id="rich-editor" class="rich-editor"></div>
+            <div id="editor-dictation-history" class="dictation-history" hidden></div>
             <div class="filing-actions" id="editor-filing-result" aria-live="polite" hidden></div>
             <div id="shared-note-cursors" class="shared-note-cursors" aria-hidden="true"></div>
             <div id="shared-page-feedback" hidden>
@@ -693,6 +696,36 @@
     </form>
   </dialog>
 
+  <dialog id="dictation-dialog" aria-labelledby="dictation-status" aria-describedby="dictation-privacy">
+    <div class="dictation-header">
+      <h2 id="dictation-status" role="status">Dictation</h2>
+      <span id="dictation-elapsed"></span>
+    </div>
+    <div id="dictation-level" aria-hidden="true" hidden></div>
+    <div class="dictation-options" id="dictation-options">
+      <select id="dictation-style" aria-label="Dictation style">
+        <option value="auto">Automatic</option>
+        <option value="note">Note</option>
+        <option value="message">Message</option>
+        <option value="email">Email</option>
+        <option value="concise">Concise</option>
+        <option value="verbatim">Verbatim</option>
+      </select>
+      <label><input type="checkbox" id="dictation-confirm">Review first</label>
+    </div>
+    <div id="dictation-review" hidden>
+      <textarea id="dictation-text" rows="6" aria-label="Dictated text" autocomplete="off" spellcheck="false"></textarea>
+      <div class="dictation-options"><label><input type="checkbox" id="dictation-original">Original transcript</label><button type="button" id="dictation-grammar">Check grammar</button></div>
+      <div id="dictation-fixes" aria-live="polite"></div>
+    </div>
+    <p id="dictation-privacy">English · Up to 10 minutes. Audio stays in this browser. The first use downloads a 43 MB speech model from Arbor.</p>
+    <div class="dictation-footer">
+      <a id="dictation-audio" hidden>Save audio</a>
+      <button id="dictation-cancel" type="button">Cancel</button>
+      <button id="dictation-action" type="button" hidden>Stop</button>
+    </div>
+  </dialog>
+
   <dialog class="quick-dialog capture-dialog" id="capture-dialog" aria-label="Capture a thought">
     <form class="quick-dialog-bar" id="capture-form">
       <label class="capture-field" for="capture-input">
@@ -709,12 +742,14 @@
           <span id="capture-folder-label">All Notes</span>
         </button>
         <button type="button" id="capture-review" aria-expanded="false" aria-controls="capture-corrections" hidden></button>
+        <button class="dictate-button" id="capture-dictate" type="button" aria-label="Dictate a thought" aria-haspopup="dialog" title="Dictate a thought"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8.5" y="2" width="7" height="13" rx="3.5"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4m-3 0h6"/></svg></button>
         <button class="capture-submit" id="capture-submit" type="submit" aria-keyshortcuts="Enter" disabled>
           <span>Create Note</span>
           <kbd aria-hidden="true">↵</kbd>
         </button>
       </div>
       <div id="capture-corrections" role="group" aria-label="Writing suggestions" hidden></div>
+      <div id="capture-dictation-history" class="dictation-history" hidden></div>
       <p id="capture-status" role="status"></p>
       <div class="capture-folder-menu" id="capture-suggestions" role="listbox" aria-label="Matching folders" hidden></div>
       <div class="capture-folder-menu" id="capture-folder-menu" role="menu" aria-label="Choose a folder" hidden></div>

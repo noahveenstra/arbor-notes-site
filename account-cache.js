@@ -148,7 +148,7 @@ export async function claimCapture(storage, locks, accountKey, newID, { recover 
       const stored = JSON.parse(storage.getItem(key));
       if (stored && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(stored.id) &&
           key === prefix + stored.id && typeof stored.text === "string" &&
-          stored.text.trim() && stored.text.length <= 2000 && typeof stored.folder === "string") {
+          stored.text.trim() && stored.text.length <= (stored.dictated === true ? 100000 : 2000) && typeof stored.folder === "string") {
         return { key, release, stored };
       }
     } catch (_) { /* Leave unreadable data in place. */ }

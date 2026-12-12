@@ -1,6 +1,6 @@
-import { isCalendarWord, parseRecallCalendar } from "./check-0465f1cb0036707d-recall-calendar.mjs";
-import { recallAttributedEpisode } from "./check-0465f1cb0036707d-recall-episode.mjs";
-import { localSourceSupport, requestedValueEvidence } from "./check-0465f1cb0036707d-recall-source-support.mjs";
+import { isCalendarWord, parseRecallCalendar } from "./check-2a7ad1fc22356daf-recall-calendar.mjs";
+import { recallAttributedEpisode } from "./check-2a7ad1fc22356daf-recall-episode.mjs";
+import { localSourceSupport, requestedValueEvidence } from "./check-2a7ad1fc22356daf-recall-source-support.mjs";
 // A corpus contains only currently readable, indexed source passages. Features
 // describe source text, its local neighborhood, and its evidence for a clue.
 const names = ["mrl1024", "e5"];

@@ -33,7 +33,7 @@
   <link rel="preload" href="./vendor/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./fonts.css?v=arb-271-averia">
   <link rel="stylesheet" href="./styles.css?v=full-setup">
-  <link rel="stylesheet" href="./ui.css?v=note-gutter">
+  <link rel="stylesheet" href="./ui.css?v=phone-files">
   <link rel="stylesheet" href="./arbor-view.css">
   <link rel="stylesheet" href="./settings.css?v=arb-505">
   <link rel="stylesheet" href="./pwa.css?v=reliable-update-banner">
@@ -63,7 +63,7 @@
   <script src="./auto-filing-preference.js" data-required-global="ArborAutoFilingPreference" defer></script>
   <script src="./home-greeting.js?v=rail-polish-066" data-required-global="ArborHomeGreeting" defer></script>
   <script src="./capture-writing.js?v=arb-512" defer></script>
-  <script src="./app-bootstrap.js?v=rich-only" defer></script>
+  <script src="./app-bootstrap.js?v=phone-files" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -406,6 +406,7 @@
               <button type="button" id="draft-discard">Discard</button>
             </div>
             <textarea class="note-title" id="note-title" rows="1" maxlength="180" aria-label="Note title" placeholder="Untitled"></textarea>
+            <div id="phone-files" role="group" aria-label="Phone attachments" hidden></div>
             <div id="shared-attachment-files" role="group" aria-label="Shared attachments" hidden></div>
             <div class="note-attachment-drop-feedback" id="note-attachment-drop-feedback" role="status" aria-live="polite" hidden>Drop files to attach</div>
             <div id="rich-editor" class="rich-editor"></div>
@@ -478,6 +479,7 @@
             </section>
             <section class="about-note-data-section" aria-labelledby="about-attachments-heading">
               <h3 id="about-attachments-heading">Attachments</h3>
+              <div id="about-phone-files" hidden></div>
               <div id="about-attachments"></div>
             </section>
             <section class="about-note-data-section" aria-labelledby="about-location-heading">

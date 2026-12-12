@@ -2043,3 +2043,7 @@ html[data-theme="light"] .sidebar-brand img { filter: none; }
     min-height: calc(var(--hit-touch) / var(--app-scale));
   }
 }
+
+#phone-files:not([hidden]) { width: min(100%, var(--note-body-width)); margin: 0 auto 1rem; }
+#phone-files audio { width: min(24rem, 100%); }
+#about-phone-files button { color: var(--label); background: var(--surface-control); border: 0; padding: .5rem; border-radius: .5rem; cursor: pointer; }

@@ -30,7 +30,7 @@ export async function previewType(blob) {
   if (header.startsWith("OggS") && (header.includes("OpusHead") || header.includes("vorbis"))) return "audio/ogg";
   if (header.startsWith("ID3") || bytes[0] === 255 && (bytes[1] & 0xe6) === 0xe2) return "audio/mpeg";
   if (header.slice(4, 8) === "ftyp") {
-    if (header.slice(8, 12) === "M4A ") return "audio/mp4";
+    if (header.slice(8, 12) === "M4A " || blob.type === "audio/mp4" || blob.type === "audio/x-m4a") return "audio/mp4";
     if (/^(isom|iso[2-9]|mp4[12]|avc1|M4V )$/u.test(header.slice(8, 12))) return "video/mp4";
     if (header.slice(8, 12) === "qt  ") return "video/quicktime";
   }

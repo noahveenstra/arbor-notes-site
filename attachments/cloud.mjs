@@ -49,8 +49,12 @@ export function privateOriginals(client, account, note, current, fetchOriginal =
     }
     return { data, asset };
   }
-  async function read(id, signal) {
-    return readVerifiedOriginal(await lookup(id), signal, check, fetchOriginal);
+  async function read(id, signal, expected) {
+    const original = await lookup(id);
+    if (expected && ["note","id","size","name","type","digest"].some(k => expected[k] !== original.data[k])) {
+      throw Error("The attachment changed.");
+    }
+    return readVerifiedOriginal(original, signal, check, fetchOriginal);
   }
   async function save(id, file, type, signal) {
     const name = nameFor(id);
@@ -165,4 +169,32 @@ export async function uploadOriginal(client, zoneID, name, file, check) {
   const asset = attachmentAssetValue(await client.uploadAssetData(cloudKitAssetURL(token.url).href, file), file.size);
   check();
   return asset;
+}
+
+// Phone files live beside the note, not in its editable text. Never enumerate
+// unrelated originals or infer a relationship from filenames or titles.
+export async function phoneInventory(client, account, note, current) {
+  if (!current() || !account || !uuid.test(note)) return [];
+  const name = "phone-files-" + note;
+  let row;
+  try { row = await client.lookupRecord(name, ["payloadJSON"], attachmentZone); }
+  catch (error) {
+    if (["NOT_FOUND", "RECORD_NOT_FOUND", "UNKNOWN_ITEM", "ZONE_NOT_FOUND"].includes(error.code)) return [];
+    throw error;
+  }
+  const owner = row?.zoneID?.ownerRecordName || row?.zoneID?.ownerName;
+  if (!current() || row?.recordName !== name || row.recordType !== "ArborMetadataState" ||
+      !row.recordChangeTag || row.parent || row.share || row.shareInfo ||
+      (row.zoneID && row.zoneID.zoneName !== attachmentZone.zoneName) ||
+      (owner && owner !== "_defaultOwner" && owner !== account)) throw Error("Invalid private inventory.");
+  const payload = JSON.parse(row.fields?.payloadJSON?.value || "null");
+  const ids = new Set();
+  if (payload?.version !== 1 || payload.note !== note || !Array.isArray(payload.files)) throw Error("Invalid attachment list.");
+  for (const f of payload.files) {
+    if (f?.version !== 1 || f.note !== note || !uuid.test(f.id) || ids.has(f.id) ||
+        typeof f.name !== "string" || !f.name || typeof f.type !== "string" ||
+        !Number.isSafeInteger(f.size) || f.size < 0 || !/^[a-f0-9]{64}$/.test(f.digest)) throw Error("Invalid original.");
+    ids.add(f.id);
+  }
+  return payload.files;
 }

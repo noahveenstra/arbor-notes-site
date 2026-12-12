@@ -24,7 +24,7 @@
   const lexicalIndex = createLexicalIndex();
   let firstPassModule, firstPassWarmScope;
   const launchLibrary = window.ArborLaunchLibrary;
-  let attachmentModule, richAttachments;
+  let attachmentModule, richAttachments, phoneAttachmentsView;
   let richLibrary, richReady, richOwner, activeRichNote, readRichDocument, richInputProblem;
   let syncLead = null;
   void installRequestTrace();
@@ -6076,11 +6076,13 @@
   function renderAboutAttachments(note) {
     const host = $("about-attachments");
     if (sharedPage && sharedNoteDialog?.renderAttachmentIndex(host)) return;
+    void phoneAttachmentsView?.refresh();
     if (note.rich && richAttachments?.renderIndex(host)) return;
     const attachments = note.rich ? Array.from($("note-body")?.querySelectorAll("[data-attachment-id]") || [],
       node => ({ name: node.textContent })) : attachmentMetadata(note.record);
     host.replaceChildren();
     if (!attachments?.length) {
+      if (!$("about-phone-files").hidden) return;
       const empty = document.createElement("div");
       empty.className = "about-note-empty";
       empty.textContent = attachments ? "No Attachments" : "Attachments unavailable";
@@ -10944,7 +10946,20 @@
     $("editor-dictate").hidden = Boolean(sharedPage || state.showingArchive || handle && !handle.attachmentPrivate());
     const owner = browserLibraryOwner();
     const current = () => richLibrary?.current() && activeRichNote === handle && handle.attachmentPrivate() && browserLibraryOwner() === owner;
-    let attachments;
+    let attachments, phoneFiles;
+    const phoneName = historyNoteId(), phoneSession = state.accountSession;
+    const phoneID = handle?.id || String(libraryNote(phoneName)?.uuid || "").toLowerCase();
+    const phoneCurrent = () => body.isConnected && !sharedPage && !state.demo && !state.showingArchive &&
+      phoneSession === state.accountSession && !!owner && owner === browserLibraryOwner() &&
+      historyNoteId() === phoneName && isActiveArborNote(phoneName) &&
+      (handle ? current() : !activeRichNote && libraryNote(phoneName)?.record?.recordType === "ArborNote");
+    if (config.attachmentPreview && owner && !sharedPage && phoneID && !state.demo) {
+      void import("./attachments/phone.mjs").then(({phoneAttachments}) => {
+        if (!phoneCurrent()) return;
+        phoneFiles = phoneAttachmentsView = phoneAttachments({ note: phoneID, legacy: handle ? null : phoneName, current: phoneCurrent,
+          host: $("phone-files"), index: $("about-phone-files"), changed: renderAboutPanel });
+      }).catch(() => {});
+    }
     if (!state.demo && richDocument && handle?.attachmentPrivate() && attachmentModule && config.attachmentPreview === true) {
       attachments = richAttachments = attachmentModule.attachmentEditor({
         account: owner, note: handle.id, current, root: body,
@@ -11149,6 +11164,8 @@
       },
       destroy: function () {
         $("editor-dictate").hidden = true;
+        phoneFiles?.close();
+        if (phoneFiles === phoneAttachmentsView) phoneAttachmentsView = null;
         attachments?.close();
         if (richAttachments === attachments) richAttachments = null;
         markdownTyping.destroy();

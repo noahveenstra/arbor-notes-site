@@ -41,11 +41,11 @@ export async function openPrivateFlagshipMigrationReceipts() {
   return flagshipMigrationReceipts(client, accountID, current.isCurrent);
 }
 
-export async function openPrivateAttachmentOriginals(note, noteCurrent) {
+export async function openPrivateAttachmentOriginals(note, noteCurrent, inventory = null) {
   const bound = session;
   const current = () => bound === session && bound?.isCurrent() && noteCurrent();
   if (!current() || bound.config.attachmentPreview !== true) throw new Error("Private attachments are unavailable.");
-  const [{ privateOriginals }, { CloudKitEncryptedWebServices }, { containerIdentifier }] = await Promise.all([
+  const [{ privateOriginals, phoneInventory }, { CloudKitEncryptedWebServices }, { containerIdentifier }] = await Promise.all([
     import("./attachments/cloud.mjs"), import("./cloudkit-encrypted-web-services.mjs?v=arb-441-fixed-length-upload-20261204"), import("./cloudkit-share-reader.mjs")
   ]);
   const { transport, config, accountID } = bound;
@@ -61,15 +61,19 @@ export async function openPrivateAttachmentOriginals(note, noteCurrent) {
     fetchImpl: (input, init) => transport.fetchForSession(input, init, current)
   });
   // Read only the note identity. Its rich body may be a large asset itself.
-  const name = "rich-note-" + note, zone = { zoneName: "ArborRichDocuments-v1" };
-  const row = await client.lookupRecord(name, ["noteUUID", "schemaEpoch"], zone);
+  const files = inventory && await phoneInventory(client, accountID, note, current);
+  if (files && !files.length) return { files };
+  const legacy = inventory?.legacy;
+  const name = legacy || "rich-note-" + note, zone = { zoneName: legacy ? "ArborNotes" : "ArborRichDocuments-v1" };
+  const row = await client.lookupRecord(name, legacy ? ["noteUUID"] : ["noteUUID", "schemaEpoch"], zone);
   const owner = row?.zoneID?.ownerRecordName || row?.zoneID?.ownerName;
   if (!current() || row.recordName !== name || row.recordType !== "ArborNote" || !row.recordChangeTag ||
-      row.fields?.noteUUID?.value !== note || row.fields?.schemaEpoch?.value !== 2 || row.parent || row.share || row.shareInfo ||
+      (legacy ? String(row.fields?.noteUUID?.value).toLowerCase() !== note :
+        row.fields?.noteUUID?.value !== note || row.fields?.schemaEpoch?.value !== 2) || row.parent || row.share || row.shareInfo ||
       (row.zoneID && row.zoneID.zoneName !== zone.zoneName) || (owner && owner !== "_defaultOwner" && owner !== accountID)) {
     throw new Error("A saved private note is required for this attachment.");
   }
-  return privateOriginals(client, accountID, note, current);
+  return { ...privateOriginals(client, accountID, note, current), files };
 }
 
 // A version can outlive its open editor, including when the user removes an

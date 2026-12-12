@@ -1,6 +1,12 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.2.17";
+export const WEB_VERSION = "0.2.18";
 export const releaseNotes = [
+  {
+    version: "0.2.18", date: "2026-12-12",
+    New: [
+      "Open a private note to play recordings and download files uploaded by the updated iPhone app. Large originals load on request."
+    ],
+  },
   {
     version: "0.2.17", date: "2026-12-12",
     Improved: [

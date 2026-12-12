@@ -1,43 +1,35 @@
 import { hasSignal, meterLevel } from "./dictation-signal.mjs";
-import { formatDictation, grammarEdits, grammarLines, refineParagraphs } from "./dictation-format.mjs";
+import { refineParagraphs } from "./dictation-format.mjs";
 export { dictationBlocks, insertDictation, markersFor, moveMarkers, caretContext } from "./dictation-blocks.mjs";
 
 const $ = id => document.getElementById(id);
 const dialog = $("dictation-dialog");
 const status = $("dictation-status");
 const action = $("dictation-action");
-const review = $("dictation-review");
-const text = $("dictation-text");
-const original = $("dictation-original");
+const accuracy = $("dictation-accuracy");
 const audio = $("dictation-audio");
 const meter = $("dictation-level");
 const elapsed = $("dictation-elapsed");
 const maxSeconds = 600;
 const style = $("dictation-style");
-const confirm = $("dictation-confirm");
-const grammar = $("dictation-grammar");
-const fixes = $("dictation-fixes");
-const refine = $("dictation-refine");
-const detail = $("dictation-detail");
-let session, request = 0;
-try {
-  confirm.checked = localStorage.getItem("arbor.web.dictation.review") === "true";
-} catch { /* Private browsing can block preferences. */ }
-confirm.onchange = () => {
-  try { localStorage.setItem("arbor.web.dictation.review", String(confirm.checked)); } catch {}
+let session;
+accuracy.onchange = () => {
+  const run = session;
+  if (run?.recorder?.state !== "recording") return;
+  run.worker?.terminate();
+  run.detailed = accuracy.checked;
+  prepare(run);
 };
 
 function update(mode, message, button) {
   dialog.dataset.mode = mode;
   status.textContent = message;
-  review.hidden = mode !== "review";
-  $("dictation-options").hidden = !["recording", "review"].includes(mode);
-  $("dictation-privacy").hidden = mode === "review";
+  $("dictation-options").hidden = mode !== "recording";
   meter.hidden = mode !== "recording";
   action.hidden = !button;
   action.textContent = button || "";
   action.disabled = false;
-  $("dictation-cancel").textContent = mode === "review" ? "Discard" : "Cancel";
+  $("dictation-cancel").textContent = mode === "changed" ? "Close" : "Cancel";
 }
 
 function stopInput(run) {
@@ -52,11 +44,8 @@ export function discardDictation() {
   const run = session;
   if (!run) return;
   session = null;
-  run.stopComparison?.();
-  run.cancelCheck?.();
-  fixes.replaceChildren();
+  accuracy.checked = false;
   style.value = "auto";
-  style.disabled = false;
   if (run.recorder?.state === "recording") run.recorder.stop();
   stopInput(run);
   clearTimeout(run.deadline);
@@ -65,8 +54,9 @@ export function discardDictation() {
   if (run.url) URL.revokeObjectURL(run.url);
   audio.removeAttribute("href");
   audio.hidden = true;
-  text.value = "";
-  original.checked = false;
+  if (run.transcriptURL) URL.revokeObjectURL(run.transcriptURL);
+  $("dictation-recover").hidden = true;
+  $("dictation-recover").removeAttribute("href");
   elapsed.textContent = "";
   dialog.close();
 }
@@ -76,6 +66,13 @@ function failModel(run) {
   run.worker?.terminate();
   run.worker = null;
   clearTimeout(run.deadline);
+  if (run.detailed) {
+    run.detailed = false;
+    accuracy.checked = false;
+    if (run.blob) void transcribe(run);
+    else prepare(run);
+    return;
+  }
   if (run.recorder?.state === "recording") {
     // Never discard audio because the model could not be downloaded.
     status.textContent = "Recording · Speech model unavailable. Stop to retry or save audio.";
@@ -110,14 +107,27 @@ function prepare(run) {
       try { run.edited = await refineParagraphs(run.raw, context, run.destination.compare); }
       catch { run.edited = run.raw; run.style = "verbatim"; }
       if (session !== run) return;
-      if (!run.edited.trim() || run.style === "concise" || confirm.checked || run.destination.validate(run.edited)) showReview(run);
-      else commit(run, run.edited, run.style !== "verbatim");
+      if (!run.edited.trim()) {
+        update("empty", "Thought cancelled", "Record again");
+        return;
+      }
+      const problem = run.destination.validate(run.edited);
+      if (problem) {
+        // Never write into a changed destination. Keep the result recoverable.
+        const link = $("dictation-recover");
+        link.href = run.transcriptURL = URL.createObjectURL(new Blob([run.edited], { type: "text/plain" }));
+        link.hidden = false;
+        update("changed", problem, null);
+        return;
+      }
+      discardDictation();
+      run.destination.insert(run.edited, run.style !== "verbatim");
     };
     worker.onerror = event => {
       event.preventDefault();
       if (run.worker === worker) failModel(run);
     };
-    worker.postMessage({ type: "prepare" });
+    worker.postMessage({ type: "prepare", detailed: !!run.detailed });
   } catch { failModel(run); }
 }
 
@@ -142,7 +152,7 @@ async function transcribe(run) {
       return;
     }
     clearTimeout(run.deadline);
-    run.deadline = setTimeout(() => failModel(run), 180000 + Math.ceil(buffer.duration / 17) * 10000);
+    run.deadline = setTimeout(() => failModel(run), 180000 + Math.ceil(buffer.duration / 17) * (run.detailed ? 45000 : 10000));
     worker.postMessage({ type: "transcribe", samples }, [samples.buffer]);
   } catch {
     if (session === run && worker === run.worker) failModel(run);
@@ -261,245 +271,6 @@ export function startDictation(destination) {
   void record(session);
 }
 
-export function forget(kind) {
-  const history = $(kind + "-dictation-history");
-  history.replaceChildren();
-  history.hidden = true;
-}
-
-function showReview(run) {
-  session = run;
-  if (!dialog.open) dialog.showModal();
-  style.value = run.style;
-  original.checked = false;
-  text.value = run.edited;
-  text.readOnly = false;
-  update("review", run.edited ? "Review dictation" : "Thought cancelled", run.inserted ? "Update text" : run.destination.button);
-  $("dictation-cancel").textContent = run.inserted ? "Close" : "Discard";
-  const problem = run.destination.validate(run.edited);
-  if (problem) status.textContent = problem;
-  action.disabled = !!problem || !text.value.trim();
-  refreshGrammar();
-  comparisonControls(run);
-  text.focus();
-  text.setSelectionRange(0, 0);
-}
-
-// Audio exists only during the initial review. A second pass is opt-in and
-// never replaces the open draft until the user explicitly chooses it.
-function comparisonControls(run, message = "") {
-  $("dictation-compare").hidden = !run.blob && !run.other;
-  refine.disabled = original.checked;
-  refine.textContent = run.stopComparison ? "Cancel comparison" :
-    run.other ? (run.detailed ? "Show first version" : "Show second version") : "Try higher accuracy";
-  detail.textContent = message || (run.other ? (run.detailed ? "Second version" : "First version") :
-    "Slower · 251 MB on first use");
-}
-
-refine.addEventListener("click", async () => {
-  const run = session;
-  if (!run || (!run.blob && !run.other) || original.checked) return;
-  if (run.stopComparison) {
-    run.stopComparison();
-    comparisonControls(run);
-    return;
-  }
-  if (run.other) {
-    const previous = { raw: run.raw, edited: text.value, modified: run.modified, style: run.style };
-    Object.assign(run, run.other);
-    run.other = previous;
-    run.detailed = !run.detailed;
-    style.disabled = !!run.modified;
-    showReview(run);
-    return;
-  }
-  let worker, deadline;
-  const stop = () => {
-    clearTimeout(deadline);
-    worker?.terminate();
-    run.stopComparison = null;
-  };
-  const finish = transcript => {
-    if (run !== session || run.stopComparison !== stop) return;
-    stop();
-    if (!transcript?.trim()) return comparisonControls(run, "Unavailable · first version kept");
-    if (transcript.trim() === run.raw.trim()) return comparisonControls(run, "Both transcripts match");
-    let edited;
-    try { edited = formatDictation(transcript, { ...run.destination.format, style: run.style }); }
-    catch { return comparisonControls(run, "Unavailable · first version kept"); }
-    run.other = { raw: transcript, edited, style: run.style, modified: false };
-    comparisonControls(run, "Second version ready");
-  };
-  run.stopComparison = stop;
-  comparisonControls(run, "Transcribing locally…");
-  deadline = setTimeout(() => finish(null), 180000);
-  try {
-    const decoder = new OfflineAudioContext(1, 1, 16000);
-    const buffer = await decoder.decodeAudioData(await run.blob.arrayBuffer());
-    if (run !== session || run.stopComparison !== stop) return;
-    // Allow for sequential decoder windows on long recordings.
-    clearTimeout(deadline);
-    deadline = setTimeout(() => finish(null), 180000 + Math.ceil(buffer.duration / 17) * 45000);
-    const samples = buffer.getChannelData(0).slice();
-    worker = new Worker(new URL("./dictation-worker.mjs", import.meta.url), { type: "module" });
-    worker.onmessage = ({data}) => finish(data.type === "transcript" ? data.text : null);
-    worker.onerror = event => { event.preventDefault(); finish(null); };
-    worker.postMessage({ type: "transcribe", detailed: true, samples }, [samples.buffer]);
-  } catch { finish(null); }
-});
-
-function commit(run, value, formatted) {
-  const problem = run.destination.validate(value);
-  if (problem) { status.textContent = problem; return; }
-  const { destination, raw } = run;
-  if (run.inserted && run.previous === value && run.formatted === formatted) {
-    discardDictation();
-    return;
-  }
-  const edited = original.checked ? run.edited : value;
-  const selectedStyle = run.style;
-  const alternative = run.other;
-  const detailed = run.detailed;
-  discardDictation();
-  destination.insert(value, formatted);
-  const history = $(destination.kind + "-dictation-history");
-  const edit = document.createElement("button");
-  edit.type = "button";
-  const suggestions = formatted && destination.format.grammar ? grammarEdits(value, destination.format.terms) : [];
-  edit.textContent = suggestions.length ? "Review grammar" : "Review dictation";
-  edit.onclick = () => {
-    if (!session) showReview({ destination, raw, edited, style: selectedStyle, chunks: [],
-      inserted: true, previous: value, formatted, other: alternative, detailed });
-  };
-  const undo = document.createElement("button");
-  undo.type = "button";
-  undo.textContent = "Undo dictation";
-  undo.onclick = () => {
-    if (destination.validate("")) {
-      undo.disabled = true;
-      undo.textContent = "Note changed";
-      return;
-    }
-    destination.insert("", false);
-    forget(destination.kind);
-  };
-  history.replaceChildren(edit, undo);
-  history.hidden = false;
-}
-
-// All changes to grammar are explicit choices, applied only to the exact
-// transcript revision that was checked. Never pass the surrounding note to a model.
-function offerFix(source, from, to, replacement) {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.textContent = source.slice(from, to) + " → " + replacement;
-  button.onclick = () => {
-    if (text.value !== source || original.checked) return;
-    text.setRangeText(replacement, from, to, "end");
-    text.dispatchEvent(new Event("input"));
-    text.focus();
-  };
-  fixes.append(button);
-}
-
-function refreshGrammar() {
-  const run = session;
-  run.cancelCheck?.();
-  fixes.replaceChildren();
-  grammar.hidden = original.checked || !text.value.trim() || style.value === "verbatim";
-  grammar.disabled = false;
-  grammar.textContent = "Check grammar";
-  if (grammar.hidden || !run.destination.format.grammar) return;
-  const source = text.value;
-  const edits = grammarEdits(source, run.destination.format.terms).sort((a,b) => a.from - b.from);
-  if (edits.length > 1 && edits.every((edit, i) => !i || edit.from >= edits[i-1].to)) {
-    const all = document.createElement("button");
-    all.type = "button";
-    all.textContent = "Apply " + edits.length + " grammar fixes";
-    all.onclick = () => {
-      if (session !== run || original.checked || text.value !== source) return;
-      for (const edit of edits.slice().reverse()) text.setRangeText(edit.replacement, edit.from, edit.to, "end");
-      text.dispatchEvent(new Event("input"));
-      text.focus();
-    };
-    fixes.append(all);
-  }
-  for (const { from, to, replacement } of edits) {
-    offerFix(source, from, to, replacement);
-  }
-}
-
-grammar.addEventListener("click", () => {
-  const run = session, source = text.value;
-  const local = run.destination.format.grammar ? grammarEdits(source, run.destination.format.terms) : [];
-  const worker = run.destination.proofreader();
-  if (!worker) { grammar.textContent = "Check unavailable"; return; }
-  const lines = grammarLines(source).filter(([line]) => !/^(?:[-*] |\d+\.)/u.test(line));
-  const end = label => {
-    run.cancelCheck?.();
-    if (session === run) { grammar.textContent = label; grammar.disabled = false; }
-  };
-  let timer, index = 0, id, checked = 0, count = 0;
-  const next = () => {
-    if (index === lines.length) {
-      end(!checked ? "No prose checked" : count || local.length ? "Check again" : "No fixes found");
-      return;
-    }
-    id = --request;
-    const line = lines[index];
-    const protectedTerms = run.destination.format.terms.filter(term => line[0].includes(term)).slice(0, 100);
-    timer = setTimeout(() => end("Check timed out"), 60000);
-    worker.postMessage({ type: "suggestion-review", method: "suggestSentences", requestId: id,
-      payload: { paragraph: line[0], start: line.index, contextBefore: "", contextAfter: "", protectedTerms } });
-  };
-  function receive({ data }) {
-    if (data?.requestId !== id || data.type !== "suggestion-review-result") return;
-    clearTimeout(timer);
-    if (session !== run || text.value !== source) return end("Check grammar");
-    if (data.result?.status !== "unavailable") checked++;
-    for (const s of data.result?.suggestions || []) {
-      if (!s.replacement || source.slice(s.start, s.end) !== s.original) continue;
-      if (local.some(edit => edit.from >= s.start && edit.to <= s.end &&
-          source.slice(s.start, edit.from) + edit.replacement + source.slice(edit.to, s.end) === s.replacement)) continue;
-      offerFix(source, s.start, s.end, s.replacement);
-      count++;
-    }
-    index++;
-    next();
-  }
-  run.cancelCheck = () => {
-    clearTimeout(timer);
-    worker.removeEventListener("message", receive);
-    run.cancelCheck = null;
-  };
-  worker.addEventListener("message", receive);
-  grammar.disabled = true;
-  grammar.textContent = "Checking locally…";
-  next();
-});
-
-style.addEventListener("change", () => {
-  if (review.hidden) return;
-  session.style = style.value;
-  session.edited = formatDictation(session.raw, { ...session.destination.format, style: style.value });
-  showReview(session);
-});
-
-original.addEventListener("change", () => {
-  if (original.checked) session.edited = text.value;
-  text.readOnly = original.checked;
-  text.value = original.checked ? session.raw : session.edited;
-  style.disabled = original.checked || session.modified;
-  refine.disabled = original.checked;
-  action.disabled = !text.value.trim() || !!session.destination.validate(text.value);
-  refreshGrammar();
-});
-text.addEventListener("input", () => {
-  session.modified = true;
-  style.disabled = true;
-  action.disabled = !text.value.trim() || !!session.destination.validate(text.value);
-  refreshGrammar();
-});
 action.addEventListener("click", () => {
   const run = session;
   if (!run) return;
@@ -512,20 +283,14 @@ action.addEventListener("click", () => {
       discardDictation();
       return startDictation(destination);
     }
-    case "review": {
-      commit(run, text.value, !original.checked && style.value !== "verbatim");
-    }
   }
 });
 $("dictation-cancel").addEventListener("click", discardDictation);
 dialog.addEventListener("cancel", event => {
   event.preventDefault();
   if (dialog.dataset.mode === "recording") stop(session);
-  else if (dialog.dataset.mode === "review") $("dictation-cancel").focus();
   else if (dialog.dataset.mode !== "processing") discardDictation();
 });
 window.addEventListener("pagehide", () => {
   discardDictation();
-  forget("capture");
-  forget("editor");
 });

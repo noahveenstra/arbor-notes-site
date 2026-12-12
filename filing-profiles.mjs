@@ -206,11 +206,50 @@ function respectCorrections(note, profiles, result) {
   return veto ? {status:"abstain",folderId:null,reason:"previously-corrected",rankedCandidates:result.rankedCandidates} : result;
 }
 
+// A draft preview is a hint only. It never authorizes a filing, records a
+// placement or creates a synthetic receipt. Use only already-loaded material.
+export async function suggestCaptureFolder(body, folders, examples, feedback, models) {
+  body = body.trim().slice(0, 1800);
+  if (!body || !folders.length || folders.length > 200 || uncertainColdStart.test(body) ||
+      /\b(?:not|never|except|ignore|instead|or)\b/iu.test(body)) return null;
+  const note = { body, title: "" };
+  const words = authoredWords(body);
+  const mentions = folders.filter(f => {
+    const label = labelWords(f.name);
+    return hasDistinctiveLabel(label) && labelOccurrences(body, words, label).length;
+  });
+  if (mentions.length > 1) return null;
+  const profiles = { feedback, folders: new Map(folders.map(f => [f.id, {members:[]}])) };
+  const terms = new Set(subjectTerms(body));
+  const approved = folder => respectCorrections(note, profiles, {folderId:folder.id}).folderId ? folder : null;
+  if (mentions.length === 1) return approved(mentions[0]);
+  if (terms.size < 3) return null;
+
+  // Require two distinct examples with multiple terms in common. A tie
+  // is ambiguous. The stricter saved-note classifier still decides moves.
+  const evidence = new Map();
+  for (const {path, text} of examples()) {
+    const subjects = new Set(subjectTerms(text));
+    if ([...terms].filter(t => subjects.has(t)).length < 2) continue;
+    if (!evidence.has(path)) evidence.set(path, new Set());
+    evidence.get(path).add([...subjects].sort().join(" "));
+  }
+  const supported = folders.filter(f => evidence.get(f.path)?.size >= 2);
+  if (supported.length) return supported.length === 1 ? approved(supported[0]) : null;
+  const result = await scoreFolderNames({folders}, note, profiles, {}, models);
+  return folders.find(f => f.id === result.folderId) || null;
+}
+
 // Only eligible new notes reach this path, after the deterministic matcher
 // found neither confirmed evidence nor a leading folder cue. Scores are cosine
 // similarities, not probabilities. Never break a tie with a folder's ordering.
 export async function semanticFolderMatch(library, note, profiles, prior, models) {
-  if (!models || prior.reason !== "cold-start-no-unique-folder-label") return prior;
+  if (prior.reason !== "cold-start-no-unique-folder-label") return prior;
+  return scoreFolderNames(library, note, profiles, prior, models);
+}
+
+async function scoreFolderNames(library, note, profiles, prior, models) {
+  if (!models) return prior;
   const body = note.body;
   if (!body || body.length > 1800 || uncertainColdStart.test(body) ||
       /[?]|\b(?:not|never|except|ignore|instead|another topic|separately|unrelated|also|or)\b/iu.test(body)) return prior;

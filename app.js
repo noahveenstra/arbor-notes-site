@@ -1873,11 +1873,12 @@
       const button = document.createElement("button");
       button.type = "button";
       button.className = "toast-undo-button";
-      button.textContent = "Undo";
-      button.setAttribute("aria-label", "Undo " + String(undoAction.label || "note change").toLocaleLowerCase());
+      button.textContent = undoAction.actionText || "Undo";
+      button.setAttribute("aria-label", undoAction.actionText || "Undo " + String(undoAction.label || "note change").toLocaleLowerCase());
       button.addEventListener("click", function () {
         button.disabled = true;
-        if (undoAction.undo) void undoAction.undo().catch(() => showToast("Couldn’t undo this move. Check the note’s current folder.", true));
+        if (undoAction.perform) void undoAction.perform().catch(() => showToast("Couldn’t move this note.", true));
+        else if (undoAction.undo) void undoAction.undo().catch(() => showToast("Couldn’t undo this move. Check the note’s current folder.", true));
         else void performHistoryCommand("undo", undoAction);
       });
       toast.appendChild(button);
@@ -3160,6 +3161,7 @@
   }
 
   function syncAutoFilingControls() {
+    if (captureDraft && $("capture-dialog").open) scheduleCaptureSuggestion();
     const released = config.folderSuggestionsEnabled === true;
     const pref = suggestionPreference.read(autoFilingStorage(),autoFilingAccountID());
     for (const row of document.querySelectorAll("[data-folder-suggestions]")) row.hidden = !released;
@@ -8382,6 +8384,7 @@
           const stored = claim.stored;
           draft.id = stored.id;
           draft.folder = stored.folder;
+          draft.folderChosen = stored.folderChosen === true;
           draft.rich = stored.rich === true;
           draft.dictated = stored.dictated === true;
           if (draft.dictated && Array.isArray(stored.voiceMarkers)) {
@@ -8426,6 +8429,7 @@
     }
     resizeCaptureInput(false);
     focusCaptureInput();
+    scheduleCaptureSuggestion();
     captureWriting?.schedule();
   }
 
@@ -8481,6 +8485,8 @@
       input.setRangeText("", start, end, "end");
     }
     draft.folder = path;
+    draft.folderChosen = true;
+    cancelCaptureSuggestion();
     draft.retryOnReconnect = false;
     clearCaptureConflictNotice();
     dismissCaptureCommand();
@@ -8677,6 +8683,76 @@
     menu.querySelector("button")?.focus({ preventScroll: true });
   }
 
+  let suggestionTimer, suggestionGeneration = 0;
+  function cancelCaptureSuggestion() {
+    clearTimeout(suggestionTimer);
+    suggestionGeneration++;
+    const button = $("capture-suggestion");
+    button.hidden = true;
+    button.onclick = null;
+    button.textContent = "";
+  }
+
+  function canSuggestCapture(draft) {
+    return draft && !draft.folder && !draft.folderChosen && !draft.submitted &&
+      draft.owner === browserLibraryOwner() && (state.demo || !!draft.owner) && suggestionsEnabled();
+  }
+
+  function* captureExamples() {
+    let remaining = 400;
+    for (const note of allLibraryNotes()) {
+      if (!note.folderPath || note.shared || note.omitted || note.removed || note.filingEligible === false ||
+          note.record?.share || note.record?.parent || note.record?.shareInfo ||
+          !isActiveArborNote(note.recordName) || !noteBodyLoaded(note)) continue;
+      const text = note.filingText || note.editorBody || note.body;
+      if (!text) continue;
+      yield { path: note.folderPath, text: text.slice(0, 4000) };
+      if (!--remaining) break;
+    }
+  }
+
+  async function captureSuggestion(body, owner, current) {
+    try {
+      const { suggestCaptureFolder, filingFeedback } = await import("./filing-profiles.mjs");
+      if (!current()) return null;
+      const folders = state.folders.filter(f => f.path && !/^Archive(?:\/|$)/i.test(f.path))
+        .map(f => ({ name: captureFolderLabel(f.path), path: f.path, id: f.uuid || f.path }));
+      const feedback = owner ? filingFeedback(localStorage, owner).read().filter(f => f.disposition === "undo") : [];
+      const suggestion = await suggestCaptureFolder(body, folders, captureExamples, feedback, {
+        async staticScores(source, labels) {
+          const model = await loadFirstPass();
+          return current() ? model.localSimilarities(source, labels) : [];
+        },
+        contextScores: (source, labels) => current() ? folderNameSimilarities(source, labels) : []
+      });
+      return current() && suggestion && captureFolderExists(suggestion) ? suggestion : null;
+    } catch { return null; }
+  }
+
+  function captureFolderExists(folder) {
+    return state.folders.some(f => f.path === folder.path && (f.uuid || f.path) === folder.id);
+  }
+
+  function scheduleCaptureSuggestion() {
+    cancelCaptureSuggestion();
+    const draft = captureDraft, generation = suggestionGeneration, value = $("capture-input").value;
+    if (!value.trim() || draft?.busy || captureCommand || !canSuggestCapture(draft)) return;
+    const current = () => generation === suggestionGeneration && draft === captureDraft && !draft.busy &&
+      !captureCommand && $("capture-dialog").open && $("capture-input").value === value && canSuggestCapture(draft);
+    suggestionTimer = setTimeout(async () => {
+      const folder = await captureSuggestion(value, draft.owner, current);
+      if (!folder || !current()) return;
+      const button = $("capture-suggestion");
+      button.textContent = "File in " + folder.path;
+      button.title = button.textContent;
+      button.onclick = () => {
+        if (current() && captureFolderExists(folder)) selectCaptureFolder(folder.path);
+        else cancelCaptureSuggestion();
+      };
+      button.hidden = false;
+    }, 350);
+  }
+
   function refreshVoiceMarkers(draft) {
     if (!dictation || !draft.voiceMarkers?.length) return;
     const value = $("capture-input").value;
@@ -8692,7 +8768,7 @@
     try {
       if (text.trim()) {
         const { id, folder, rich, bodyFirst, dictated, attempted, submitted, retryOnReconnect, needsFreshID } = draft;
-        localStorage.setItem(draft.claim.key, JSON.stringify({ id, folder, rich, bodyFirst, dictated, voiceMarkers: draft.voiceMarkers, text, attempted, submitted, retryOnReconnect, needsFreshID }));
+        localStorage.setItem(draft.claim.key, JSON.stringify({ id, folder, folderChosen: draft.folderChosen, rich, bodyFirst, dictated, voiceMarkers: draft.voiceMarkers, text, attempted, submitted, retryOnReconnect, needsFreshID }));
       } else localStorage.removeItem(draft.claim.key);
       draft.persistedText = text;
       return true;
@@ -8730,7 +8806,7 @@
 
   function clearCapture() {
     captureWriting?.stop();
-    dictation?.forget("capture");
+    cancelCaptureSuggestion();
     dismissCaptureCommand();
     if (captureDraft?.claim) {
       try { localStorage.removeItem(captureDraft.claim.key); } catch (_) {}
@@ -8854,11 +8930,16 @@
     }
   }
 
-  async function commitCapture({ asNew = false, reconnect = false } = {}) {
+  async function commitCapture({ asNew = false, reconnect = false, fromSpeech = false } = {}) {
     dismissCaptureCommand();
     let draft = captureDraft;
     const input = $("capture-input");
     if (!draft || draft.busy || !input.value.trim()) return;
+    cancelCaptureSuggestion();
+    const session = state.accountSession, owner = draft.owner;
+    const hint = fromSpeech && canSuggestCapture(draft)
+      ? captureSuggestion(input.value, owner, () => session === state.accountSession && owner === browserLibraryOwner() && suggestionsEnabled())
+      : null;
     captureWriting?.pause();
     draft.busy = true;
     draft.attempted = true;
@@ -8896,7 +8977,27 @@
       } else {
         saved = await createNote(input.value, true, undefined, { draft });
       }
-      if (saved && draft.desktop) showToast("Note saved");
+      if (saved && draft.desktop && session === state.accountSession) {
+        showToast("Note saved");
+        if (hint && draft.savedName) {
+          const toast = $("toast"), message = toast.firstChild, savedAt = Date.now();
+          const current = () => session === state.accountSession && draft.owner === browserLibraryOwner() &&
+            toast.firstChild === message && Date.now() - savedAt < 10000 && !captureDraft && suggestionsEnabled();
+          void hint.then(folder => {
+            if (!folder || !current()) return;
+            showToast("Note saved", false, false, {
+              actionText: "File in " + folder.path,
+              async perform() {
+                const note = libraryNote(draft.savedName);
+                if (session !== state.accountSession || draft.owner !== browserLibraryOwner() ||
+                    !captureFolderExists(folder) || !note || note.folderPath || note.shared || noteIsArchived(note) ||
+                    (draft.rich && note.revision !== draft.savedRevision)) return;
+                await moveNote(draft.savedName, folder.path);
+              }
+            });
+          });
+        }
+      }
     } catch (error) {
       if (draft === captureDraft) reportCaptureError(draft, error);
     } finally {
@@ -8906,7 +9007,9 @@
         $("capture-submit").disabled = !input.value.trim();
         $("capture-dictate").disabled = false;
         $("capture-folder-trigger").disabled = false;
+        if (fromSpeech && $("capture-dialog").open) input.focus({ preventScroll: true });
         captureWriting?.schedule();
+        scheduleCaptureSuggestion();
       }
     }
   }
@@ -8987,10 +9090,12 @@
       throw Object.assign(new Error("Capture already saved in another folder."), { savedFolder: saved.folder });
     }
     const name = "rich-note-" + id;
+    draft.savedName = name;
+    draft.savedRevision = saved.revision;
     clearCapture();
     void prepareRichLibrary().then(async library => {
       if (!library?.current() || !accountSessionCurrent(session)) return;
-      if (library.acceptCapture(saved) && !folder && config.autoFilingEnabled !== false && !filingWasTurnedOff()) {
+      if (library.acceptCapture(saved) && !folder && !draft.folderChosen && config.autoFilingEnabled !== false && !filingWasTurnedOff()) {
         void filingControlsReady().then(ui => {
           if (accountSessionCurrent(session) && !filingWasTurnedOff()) ui.captured(id);
         }).catch(() => {});
@@ -11006,7 +11111,6 @@
         scheduleCascadeProofreading(body, 1000);
       },
       destroy: function () {
-        dictation?.forget("editor");
         $("editor-dictate").hidden = true;
         attachments?.close();
         if (richAttachments === attachments) richAttachments = null;
@@ -17405,7 +17509,7 @@
           }
           saved = saved || record;
         }
-        if (draft) clearCapture();
+        if (draft) { draft.savedName = saved.recordName; clearCapture(); }
       }
       state.records.set(saved.recordName, saved);
       syncDerivedCollections();
@@ -22452,35 +22556,16 @@
       const rich = activeRichNote;
       const snapshot = () => rich ? JSON.stringify(readRichDocument()) : editor.getMarkdown();
       const before = snapshot();
-      let expected = before;
-      const position = range ? {
-        path: editorNodePath(body, range.endContainer), offset: range.endOffset
-      } : null;
       beginDictation({
         kind: "editor",
-        button: "Insert into note",
         context: () => dictation.caretContext(body, range),
         validate: () => session === state.accountSession && name === historyNoteId() && editor === state.editor &&
           body.isConnected && body.isContentEditable && !sharedPage && !state.showingArchive &&
           (!rich || (rich === activeRichNote && rich.attachmentPrivate() && editor.canPaintRich())) &&
-          snapshot() === expected ? "" : "This note changed. Copy your transcript before closing.",
+          snapshot() === before ? "" : "This note changed. Save your transcript before closing.",
         insert(value, formatted) {
-          let caret = range;
-          if (expected !== before) {
-            if (rich) editor.replaceRichDocument(JSON.parse(before));
-            else editor.replaceMarkdown(before);
-            const point = position && resolveEditorNodePath(body, position.path);
-            caret = null;
-            if (point && position.offset <= (point.nodeType === 3 ? point.length : point.childNodes.length)) {
-              caret = document.createRange();
-              caret.setStart(point, position.offset);
-              caret.collapse(true);
-            }
-          }
-          if (value) dictation.insertDictation(body, caret, value, formatted);
-          else body.focus();
+          dictation.insertDictation(body, range, value, formatted);
           scheduleSave(true, { label: "Dictate", groupKey: null });
-          expected = snapshot();
           scheduleProofreading(body, 450);
         }
       });
@@ -22490,21 +22575,21 @@
       if (!draft || draft.busy || input.readOnly) return;
       dismissCaptureCommand();
       closeCaptureFolderMenu();
+      captureWriting?.dismiss();
       const before = input.value, at = input.selectionEnd;
       const left = before.slice(0, at), right = before.slice(at);
       const oldMarkers = draft.voiceMarkers || [];
       let expected = before;
       beginDictation({
         kind: "capture",
-        button: "Add to capture",
         context: () => ({
           inline: /\w\s*$/u.test(left) ? "continuation" : null, following: !!right.trim(),
           contextBefore: left.slice(-180), contextAfter: right.slice(0, 180)
         }),
         validate: value => {
           if (draft !== captureDraft || input.value !== expected || draft.busy || !$("capture-dialog").open ||
-              draft.owner && draft.owner !== browserLibraryOwner()) return "The capture changed. Copy your transcript before closing.";
-          return value && before.length + value.length + 2 > 100000 ? "This is too long for Quick Capture. Copy the transcript into a note." : "";
+              draft.owner && draft.owner !== browserLibraryOwner()) return "The capture changed. Save your transcript before closing.";
+          return value && before.length + value.length + 2 > 100000 ? "This is too long for Quick Capture. Save the transcript instead." : "";
         },
         insert(value, formatted) {
           const markers = formatted ? dictation.markersFor(value) : [];
@@ -22521,7 +22606,7 @@
             .concat(markers.map(m => ({ ...m, offset: m.offset + at + prefix.length })));
           draft.markedText = expected;
           input.dispatchEvent(new Event("input", { bubbles: true }));
-          input.focus();
+          if (draft === captureDraft && input.value === expected) void commitCapture({ fromSpeech: true });
         }
       });
     });
@@ -22532,15 +22617,13 @@
         if (destination.validate("")) return;
         destination.format = {
           ...destination.context(),
-          terms: dictionaryTerms(),
-          grammar: state.preferences.checkGrammarSuggestions !== false
+          terms: dictionaryTerms()
         };
         destination.compare = async (sentence, previous) => {
           const model = await loadFirstPass();
           if (destination.validate("")) return [];
           return model.localSimilarities(sentence, previous);
         };
-        destination.proofreader = ensureWritingContextWorker;
         dictation.startDictation(destination);
       } catch {
         const message = "Dictation couldn’t load. Reconnect and try again.";
@@ -22603,6 +22686,8 @@
       resizeCaptureInput();
       updateCaptureCommand(event);
       if (captureDraft) refreshVoiceMarkers(captureDraft);
+      if (event.isComposing) cancelCaptureSuggestion();
+      else scheduleCaptureSuggestion();
       if (!captureDraft) return;
       captureWriting?.schedule(event);
       // Erasing a submitted capture ends that attempt, even if this dialog
@@ -22616,6 +22701,7 @@
         $("capture-status").textContent = "Browser storage is unavailable. Keep this tab open to preserve your text.";
       }
     });
+    $("capture-input").addEventListener("compositionend", scheduleCaptureSuggestion);
     $("capture-input").addEventListener("keydown", function (event) {
       if (handleCaptureCommandKey(event)) {
         if (!captureCommand) captureWriting?.schedule();
@@ -22643,6 +22729,7 @@
     });
     $("capture-dialog").addEventListener("close", function () {
       if ($("capture-dialog").open) return;
+      cancelCaptureSuggestion();
       captureWriting?.stop();
       closeCaptureFolderMenu();
       if (!captureDraft?.attempted || !$("capture-input").value.trim()) clearCapture();

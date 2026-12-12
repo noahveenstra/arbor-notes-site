@@ -41,7 +41,7 @@
   <link rel="stylesheet" href="./arbor-reflection.css">
   <link rel="stylesheet" href="./arbor-explorer.css">
   <link rel="stylesheet" href="./desktop-workspace.css?v=arb-512">
-  <link rel="stylesheet" href="./dictation.css?v=dictation">
+  <link rel="stylesheet" href="./dictation.css?v=instant-capture">
   <script src="./cloudkit-config.js?v=arb-215-popup-20261128-b" data-required-global="ARBOR_CLOUDKIT_CONFIG"></script>
   <script type="module" src="./shortcuts.js?v=arb-509" data-required-global="ArborShortcuts"></script>
   <script src="./markdown.js?v=arb-264-list-spacing" data-required-global="ArborMarkdown" defer></script>
@@ -63,7 +63,7 @@
   <script src="./auto-filing-preference.js" data-required-global="ArborAutoFilingPreference" defer></script>
   <script src="./home-greeting.js?v=rail-polish-066" data-required-global="ArborHomeGreeting" defer></script>
   <script src="./capture-writing.js?v=arb-512" defer></script>
-  <script src="./app-bootstrap.js?v=portable-026" defer></script>
+  <script src="./app-bootstrap.js?v=instant-capture" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -406,7 +406,6 @@
             <div id="shared-attachment-files" role="group" aria-label="Shared attachments" hidden></div>
             <div class="note-attachment-drop-feedback" id="note-attachment-drop-feedback" role="status" aria-live="polite" hidden>Drop files to attach</div>
             <div id="rich-editor" class="rich-editor"></div>
-            <div id="editor-dictation-history" class="dictation-history" hidden></div>
             <div class="filing-actions" id="editor-filing-result" aria-live="polite" hidden></div>
             <div id="shared-note-cursors" class="shared-note-cursors" aria-hidden="true"></div>
             <div id="shared-page-feedback" hidden>
@@ -705,22 +704,13 @@
         <option value="note">Note</option>
         <option value="message">Message</option>
         <option value="email">Email</option>
-        <option value="concise">Concise</option>
         <option value="verbatim">Verbatim</option>
       </select>
-      <label><input type="checkbox" id="dictation-confirm">Review first</label>
+      <label><input type="checkbox" id="dictation-accuracy">Higher accuracy · 251 MB</label>
     </div>
-    <div id="dictation-review" hidden>
-      <textarea id="dictation-text" rows="6" aria-label="Dictated text" autocomplete="off" spellcheck="false"></textarea>
-      <div class="dictation-options"><label><input type="checkbox" id="dictation-original">Original transcript</label><button type="button" id="dictation-grammar">Check grammar</button></div>
-      <div id="dictation-fixes" aria-live="polite"></div>
-      <div class="dictation-options" id="dictation-compare" hidden>
-        <button type="button" id="dictation-refine">Try higher accuracy</button>
-        <span id="dictation-detail" role="status"></span>
-      </div>
-    </div>
-    <p id="dictation-privacy">English · Up to 10 minutes. Audio stays in this browser. The first use downloads a 43 MB speech model from Arbor.</p>
+    <p id="dictation-privacy">English · Up to 10 minutes. Audio stays in this browser. The first use downloads a 43 MB speech model. Higher accuracy is slower.</p>
     <div class="dictation-footer">
+      <a id="dictation-recover" download="Arbor dictation.txt" hidden>Save transcript</a>
       <a id="dictation-audio" hidden>Save audio</a>
       <button id="dictation-cancel" type="button">Cancel</button>
       <button id="dictation-action" type="button" hidden>Stop</button>
@@ -742,6 +732,7 @@
           <span class="folder-glyph" aria-hidden="true"></span>
           <span id="capture-folder-label">All Notes</span>
         </button>
+        <button type="button" id="capture-suggestion" hidden></button>
         <button type="button" id="capture-review" aria-expanded="false" aria-controls="capture-corrections" hidden></button>
         <button class="dictate-button" id="capture-dictate" type="button" aria-label="Dictate a thought" aria-haspopup="dialog" title="Dictate a thought"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8.5" y="2" width="7" height="13" rx="3.5"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4m-3 0h6"/></svg></button>
         <button class="capture-submit" id="capture-submit" type="submit" aria-keyshortcuts="Enter" disabled>
@@ -750,7 +741,6 @@
         </button>
       </div>
       <div id="capture-corrections" role="group" aria-label="Writing suggestions" hidden></div>
-      <div id="capture-dictation-history" class="dictation-history" hidden></div>
       <p id="capture-status" role="status"></p>
       <div class="capture-folder-menu" id="capture-suggestions" role="listbox" aria-label="Matching folders" hidden></div>
       <div class="capture-folder-menu" id="capture-folder-menu" role="menu" aria-label="Choose a folder" hidden></div>
@@ -863,7 +853,7 @@
               <div class="settings-setting-row settings-toggle-row" data-setting-label="Automatic filing" data-setting-search="auto file filing notes folders unfiled organization"><span class="settings-setting-copy"><label for="settings-auto-filing-enabled"><strong>Automatically file new notes</strong></label><small data-setting-help id="settings-filing-help">Move new unfiled notes into an existing folder when the match is clear.</small></span>
                 <input id="settings-auto-filing-enabled" type="checkbox" checked aria-describedby="auto-filing-settings-status"></div>
               <p class="settings-description" id="auto-filing-settings-status" role="status" aria-live="polite"></p>
-              <div class="settings-setting-row settings-toggle-row" data-folder-suggestions data-setting-label="Suggest folders" hidden><span class="settings-setting-copy"><label for="settings-suggest-folders"><strong>Suggest folders</strong></label><small data-setting-help id="settings-suggest-help">Review groups of related notes in Unfiled. You choose which notes to file and when to create the folder.</small></span>
+              <div class="settings-setting-row settings-toggle-row" data-folder-suggestions data-setting-label="Suggest folders" hidden><span class="settings-setting-copy"><label for="settings-suggest-folders"><strong>Suggest folders</strong></label><small data-setting-help id="settings-suggest-help">See folder suggestions in Quick Capture and review groups of related notes in Unfiled.</small></span>
                 <input id="settings-suggest-folders" type="checkbox"></div>
               <div class="settings-setting-row" data-setting-label="Reorganize Library" data-setting-search="manual filing existing notes review"><span>Existing notes</span><div class="settings-actions"><button id="use-auto-filing-on-account" type="button" hidden>Use on all devices</button><button id="settings-reorganize" type="button">Reorganize Library…</button></div></div>
               <div class="filing-actions" id="filing-preview" aria-live="polite" hidden></div>

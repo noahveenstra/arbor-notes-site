@@ -1,6 +1,13 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.2.8";
+export const WEB_VERSION = "0.2.9";
 export const releaseNotes = [
+  {
+    version: "0.2.9", date: "2026-12-11",
+    Improved: [
+      "Stop dictation in Quick Capture to save the note immediately. In an open note, speech goes straight into the editor. Choose Higher accuracy while recording if you need it.",
+      "Quick Capture suggests an existing folder as you type or after a dictated note saves. Choose a folder yourself to keep that location."
+    ],
+  },
   {
     version: "0.2.8", date: "2026-12-11",
     Improved: [

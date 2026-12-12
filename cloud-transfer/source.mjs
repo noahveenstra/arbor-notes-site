@@ -108,8 +108,8 @@ function requireOriginal(ok) {
   if (!ok) throw Object.assign(new Error("An original file is missing or incomplete in iCloud."), { code: "MISSING_ORIGINAL" });
 }
 
-function requireHistory(ok) {
-  if (!ok) throw Object.assign(new Error("A note’s iCloud history is incomplete."), { code: "HISTORY_INCOMPLETE" });
+function requireHistory(ok, reason = "format") {
+  if (!ok) throw Object.assign(new Error("A note’s iCloud history is incomplete."), { code: "HISTORY_INCOMPLETE", reason });
 }
 
 // Older version manifests predate retainedOriginals. Check the actual history
@@ -117,6 +117,7 @@ function requireHistory(ok) {
 async function historyText(encoding, data, check) {
   if (encoding === "json") return data;
   requireHistory(encoding === "gzip");
+  requireHistory(typeof DecompressionStream === "function", "browser");
   const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
   const reader = stream.getReader();
@@ -136,46 +137,152 @@ async function historyText(encoding, data, check) {
   }
 }
 
-// Pages may interleave manifests and encrypted pieces. Discard each assembled
-// history as soon as it verifies. Leftovers mean stale or missing records.
-async function historyRecord(name, payload, { inventory, check }) {
-  const match = /^(History-[a-f0-9]{64})(?:-([0-7]))?$/u.exec(name);
-  requireHistory(match);
-  const [, key, index] = match;
-  const group = inventory.histories.get(key) || { pieces: new Map() };
-  inventory.histories.set(key, group);
-  if (index != null) {
-    requireHistory(present(payload) && encoder.encode(payload).length <= 96 * 1024);
-    group.pieces.set(Number(index), payload);
-  } else {
-    const manifest = parse(payload);
-    requireHistory(manifest?.version === 1);
-    if (manifest.format === "arbor-note-versions-deleted") {
-      requireHistory(Object.keys(manifest).length === 2 && !group.pieces.size);
-      inventory.histories.delete(key);
-      return;
-    }
-    requireHistory(manifest.format === "arbor-note-versions" && Number.isInteger(manifest.count) &&
-      manifest.count > 0 && manifest.count <= 8 && /^[a-f0-9]{64}$/u.test(manifest.digest));
-    group.manifest = manifest;
+const historyZone = "ArborNoteVersionsV1";
+const historyName = /^(History-[a-f0-9]{64})(?:-([0-7]))?$/u;
+const notFound = new Set(["UNKNOWN_ITEM", "NOT_FOUND", "RECORD_NOT_FOUND"]);
+
+// Nothing from a history group enters an upload until its manifest, required
+// pieces, digest, decoding and references all agree. Never log the group ID.
+function envelope(row) {
+  requireHistory(row, "manifest");
+  const data = row.fields?.payloadJSON?.value;
+  let value;
+  try { value = JSON.parse(data); } catch { requireHistory(false, "format"); }
+  requireHistory(value?.version === 1, "format");
+  if (value.format === "arbor-note-versions-deleted") {
+    requireHistory(Object.keys(value).length === 2, "format");
+    return { count: 0 };
   }
-  const { manifest, pieces } = group;
-  if (!manifest || pieces.size < manifest.count) return;
-  requireHistory(pieces.size === manifest.count);
-  const data = Array.from({ length: manifest.count }, (_, i) => {
-    requireHistory(pieces.has(i));
-    return pieces.get(i);
-  }).join("");
-  requireHistory(await digest(data) === manifest.digest);
-  const rows = parse(await historyText(manifest.encoding, data, check));
-  requireHistory(Array.isArray(rows));
-  const ids = versionOriginals(rows);
+  requireHistory(value.format === "arbor-note-versions" && Number.isInteger(value.count) &&
+    value.count > 0 && value.count <= 8 && /^[a-f0-9]{64}$/u.test(value.digest), "format");
+  return value;
+}
+
+async function verifiedHistory(key, group, check) {
+  const root = group.get(key);
+  const manifest = envelope(root);
+  const rows = [root];
+  if (!manifest.count) return { rows, ids: [] };
+  let data = "";
+  for (let i = 0; i < manifest.count; i++) {
+    const row = group.get(key + "-" + i);
+    const payload = row?.fields?.payloadJSON?.value;
+    requireHistory(present(payload) && encoder.encode(payload).length <= 96 * 1024, "part");
+    data += payload;
+    rows.push(row);
+  }
+  requireHistory(await digest(data) === manifest.digest, "digest");
+  check();
+  let versions;
+  try { versions = JSON.parse(await historyText(manifest.encoding, data, check)); }
+  catch (error) {
+    check();
+    if (error.code === "HISTORY_INCOMPLETE") throw error;
+    requireHistory(false, "decode");
+  }
+  requireHistory(Array.isArray(versions) && versions.every(row => typeof row?.body === "string"), "decode");
+  let ids;
+  try { ids = versionOriginals(versions); }
+  catch { requireHistory(false, "attachments"); }
   if (manifest.retainedOriginals !== undefined) {
-    requireHistory(JSON.stringify(manifest.retainedOriginals) === JSON.stringify(ids));
+    requireHistory(JSON.stringify(manifest.retainedOriginals) === JSON.stringify(ids), "attachments");
   }
-  for (const id of ids) inventory.retained.add(key + ":" + id);
-  inventory.liveHistories.add(key);
+  return { rows, ids };
+}
+
+// Look up a whole suspect group together, not one replacement chunk mixed
+// with a different revision from the paginated feed. Never trust a partial
+// response, a different owner, or a different zone.
+async function currentRows(names, zoneID, { client, check, verifyZone }) {
+  check();
+  let response;
+  try { response = await client.lookupRecords(names, zoneID); }
+  catch { check(); requireHistory(false, "lookup"); }
+  check();
+  requireHistory(readable(response) && Array.isArray(response.records), "lookup");
+  const expected = new Set(names), result = new Map();
+  for (const row of response.records) {
+    requireHistory(expected.delete(row?.recordName), "lookup");
+    if (row.zoneID) verifyZone(row.zoneID, zoneID.zoneName);
+    if (notFound.has(row.serverErrorCode)) continue;
+    requireHistory(readable(row) && !row.deleted && present(row.recordChangeTag) &&
+      !row.share && !row.parent && !row.shareInfo, "lookup");
+    result.set(row.recordName, row);
+  }
+  requireHistory(!expected.size, "lookup");
+  return result;
+}
+
+async function* emitHistory(key, verified, zoneID, context) {
+  const { inventory } = context;
+  for (const id of verified.ids) inventory.retained.add(key + ":" + id);
+  inventory.verified.set(key, verified.rows.map(row => row.recordChangeTag));
   inventory.histories.delete(key);
+  for (const row of verified.rows) yield* exportRecord(row, zoneID, context);
+}
+
+async function* collectHistory(row, zoneID, context) {
+  const { inventory, check } = context;
+  const match = historyName.exec(row.recordName);
+  requireHistory(match && row.recordType === "ArborMetadataState", "format");
+  const key = match[1];
+  const group = inventory.histories.get(key) || new Map();
+  group.set(row.recordName, row);
+  inventory.histories.set(key, group);
+  // A late extra part must not create a second history after an earlier
+  // group was verified. Validate it together with all other leftovers below.
+  if (inventory.verified.has(key) || inventory.deletedHistories.has(key) || !group.has(key)) return;
+  let verified;
+  try {
+    if (group.size !== envelope(group.get(key)).count + 1) return;
+    verified = await verifiedHistory(key, group, check);
+  } catch (error) {
+    check();
+    if (error.code !== "HISTORY_INCOMPLETE") throw error;
+    return; // one targeted, read-only refetch at the end of the zone
+  }
+  yield* emitHistory(key, verified, zoneID, context);
+}
+
+async function* reconcileHistories(zoneID, context) {
+  const { inventory, check } = context;
+  for (const [key, group] of inventory.histories) {
+    check();
+    const deletion = inventory.deletedHistories.get(key);
+    if (deletion) {
+      const marker = group.get(key);
+      if (marker && group.size === 1 && envelope(marker).count === 0) {
+        yield* exportRecord(marker, zoneID, context);
+        continue;
+      }
+      // A permanent note deletion and cleanup of its history are separate
+      // writes. Only suppress former versions if the tombstone still matches.
+      const { name, zone, tag, uuid } = deletion;
+      const actual = (await currentRows([name], zone, context)).get(name);
+      requireHistory(actual?.recordType === "ArborNote" && actual.recordChangeTag === tag &&
+        actual.fields?.noteUUID?.value === uuid && actual.fields?.bodyStorageRaw?.value === "deleted" &&
+        actual.fields?.schemaEpoch?.value === 2 && actual.fields.body?.value == null &&
+        actual.fields.bodyAsset?.value == null, "deletion");
+      // Retain a genuine deletion marker. Never copy the old history bytes.
+      if (marker && envelope(marker).count === 0) yield* exportRecord(marker, zoneID, context);
+      inventory.historyReport.retired++;
+      continue;
+    }
+    const names = [key, ...Array.from({ length: 8 }, (_, i) => key + "-" + i)];
+    const fresh = await currentRows(names, zoneID, context);
+    requireHistory(fresh.has(key), group.has(key) ? "changed" : "manifest");
+    for (const row of fresh.values()) requireHistory(row.recordType === "ArborMetadataState", "format");
+    const verified = await verifiedHistory(key, fresh, check);
+    const sent = inventory.verified.get(key);
+    if (sent) {
+      requireHistory(sent.length === verified.rows.length &&
+        verified.rows.every((row, i) => sent[i] === row.recordChangeTag), "changed");
+    } else {
+      yield* emitHistory(key, verified, zoneID, context);
+    }
+    inventory.historyReport.rechecked++;
+  }
+  check();
 }
 
 const mediaField = /^(?:CD_)?(attachmentsData|additionalAudioClipsData|audioFileName)(?:_ckAsset)?$/u;
@@ -295,16 +402,8 @@ async function* exportRecord(raw, zoneID, context) {
   const { rich, asset, fingerprint, original, removed } = inspectRecord(raw, zoneID.zoneName, inventory);
   if (removed) {
     const scope = zoneID.zoneName === "ArborRichDocuments-v1" ? "rich-v1" : "web";
-    inventory.deletedHistories.add("History-" + await digest(JSON.stringify([scope, recordName])));
-  }
-  if (zoneID.zoneName === "ArborNoteVersionsV1" && recordName.startsWith("History-")) {
-    try {
-      await historyRecord(recordName, raw.fields.payloadJSON?.value, context);
-    } catch {
-      check();
-      requireHistory(false);
-    }
-    check();
+    inventory.deletedHistories.set("History-" + await digest(JSON.stringify([scope, recordName])),
+      { zone: zoneID, name: recordName, tag: recordChangeTag, uuid: raw.fields.noteUUID.value });
   }
   const key = [zoneID.zoneName, recordName];
   const fields = Object.create(null);
@@ -356,7 +455,7 @@ async function* exportRecord(raw, zoneID, context) {
  * Treat the output as provisional until iteration finishes and a second scan
  * agrees by ID and digest. No local staging, account writes or sync cursors.
  */
-export async function* readPrivateLibrary({ client, current, signal, ownerRecordName, fetchAsset = fetch, onScope }) {
+export async function* readPrivateLibrary({ client, current, signal, ownerRecordName, fetchAsset = fetch, onScope, onHistory }) {
   function check() {
     signal?.throwIfAborted();
     if (client?.databaseScope !== "private" || !current()) throw new Error("An active private iCloud session is required.");
@@ -370,10 +469,11 @@ export async function* readPrivateLibrary({ client, current, signal, ownerRecord
     }
   }
   const inventory = {
-    originals: new Map(), required: [], histories: new Map(), liveHistories: new Set(), deletedHistories: new Set(),
+    originals: new Map(), required: [], histories: new Map(), verified: new Map(), deletedHistories: new Map(),
+    historyReport: { rechecked: 0, retired: 0 },
     retained: new Set(), available: new Set()
   };
-  const context = { check, signal, fetchAsset, inventory };
+  const context = { check, signal, fetchAsset, inventory, client, verifyZone };
   check();
   const listing = await client.listRecordZones();
   check();
@@ -401,7 +501,10 @@ export async function* readPrivateLibrary({ client, current, signal, ownerRecord
     yield* exportRecord(row, { zoneName: "_defaultZone" }, context);
   }
   requireData(!pending.size);
-  for (const zoneName of [...names].sort()) {
+  // See all note tombstones before considering any version payloads.
+  const zones = [...names].filter(name => name !== historyZone).sort();
+  if (names.has(historyZone)) zones.push(historyZone);
+  for (const zoneName of zones) {
     if (["_defaultZone", collaborationZoneName, viewingZoneName].includes(zoneName)) continue;
     const zoneID = { zoneName };
     const seen = new Set(), cursors = new Set();
@@ -421,19 +524,23 @@ export async function* readPrivateLibrary({ client, current, signal, ownerRecord
         seen.add(row.recordName);
         if (row.zoneID) verifyZone(row.zoneID, zoneName);
         if (row.deleted === true) continue;
-        yield* exportRecord(row, zoneID, context);
+        if (zoneName === historyZone && row.recordName.startsWith("History-")) {
+          yield* collectHistory(row, zoneID, context);
+        } else {
+          yield* exportRecord(row, zoneID, context);
+        }
       }
       if (!page.moreComing) break;
       cursor = page.syncToken;
       cursors.add(cursor);
     }
+    if (zoneName === historyZone) yield* reconcileHistories(zoneID, context);
   }
   for (const [name, expected] of inventory.required) {
     const actual = inventory.originals.get(name);
     requireOriginal(actual && (!expected || ["digest", "name", "type", "size"].every(key => actual[key] === expected[key])));
   }
-  requireHistory(!inventory.histories.size);
-  for (const key of inventory.deletedHistories) requireHistory(!inventory.liveHistories.has(key));
   for (const reference of inventory.retained) requireOriginal(inventory.available.has(reference));
   check();
+  onHistory?.(inventory.historyReport);
 }

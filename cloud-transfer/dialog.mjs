@@ -15,7 +15,7 @@ const messages = {
   limited: "Too many attempts. Wait a few minutes and try again.",
   network: "Couldn’t connect to Arbor Cloud. Check your connection and retry.",
   MISSING_ORIGINAL: "A file is missing from iCloud. Sync it from the device that has the original, then retry.",
-  HISTORY_INCOMPLETE: "Some note history is missing in iCloud. Wait for your devices to sync before retrying.",
+  HISTORY_INCOMPLETE: "Arbor couldn’t verify saved versions. Keep your iCloud originals and check again.",
   NO_COPY: "No saved copy was found for this account.",
   EMPTY: "No private records were found to transfer. Check your iCloud account.",
   NEW_KEY_REQUIRED: "Choose Create a new key to start your first transfer.",
@@ -27,6 +27,31 @@ const messages = {
   TOO_LARGE: "This library exceeds the beta transfer limit.",
   INTEGRITY: "Arbor couldn’t verify the saved copy. Keep your iCloud originals and retry.",
 };
+
+function failureMessage(error, fallback) {
+  if (error?.code !== "HISTORY_INCOMPLETE") return messages[error?.code] || fallback;
+  const reason = {
+    lookup: "iCloud couldn’t confirm the saved versions. Reconnect to iCloud and check again.",
+    manifest: "iCloud returned version data without its index. Keep the original device and its local data.",
+    part: "A required part of a saved version is still missing after a second read. Keep the original device and its local data.",
+    digest: "The saved versions still don’t match their checksum. Pause edits on other devices and check again.",
+    format: "Arbor doesn’t recognize one of the saved history formats. Keep your originals.",
+    decode: "Arbor couldn’t read the contents of a saved version. Keep your originals.",
+    attachments: "A saved version’s file list could not be verified. Keep the original files.",
+    browser: "This browser can’t open compressed versions. Try a current browser.",
+    changed: "The history changed during the check. Pause edits on other devices and check again.",
+    deletion: "iCloud couldn’t confirm a permanent deletion. Stop edits on other devices and check again."
+  }[error.reason];
+  return (reason || messages.HISTORY_INCOMPLETE) + " Your iCloud notes haven’t been changed.";
+}
+
+function showHistory(body, history) {
+  if (!history) return;
+  if (history.rechecked) body.append(element("p",
+    "Arbor rechecked saved versions directly with iCloud. Only pieces in the verified version index are included."));
+  if (history.retired) body.append(element("p",
+    "Old versions of permanently deleted notes were left in iCloud. No deleted text was imported."));
+}
 
 function element(tag, text = "", className = "") {
   const node = document.createElement(tag);
@@ -172,6 +197,7 @@ export function installTransfer({ current, verified, verifiedCopy, blocker, sour
           onProgress:value=>{if(active()) status.textContent=receipt(value);}});
         if(!active()) return;
         page("Private library checked");
+        showHistory(body, report.history);
         body.append(element("p",describeInventory(report.counts)),
           element("p",receipt(report)),
           element("p",(report.sharedZones?"Sharing data was detected. ":"")+
@@ -179,7 +205,8 @@ export function installTransfer({ current, verified, verifiedCopy, blocker, sour
       } catch(error) {
         if(!active()) return;
         page("Check incomplete");
-        status.textContent=messages[error.code] || "Couldn’t verify all private records and files. Keep your originals and try again.";
+        status.textContent=failureMessage(error, "Couldn’t verify all private records and files. Keep your originals and try again.") +
+          " This check didn’t upload anything.";
       }
       body.append(button("Back to transfer",()=>login(signal,active)));
     });
@@ -300,6 +327,7 @@ export function installTransfer({ current, verified, verifiedCopy, blocker, sour
         if (!result?.verified) throw Object.assign(new Error(), { code: "INTEGRITY" });
         if (!check) verifiedCopy();
         page(check ? "Saved copy verified" : "Transfer verified", "Done");
+        showHistory(body, result.history);
         if(result.counts) body.append(element("p",describeInventory(result.counts)));
         body.append(element("p", receipt(result)), element("p", "Arbor read back and decrypted this copy. Your originals stay in iCloud. Choose Done and sign in with your Arbor passkey and recovery key."));
         if (check) {
@@ -318,7 +346,7 @@ export function installTransfer({ current, verified, verifiedCopy, blocker, sour
                 : "Private parts in iCloud since transfer: "+diff.added+" new, "+diff.changed+" changed, "+diff.removed+" no longer present.")+
                 " Shared notes and unsynced changes are excluded. Both libraries are unchanged.";
             } catch (error) {
-              if(active()) status.textContent=messages[error.code] || "Comparison incomplete. Both libraries are unchanged.";
+              if(active()) status.textContent=failureMessage(error, "Comparison incomplete. Both libraries are unchanged.");
             } finally { compare.disabled=false; }
           });
           body.append(compare);
@@ -331,7 +359,7 @@ export function installTransfer({ current, verified, verifiedCopy, blocker, sour
       } catch (failure) {
         preview.clear();
         if (!active()) return;
-        const message = messages[failure.code] || "Couldn’t verify the copy. Check your connection and try again with the same key.";
+        const message = failureMessage(failure, "Couldn’t verify the copy. Check your connection and try again with the same key.");
         if (failure.code === "SESSION") {
           revoke(session);
           session = null;

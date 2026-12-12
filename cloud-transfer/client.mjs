@@ -213,7 +213,10 @@ export async function transferLibrary(options) {
     packs.push({id,entries});
     entries=[]; buffer=[]; size=0;
   }
-  const read=()=>readPrivateLibrary(options);
+  let history;
+  const read=()=>readPrivateLibrary({...options,onHistory:value=>{
+    if(value.rechecked || value.retired) history=value;
+  }});
   for await (const item of read()) {
     api.check();
     const meta=await describe(item);
@@ -250,7 +253,7 @@ export async function transferLibrary(options) {
   insist(await api.head()===version,"CONFLICT");
   api.check();
   onProgress?.({stage:"complete",items:items.size,bytes});
-  return receipt;
+  return history ? {...receipt,history} : receipt;
 }
 
 // Compare only the last published import, never the editable workspace.

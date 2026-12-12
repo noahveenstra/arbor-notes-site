@@ -31,15 +31,16 @@ export function inventory() {
 // Does not need a Cloudflare login and does not create a destination version.
 export async function inspectSource({client,ownerRecordName,current,signal,onProgress,fetchAsset}) {
   const report=inventory();
-  let sharedZones=0,bytes=0,items=0;
+  let sharedZones=0,bytes=0,items=0,history;
   for await(const item of readPrivateLibrary({client,ownerRecordName,current,signal,fetchAsset,
+    onHistory:value=>{ if(value.rechecked || value.retired) history=value; },
     onScope:scope=>{sharedZones=scope.sharedZones;}})){
     report.add(item);
     bytes+=item.bytes.length;
     items++;
     onProgress?.({items,bytes});
   }
-  return {counts:report.counts,bytes,items,sharedZones};
+  return {counts:report.counts,bytes,items,sharedZones,...(history && {history})};
 }
 
 export function describeInventory({active,archived,folders,originals,tombstones,other}){

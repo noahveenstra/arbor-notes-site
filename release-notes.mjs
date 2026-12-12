@@ -1,6 +1,13 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.2.21";
+export const WEB_VERSION = "0.2.22";
 export const releaseNotes = [
+  {
+    version: "0.2.22", date: "2026-12-12",
+    Fixed: [
+      "Import from iCloud rechecks saved versions before reporting missing history. Superseded pieces and confirmed permanent deletions no longer block a verified copy.",
+      "If a required version still can’t be verified, the check explains why and leaves your iCloud originals unchanged."
+    ]
+  },
   {
     version: "0.2.21", date: "2026-12-12",
     New: [

@@ -1,6 +1,13 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.2.15";
+export const WEB_VERSION = "0.2.16";
 export const releaseNotes = [
+  {
+    version: "0.2.16", date: "2026-12-12",
+    Fixed: [
+      "Dictated notes skip hesitation words when choosing a title. Arbor can replace a filler-only generated title while keeping your own headings.",
+      "When an iPhone dictation synced in two formats, matching copies now appear once in the note list."
+    ],
+  },
   {
     version: "0.2.15", date: "2026-12-12",
     Improved: ["Your profile icon is slightly larger at the bottom of the desktop sidebar."],

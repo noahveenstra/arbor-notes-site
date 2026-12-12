@@ -650,7 +650,15 @@
     return await new Promise(resolve => {
       try {
         const request = db.transaction(["richIndexes"], "readonly").objectStore("richIndexes").get(cacheKey);
-        request.onsuccess = () => resolve(current() ? request.result || null : null);
+        request.onsuccess = () => {
+          const snapshot = current() && request.result;
+          if (Array.isArray(snapshot?.promotions)) {
+            for (const key of snapshot.promotions) {
+              if (typeof key === "string" && key.length < 1024) verifiedPromotions.add(key);
+            }
+          }
+          resolve(snapshot || null);
+        };
         request.onerror = () => resolve(null);
       } catch { resolve(null); }
     });
@@ -663,7 +671,7 @@
     return await new Promise(resolve => {
       try {
         const tx = db.transaction(["richIndexes"], "readwrite");
-        tx.objectStore("richIndexes").put({ ...snapshot, key: cacheKey });
+        tx.objectStore("richIndexes").put({ ...snapshot, key: cacheKey, promotions: [...verifiedPromotions].slice(-512) });
         tx.oncomplete = () => resolve(state.cacheKey === cacheKey && accountSessionCurrent(session));
         tx.onerror = () => resolve(false);
         tx.onabort = () => resolve(false);
@@ -828,6 +836,7 @@
     state.previewLoadErrors = new Set();
     state.previewStaleNames = new Set();
     state.notes = [];
+    verifiedPromotions.clear();
     state.folders = [];
     refreshLexicalIndex();
     state.syncToken = null;
@@ -2578,7 +2587,7 @@
     }).catch(error => { proposalModule = null; throw error; });
     void proposalModule.then(ui => {
       if (!viewing()) return;
-      const notes = [...state.notes, ...(richLibrary?.notes.values() || [])];
+      const notes = allLibraryNotes();
       const signature = JSON.stringify([browserLibraryOwner(), suggestionsEnabled(), browserOffline(),
         state.syncToken, state.folders.map(f => [f.uuid,f.path]), notes.map(n => [n.recordName,n.folderPath,n.revision || n.record?.recordChangeTag])]);
       ui.show(signature,force);
@@ -2658,8 +2667,9 @@
         if (!current() || state.loadingRecords || state.prepareInitialNotes || !state.syncToken || !richLibrary?.current()) return null;
         if (!richLibrary.discoveryReady) await richLibrary.discover(true);
         if (!current() || state.loadingRecords || state.prepareInitialNotes || !state.syncToken || !richLibrary?.discoveryReady) return null;
+        const aliases = new Set(state.notes.filter(promotedCapture).map(note=>note.recordName));
         return { records: [...state.records.values()].filter(record => cloudKitWebZone.isLibraryRecord(record, native) &&
-          Boolean(record.recordChangeTag) && !state.pendingNewNoteRecords.has(record.recordName)),
+          !aliases.has(record.recordName) && Boolean(record.recordChangeTag) && !state.pendingNewNoteRecords.has(record.recordName)),
           richNotes: [...richLibrary.notes.values()] };
       },
       readLocalFilingBody(recordName, record) {
@@ -4930,9 +4940,40 @@
     return rich ? withSharedFolder(rich) : state.notes.find(note => note.recordName === recordName);
   }
 
+  // A dictation could be saved to ArborNotes just before iPhone promoted
+  // the same capture to rich text. Never deduplicate by transcript alone.
+  function promotedCapture(note) {
+    if (!note || note.rich || !richLibrary?.current() || note.record?.recordType !== "ArborNote") return null;
+    const id = canonicalNoteID(note.uuid);
+    const rich = id && richLibrary.notes.get("rich-note-" + id);
+    if (!rich || rich.shared !== false || rich.removed || !rich.bodyFingerprint ||
+        note.record.share || note.record.parent || note.record.shareInfo || ownedShareRecord(note.record) ||
+        !note.record.recordChangeTag || !fieldValue(note.record,"createdAt") || !rich.createdAt ||
+        +new Date(note.createdAt) !== +new Date(rich.createdAt)) return null;
+    const name = note.recordName;
+    if (state.pendingArchiveIDs.has(name) || state.pendingRemoteRecords.has(name) ||
+        state.pendingNewNoteRecords.has(name) || state.noteSaveFlights.has(name) ||
+        (state.selectedRecordName === name && state.dirty) || pendingEditFor(name) || draftFor(name)) return null;
+
+    // Once verified, a later rich edit must not revive an unchanged old
+    // version. A changed Markdown tag always requires fresh comparison.
+    const key = JSON.stringify([name, note.record.recordChangeTag, id, +new Date(rich.createdAt)]);
+    if (verifiedPromotions.has(key)) return rich;
+    if (!rich.filingEligible || rich.hasAuthoredTitle || !noteBodyLoaded(note) ||
+        !/^#*\s*Untitled\s*$/iu.test(ArborMarkdown.splitMarkdownDocument(note.body).title) ||
+        !note.editorBody?.trim() || noteIsArchived(note) !== noteIsArchived(rich) ||
+        (note.folderPath || "") !== (rich.folderPath || "")) return null;
+    const lines = value => value.replace(/\r\n?/gu,"\n").replace(/\n+/gu,"\n").replace(/^\n|\n$/gu,"");
+    if (lines(note.editorBody) !== lines(rich.editorBody)) return null;
+    verifiedPromotions.add(key);
+    return rich;
+  }
+
+  const verifiedPromotions = new Set();
   function allLibraryNotes() {
-    const rich = richLibrary?.current() ? Array.from(richLibrary.notes.values(), withSharedFolder) : [];
-    return state.notes.concat(rich);
+    if (!richLibrary?.current()) return state.notes.slice();
+    const rich = Array.from(richLibrary.notes.values(), withSharedFolder);
+    return state.notes.filter(note => !promotedCapture(note)).concat(rich);
   }
 
   function manualOrderFolder(note) {
@@ -7243,7 +7284,7 @@
   function refreshLexicalNote(note) {
     if (!note) return;
     if (lexicalIndex) {
-      if (noteIsArchived(note)) lexicalIndex.remove(note.recordName);
+      if (noteIsArchived(note) || promotedCapture(note)) lexicalIndex.remove(note.recordName);
       else lexicalIndex.upsert(searchableDocument(note));
     }
     requestSemanticPreparation();
@@ -8080,7 +8121,7 @@
     richOwner = owner;
     const cacheKey = state.cacheKey, cacheSession = state.accountSession;
     const current = () => richReady === ready && browserLibraryOwner() === owner;
-    const ready = import("./rich-document/composition.mjs?v=portable-026").then(adapter => {
+    const ready = import("./rich-document/composition.mjs?v=capture-identity").then(adapter => {
       if (!current()) return;
       richLibrary = adapter.compositionLibrary({ owner, current,
         forgetIntelligence(name) { if (current()) forgetIntelligence(name,"rich",name.slice(10)); },
@@ -13510,6 +13551,10 @@
     if (launchingInvitation) { ++sharedInviteLoad; launchingInvitation = false; }
     sharedNoteDialog?.cancelOpeningLink();
     const request = ++noteOpenRequest;
+    if (richLibrary?.current() && !richLibrary.notes.has(recordName)) {
+      const promoted = promotedCapture(state.notes.find(note=>note.recordName===recordName));
+      if (promoted) recordName = promoted.recordName;
+    }
     if (richLibrary?.current() && richLibrary.notes.has(recordName)) return openRichComposition(recordName.slice("rich-note-".length), undefined, request, options);
     const tabIntent = options && options.tabIntent === "new" ? "new" : "replace";
     const session = state.accountSession;

@@ -1,6 +1,6 @@
 import { decodeDocument, encodeDocument, matchingGeneratedTitle, mergeDisjointRichEdits, portableMarkdown } from "./writer.mjs";
 import { sha256 } from "../intelligence-wire.mjs";
-import { localNoteTitle, titleSource } from "../local-note-title.mjs";
+import { localNoteTitle, titleSource, unusableGeneratedTitle } from "../local-note-title.mjs";
 import { richSourceText } from "../filing-text.mjs";
 import { newUnfiledReceipt } from "../filing-eligibility.mjs";
 import { editableDocument, remapTextSelection } from "./editor.mjs";
@@ -127,8 +127,9 @@ export function compositionLibrary({ owner, current, notice, changed, mergeText,
   const localTitles = new Map(), pendingTitles = new Map();
   function display(note) {
     if (note.archived || note.removed || !note.filingEligible) return note;
-    const generatedTitle = matchingGeneratedTitle(note, generatedTitles.get(note.recordName)) ||
-      matchingGeneratedTitle(note, localTitles.get(note.recordName));
+    const saved = matchingGeneratedTitle(note, generatedTitles.get(note.recordName));
+    const generatedTitle = unusableGeneratedTitle(saved)
+      ? matchingGeneratedTitle(note, localTitles.get(note.recordName)) : saved;
     return generatedTitle ? { ...note, title: generatedTitle, generatedTitle } : note;
   }
 

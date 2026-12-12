@@ -1,4 +1,5 @@
 import { RECIPE, canonicalID, decodeIntelligence, encodeIntelligence, isUUID, sha256 } from "./intelligence-wire.mjs";
+import { unusableGeneratedTitle } from "./local-note-title.mjs";
 import { privateFilingIds } from "./filing-private.mjs";
 
 const zone = {zoneName:"ArborIntelligenceV1"};
@@ -223,13 +224,13 @@ export function intelligenceSync({client,appleId,current,isCurrentSource,retry})
     const existing = prior?.value;
     if (!valid(s) || !eligible()) return "";
     if (existing && (existing.version!==1 || existing.noteID!==id)) return "";
-    if (existing?.bodyFingerprint===s.source) {
+    if (existing?.bodyFingerprint===s.source && !unusableGeneratedTitle(existing.title)) {
       return typeof existing.title==="string" && existing.title.trim()===existing.title &&
         !/[\r\n\u0085\u2028\u2029]/u.test(existing.title) && [...existing.title].length<=100 &&
         !/^(untitled|new note|voice note)$/iu.test(existing.title) ? existing.title : "";
     }
     const value = await generate();
-    if (!value || !eligible() || !valid(s)) return "";
+    if (unusableGeneratedTitle(value) || !eligible() || !valid(s)) return "";
     const metadata = {version:1,noteID:id,bodyFingerprint:s.source,title:value};
     await store.save(name,metadata,prior,async()=>eligible() && valid(s) &&
       (await store.verifySources([s])).has(id) && eligible() && valid(s),richZone);

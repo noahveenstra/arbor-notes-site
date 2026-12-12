@@ -120,7 +120,9 @@ export function mountExplorer({workspace, go, actions, readSource, scope}) {
     active = controller;
     const current = () => active === controller && currentScope === scope();
     const path = topic.path || [topic.title];
-    const identity = topic.identity || path;
+    const identity = topic.identity || [topic.id];
+    const session=actions.session?.();
+    const displayTitle=t=>session?.state().names[t.id] || t.title;
     const pair = other => fingerprint(JSON.stringify([topic.id, other.id].sort()));
     if (!hiddenByScope.has(key)) {
       let edges = [];
@@ -129,7 +131,7 @@ export function mountExplorer({workspace, go, actions, readSource, scope}) {
       }
       hiddenByScope.set(key, new Set(Array.isArray(edges) ? edges.filter(v => typeof v === "string") : []));
     }
-    const hidden = hiddenByScope.get(key);
+    const hidden = session ? new Set(session.state().hidden) : hiddenByScope.get(key);
     const allowed = () => topics.filter(t => t.id !== topic.id && !hidden.has(pair(t)));
     const entries = orderedPassages(verified);
     const siblings = topics.filter(t => t.id !== topic.id);
@@ -147,7 +149,7 @@ export function mountExplorer({workspace, go, actions, readSource, scope}) {
     const message = node("p", "ax-status");
     message.setAttribute("role", "status");
     side.setAttribute("aria-label", "Related ideas and sources");
-    const heading = node("h1", "", topic.title);
+    const heading = node("h1", "", displayTitle(topic));
     heading.tabIndex = -1;
     const headingCount = node("span", "");
     const tabs = node("nav", "ax-tabs");
@@ -161,7 +163,7 @@ export function mountExplorer({workspace, go, actions, readSource, scope}) {
       if (side.classList.contains("is-open")) side.querySelector("button")?.focus();
     }, "panel");
     details.setAttribute("aria-expanded", "false");
-    nav.append(mobile, browse, icon("right"), node("span", "ax-current", topic.title), details);
+    nav.append(mobile, browse, icon("right"), node("span", "ax-current", displayTitle(topic)), details);
     const study = node("div", "ax-study", nav, node("div","ax-heading", heading, headingCount), tabs, body, message);
     root.append(node("div", "ax-space", study, side));
     workspace.classList.add("is-exploring");
@@ -169,7 +171,7 @@ export function mountExplorer({workspace, go, actions, readSource, scope}) {
     const noteCount = new Set(entries.map(item => item.anchor.noteId)).size;
     const accessibleSummary = node("span","sr-only",count(noteCount)+(noteCount === 1 ? " touches" : " touch")+" on this topic.");
     headingCount.after(accessibleSummary);
-    if (manage) nav.insertBefore(button("Manage theme", "ax-save", () => manage()), details);
+    if (manage) nav.insertBefore(button(topic.identity?.[0]==="arbor" ? "Manage Arbor" : "Manage theme", "ax-save", () => manage()), details);
 
     function closeDrawer() {
       side.classList.remove("is-open");
@@ -221,17 +223,17 @@ export function mountExplorer({workspace, go, actions, readSource, scope}) {
     }
     function openRelated(topicId) {
       const related = siblings.find(item => item.id === topicId);
-      if (related) go({view: related.identity ? "collection" : "topic", topicId});
+      if (related) go({view: related.identity?.[0]==="theme" && route.view==="collection" ? "collection" : "topic", topicId});
     }
     function renderSide() {
       side.replaceChildren(iconButton("Close related ideas","close","ax-close", () => { closeDrawer(); details.focus(); }));
       const related = model?.related || [];
       side.append(node("h3","","Related ideas"));
       for (const rel of related.slice(0,6)) {
-        side.append(sideRow(rel.title,"link",count(rel.noteCount),() => openRelated(rel.id),rel === related[0],true));
+        side.append(sideRow(displayTitle(rel),"link",count(rel.noteCount),() => openRelated(rel.id),rel === related[0],true));
       }
       if (!related.length) side.append(node("p","ax-empty",pending ? "Checking connections on this device…" : "No other topic has enough support yet."));
-      side.append(node("div","ax-rule"),node("h3","","Sources in " + topic.title));
+      side.append(node("div","ax-rule"),node("h3","","Sources in " + displayTitle(topic)));
       for (const [id,label,glyph] of voiceGroups) {
         const size = entries.filter(item => voiceOf(item) === id).length;
         if (size) side.append(sideRow(label,glyph,size,() => switchTab("all",id),filter===id,false));
@@ -288,7 +290,7 @@ export function mountExplorer({workspace, go, actions, readSource, scope}) {
     }
 
     function drawBody() {
-      const answers = actions.answers(identity);
+      const answers = [...new Map([...actions.answers(identity), ...actions.answers(path)].map(a=>[a.noteId,a])).values()];
       const answerIds = new Set(answers.map(a => a.noteId));
       const total = new Set([...entries.map(e => e.source.noteId), ...answerIds]).size;
       headingCount.textContent = topic.noteCount > noteCount
@@ -297,19 +299,20 @@ export function mountExplorer({workspace, go, actions, readSource, scope}) {
       body.replaceChildren();
       const tag = (label, detail) => body.append(node("div","ax-intro",node("h2","",label),node("p","",detail)));
       if (tab === "manage") {
-        tag("Manage connections","Hidden connections stay out of this browser’s suggestions. Your notes stay unchanged.");
+        tag("Manage connections","Hidden connections stay out of suggestions on synced devices. Your notes stay unchanged.");
         for (const other of siblings) {
           const id = pair(other);
           const toggle = button(hidden.has(id) ? "Restore" : "Hide", "", () => {
             if (hidden.has(id)) hidden.delete(id); else hidden.add(id);
-            if (currentScope !== "sample") {
+            if(session)session.edit({kind:"hidden",key:id,value:hidden.has(id)});
+            else if (currentScope !== "sample") {
               try { localStorage.setItem(key, JSON.stringify([...hidden])); }
               catch { error = "This change is available only until you leave this session."; }
             }
             analyze();
             toggle.textContent = hidden.has(id) ? "Restore" : "Hide";
           });
-          body.append(node("div","ax-manage-row",other.title,toggle));
+          body.append(node("div","ax-manage-row",displayTitle(other),toggle));
         }
         body.append(button("Back to overview","ax-back",() => switchTab("overview"),"back"));
         return;
@@ -340,7 +343,7 @@ export function mountExplorer({workspace, go, actions, readSource, scope}) {
       const supporting = model?.evidence?.map(p => ledger.get(passageKey(p))).filter(Boolean) || [];
       if (relation && supporting.length && model.reading) {
         const insight = node("div","ax-insight",
-          button(topic.title + " and " + relation.title.replace(/^[A-Z](?=[a-z])/, letter => letter.toLowerCase()), "ax-link", () => openRelated(relation.id), "link"),
+          button(displayTitle(topic) + " and " + displayTitle(relation).replace(/^[A-Z](?=[a-z])/, letter => letter.toLowerCase()), "ax-link", () => openRelated(relation.id), "link"),
           node("p","",model.reading));
         body.append(insight);
       }
@@ -383,10 +386,13 @@ export function mountExplorer({workspace, go, actions, readSource, scope}) {
         const eligible = candidate => ({...candidate, passages: candidate.passages.filter(p =>
           readSource(p.noteId)?.body.slice(p.start, p.end) === p.excerpt
         )});
-        const result = await analyzeArbor({
-          topic: {...topic, passages: verified.map(item => item.passage)},
-          topics: candidates.slice(0, 12).map(eligible), signal: controller.signal
-        });
+        const focus={...topic, passages: verified.map(item => item.passage)};
+        const others=candidates.slice(0,12).map(eligible);
+        const compute=()=>analyzeArbor({topic:focus,topics:others,signal:controller.signal});
+        const refs=[focus,...others].flatMap(t=>t.passages);
+        const valid=()=>current() && run===seq && refs.every(p=>readSource(p.noteId)?.body.slice(p.start,p.end)===p.excerpt);
+        const result=session ? await session.analysis(focus,others,compute,valid,
+          refs.every(p=>readSource(p.noteId)?.portable)) : await compute();
         if (!current() || run !== seq) return;
         const support = await verifyPassages(result.evidence, readSource);
         const allCurrent = result.related.every(rel => {

@@ -170,7 +170,7 @@
   let arborsBeta;
   let arborsBetaModule;
   let arborsSyncModule;
-  let arborsSavedSync;
+  let arborsSavedSync, arborsExploration;
   let appearanceSyncModule;
   let appearanceSavedSync;
   let appearanceSyncStart;
@@ -22815,6 +22815,13 @@
       setMobileNavigationOpen(!frame.classList.contains("sidebar-open"));
     });
     $("mobile-sidebar-scrim").addEventListener("click", closeMobileNavigation);
+    $("apple-sign-out-button")?.addEventListener("click", event=>{
+      if ((arborsExploration?.pending || arborsSavedSync?.hasPending()) &&
+          !window.confirm("Some Arbor changes haven’t synced. Signing out will clear those changes from this browser. Sign out anyway?")) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    }, true);
     $("arbors-beta-launch").addEventListener("click", openArborsBeta);
     $("arbors-workspace").querySelector(".arbors-beta-menu").addEventListener("click", function () {
       setMobileNavigationOpen(!frame.classList.contains("sidebar-open"));
@@ -23476,7 +23483,10 @@
     const enabled = arborsBetaEnabled();
     $("arbors-beta-launch").hidden = !enabled;
     $("settings-arbors-beta").checked = enabled;
-    if (enabled) arborsBeta?.syncSourceReturn();
+    if (enabled) {
+      arborsBeta?.syncSourceReturn();
+      if (!state.demo && state.database && !arborsSavedSync) void savedArborContext().catch(()=>{});
+    }
     else {
       arborsBeta?.reset();
       stopSavedArborSync();
@@ -23502,7 +23512,11 @@
     return {
       noteId: note.recordName,
       title: editing ? $("note-title").value || note.title : note.title,
+      authoredTitle: note.rich && !note.hasAuthoredTitle ? "" : note.title,
+      portable: !editing && (note.rich ? note.filingEligible && !!note.bodyFingerprint :
+        !state.pendingNewNoteRecords.has(note.recordName) && !state.pendingRemoteRecords.has(note.recordName)),
       body: editing ? currentEditorBodyMarkdown() : note.editorBody,
+      modifiedAt: note.modifiedAt,
       createdAt: note.createdAt
     };
   }
@@ -23596,6 +23610,8 @@
   }
 
   function stopSavedArborSync() {
+    arborsExploration?.dispose();
+    arborsExploration = null;
     arborsSavedSync?.dispose();
     arborsSavedSync = null;
     state.arborSyncStatus = null;
@@ -23736,7 +23752,9 @@
     if (!state.demo && state.database && state.arborCloudKitTransport && arborsSavedSync?.accountId !== accountId) {
       try {
         arborsSyncModule ||= import("./arbor-cloudkit-sync.mjs");
-        const { createArborStateSync } = await arborsSyncModule;
+        const [{ createArborStateSync },{arborSession}] = await Promise.all([
+          arborsSyncModule,import("./arbor-session.mjs")
+        ]);
         if (session !== state.accountSession || !arborsBetaEnabled() || accountId !== state.connectionUserID) return null;
         if (arborsSavedSync?.accountId !== accountId) {
           stopSavedArborSync();
@@ -23746,12 +23764,22 @@
             environment: config.environment || "development",
             apiToken: String(config.apiToken || ""),
             authTokenStore: transport.authTokenStore,
-            fetchImpl: transport.fetch
+            fetchImpl: (url,init)=>transport.fetchForSession(url,init,current)
           });
+          const scope=arborsBetaScope();
+          const current=()=>accountSessionCurrent(session) && accountId===state.connectionUserID &&
+            scope===arborsBetaScope() && arborsBetaEnabled() && state.arborCloudKitTransport===transport;
+          arborsExploration=arborSession({storage:window.localStorage,scope,accountId,client,current,
+            refreshVisible:()=>{
+              if ($("arbors-workspace").hidden) return false;
+              void arborsSavedSync?.sync();
+              return true;
+            },
+            onChange:()=>document.dispatchEvent(new Event("arbor:exploration-updated"))});
           arborsSavedSync = createArborStateSync({
             storage: window.localStorage,
             accountId, client,
-            isCurrent: () => accountSessionCurrent(session) && arborsBetaEnabled(),
+            isCurrent: current,
             onStatus(status) {
               state.arborSyncStatus = status;
               document.dispatchEvent(new CustomEvent("arbor:sync-status-changed", { detail: status }));
@@ -23759,6 +23787,7 @@
             onState() { document.dispatchEvent(new Event("arbor:state-sync-updated")); }
           });
           arborsSavedSync.start();
+          void arborsExploration.start();
         }
       } catch (_) {
         arborsSyncModule = null;
@@ -23780,8 +23809,9 @@
     if (!arborsBetaEnabled()) return;
     const session = state.accountSession;
     try {
-      arborsBetaModule ||= import("./arbors-beta.mjs");
+      arborsBetaModule ||= import("./arbors-beta.mjs?v=portable-v1");
       const { mountArborsBeta } = await arborsBetaModule;
+      if (!state.demo) await savedArborContext();
       if (session !== state.accountSession || !arborsBetaEnabled()) return;
       arborsBeta ||= mountArborsBeta({
         workspace: $("arbors-workspace"),
@@ -23802,12 +23832,16 @@
         isActive: isActiveArborNote,
         selectedNote: historyNoteId,
         reflectionScope: arborsBetaScope,
+        session: () => arborsExploration,
+        savedState: () => arborsSavedSync?.store.getState(),
         writeNote: writeArborReflection,
         discardUntouched: discardUntouchedReflection,
         openSource: openArborSource
       });
       closeMobileNavigation();
       closeSearchResults(false);
+      void arborsSavedSync?.sync();
+      void arborsExploration?.sync();
       arborsBeta.open();
     } catch (_) {
       arborsBetaModule = null;

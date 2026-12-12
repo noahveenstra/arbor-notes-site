@@ -1,6 +1,6 @@
-import { decodeArborSyncPayload, encodeArborSyncPayload, mergeArborStates } from "./check-622145cfd2713f3a-arbor-wire.mjs";
-import { projectArborTopics } from "./check-622145cfd2713f3a-arbor-view.js";
-export { fingerprint } from "./check-622145cfd2713f3a-arbor-reflection.mjs";
+import { decodeArborSyncPayload, encodeArborSyncPayload, mergeArborStates } from "./arbor-wire.mjs";
+import { projectArborTopics } from "./arbor-view.js";
+export { fingerprint } from "./arbor-reflection.mjs";
 
 const empty = () => ({version:2, definitions:{arbors:[],themes:[]},corrections:[],snapshots:[],redactedNoteIds:[]});
 const saved = raw => raw == null || raw === "" ? empty() : decodeArborSyncPayload(raw);

@@ -1,11 +1,8 @@
 import {
-  ARBOR_STATE_MAX_BYTES,
   ARBOR_SYNC_PENDING_PREFIX,
   ARBOR_SYNC_SUCCESS_PREFIX,
   ARBOR_STATE_STORAGE_PREFIX,
-  ARBOR_STATE_VERSION,
-  createArborStateStore,
-  normalizeArborState
+  createArborStateStore
 } from "./arbor-state.js";
 import { CloudKitEncryptedWebServices, createCloudKitAuthTransport } from "./cloudkit-encrypted-web-services.mjs?v=arb-441-fixed-length-upload-20261204";
 
@@ -14,8 +11,9 @@ export const ARBOR_SYNC_RECORD_TYPE = "ArborMetadataState";
 export const ARBOR_SYNC_RECORD_NAME = "state";
 export const ARBOR_SYNC_FIELD = "payloadJSON";
 export { ARBOR_SYNC_PENDING_PREFIX };
-export const ARBOR_SYNC_ENVELOPE_FORMAT = "arbor-knowledge-state";
-export const ARBOR_SYNC_ENVELOPE_VERSION = 1;
+import {encodeArborSyncPayload,decodeArborSyncPayload,mergeArborStates} from "./arbor-wire.mjs";
+export {encodeArborSyncPayload,decodeArborSyncPayload,mergeArborStates,getSnapshotBranches,
+  ARBOR_SYNC_ENVELOPE_FORMAT,ARBOR_SYNC_ENVELOPE_VERSION} from "./arbor-wire.mjs";
 export const ARBOR_SYNC_MAX_ATTEMPTS = 4;
 
 const encoder = new TextEncoder();
@@ -44,104 +42,6 @@ async function stateFingerprint(state) {
   if (!globalThis.crypto || !globalThis.crypto.subtle) throw new Error("This browser cannot verify the locally synced Arbor revision.");
   const digest = await globalThis.crypto.subtle.digest("SHA-256", encoder.encode(stableJSON(state)));
   return Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, "0")).join("");
-}
-
-function noteIds(state) {
-  return Array.from(new Set(state.redactedNoteIds || []));
-}
-
-function canonicalWithRedactions(state, redactedNoteIds) {
-  return normalizeArborState({
-    ...state,
-    redactedNoteIds
-  });
-}
-
-function mergeIdentified(left, right, label) {
-  const merged = new Map(left.map(item => [item.id, item]));
-  right.forEach(item => {
-    const existing = merged.get(item.id);
-    if (existing && stableJSON(existing) !== stableJSON(item)) {
-      throw new Error(`Arbor sync found conflicting ${label} content for the same ID.`);
-    }
-    if (!existing) merged.set(item.id, item);
-  });
-  return Array.from(merged.values()).sort((a, b) => a.id.localeCompare(b.id));
-}
-
-function mergeCorrections(left, right) {
-  const merged = new Map(left.map(item => [item.id, item]));
-  right.forEach(item => {
-    const existing = merged.get(item.id);
-    if (!existing) {
-      merged.set(item.id, item);
-      return;
-    }
-    const existingBase = { ...existing };
-    const incomingBase = { ...item };
-    delete existingBase.undo;
-    delete incomingBase.undo;
-    if (stableJSON(existingBase) !== stableJSON(incomingBase)) {
-      throw new Error("Arbor sync found conflicting correction content for the same ID.");
-    }
-    if (existing.undo.status === "undone" && item.undo.status === "undone" &&
-        stableJSON(existing.undo.restore) !== stableJSON(item.undo.restore)) {
-      throw new Error("Arbor sync found incompatible undo records for the same correction.");
-    }
-    if (existing.undo.status !== "undone" && item.undo.status === "undone") merged.set(item.id, item);
-    else if (existing.undo.status === "undone" && item.undo.status === "undone" && item.undo.at < existing.undo.at) merged.set(item.id, item);
-  });
-  return Array.from(merged.values()).sort((a, b) => a.id.localeCompare(b.id));
-}
-
-/** Union stable user state while preserving conflicts instead of choosing a winner. */
-export function mergeArborStates(leftInput, rightInput) {
-  const left = normalizeArborState(leftInput);
-  const right = normalizeArborState(rightInput);
-  const redactedNoteIds = Array.from(new Set([...noteIds(left), ...noteIds(right)])).sort();
-  const leftSafe = canonicalWithRedactions(left, redactedNoteIds);
-  const rightSafe = canonicalWithRedactions(right, redactedNoteIds);
-  const snapshots = mergeIdentified(leftSafe.snapshots, rightSafe.snapshots, "snapshot");
-  return normalizeArborState({
-    version: ARBOR_STATE_VERSION,
-    definitions: {
-      arbors: mergeIdentified(leftSafe.definitions.arbors, rightSafe.definitions.arbors, "Arbor definition"),
-      themes: mergeIdentified(leftSafe.definitions.themes, rightSafe.definitions.themes, "theme definition")
-    },
-    corrections: mergeCorrections(leftSafe.corrections, rightSafe.corrections),
-    snapshots,
-    redactedNoteIds
-  });
-}
-
-export function getSnapshotBranches(stateOrSnapshots) {
-  const snapshots = Array.isArray(stateOrSnapshots) ? stateOrSnapshots : stateOrSnapshots && stateOrSnapshots.snapshots || [];
-  const parentIds = new Set(snapshots.flatMap(snapshot => snapshot.parentSnapshotIds || []));
-  return snapshots.filter(snapshot => !parentIds.has(snapshot.id))
-    .slice()
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
-}
-
-export function encodeArborSyncPayload(stateInput, maxBytes = ARBOR_STATE_MAX_BYTES) {
-  const state = normalizeArborState(stateInput);
-  const serialized = stableJSON({ format: ARBOR_SYNC_ENVELOPE_FORMAT, version: ARBOR_SYNC_ENVELOPE_VERSION, state });
-  if (encoder.encode(serialized).byteLength > maxBytes) throw new RangeError("The merged Arbor state is too large to sync. Keep the local copy and reduce its size before retrying.");
-  return serialized;
-}
-
-export function decodeArborSyncPayload(serialized) {
-  if (typeof serialized !== "string" || encoder.encode(serialized).byteLength > ARBOR_STATE_MAX_BYTES) {
-    throw new TypeError("The CloudKit Arbor payload is missing or exceeds its recovery limit.");
-  }
-  let payload;
-  try { payload = JSON.parse(serialized); }
-  catch (_) { throw new TypeError("The CloudKit Arbor payload is corrupt; the local copy was preserved."); }
-  if (!payload || typeof payload !== "object" || Array.isArray(payload) ||
-      Object.keys(payload).sort().join(",") !== "format,state,version" ||
-      payload.format !== ARBOR_SYNC_ENVELOPE_FORMAT || payload.version !== ARBOR_SYNC_ENVELOPE_VERSION) {
-    throw new TypeError("The CloudKit Arbor payload uses an unsupported format; the local copy was preserved.");
-  }
-  return normalizeArborState(payload.state);
 }
 
 export function createArborCloudKitTransport({ containerIdentifier, environment, apiToken, fetchImpl, initialToken } = {}) {
@@ -247,7 +147,13 @@ export function createArborStateSync(options) {
     try {
       const record = await client.lookupRecord(ARBOR_SYNC_RECORD_NAME, [ARBOR_SYNC_FIELD], zoneID);
       const field = record && record.fields && record.fields[ARBOR_SYNC_FIELD];
-      if (!field || typeof field.value !== "string") throw new TypeError("The CloudKit Arbor record has no encrypted payload; the local copy was preserved.");
+      const zone=record?.zoneID;
+      if (record?.recordType!==ARBOR_SYNC_RECORD_TYPE || record.recordName!==ARBOR_SYNC_RECORD_NAME ||
+          record.share || record.parent || record.shareInfo || record.deleted || record.serverErrorCode ||
+          (zone && (zone.zoneName!==ARBOR_SYNC_ZONE ||
+            [zone.ownerName,zone.ownerRecordName].some(v=>v && v!==accountId && v!=="_defaultOwner"))))
+        throw new TypeError("Unexpected private Arbor record");
+      if (!field || field.isEncrypted===false || typeof field.value !== "string") throw new TypeError("The CloudKit Arbor record has no encrypted payload; the local copy was preserved.");
       if (!record.recordChangeTag) throw new TypeError("The CloudKit Arbor record has no change tag; the local copy was preserved.");
       return { record, state: decodeArborSyncPayload(field.value) };
     } catch (error) {
@@ -329,11 +235,12 @@ export function createArborStateSync(options) {
           }
           if (!current()) return false;
           if (revision !== localRevision) continue;
-          store.replaceFromSync(merged);
+          const changed=stableJSON(merged)!==stableJSON(localState);
+          if(changed)store.replaceFromSync(merged);
           await markSynced(merged);
           if (revision !== localRevision) { setPending(true); continue; }
           report("synced", "Arbor state is synced with iCloud.");
-          announceState();
+          if(changed)announceState();
           return true;
         }
         if (!current()) return false;

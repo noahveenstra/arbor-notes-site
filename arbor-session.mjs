@@ -1,6 +1,6 @@
-import { mergeExploration, readExploration, changeExploration, migrateExploration } from "./check-622145cfd2713f3a-arbor-portable.mjs";
-import { analysisKey, discoveryKey, orderedSources, reuseWork } from "./check-622145cfd2713f3a-arbor-work.mjs";
-import { privateFilingIds } from "./check-622145cfd2713f3a-filing-private.mjs";
+import { mergeExploration, readExploration, changeExploration, migrateExploration } from "./arbor-portable.mjs";
+import { analysisKey, discoveryKey, orderedSources, reuseWork, unpackWork } from "./arbor-work.mjs";
+import { privateFilingIds } from "./filing-private.mjs";
 
 const base="arbor.web.arbors-beta.v1.";
 const record="exploration-v1";
@@ -51,15 +51,18 @@ export function arborTransport({client,accountId,current}){
   return {read:async name=>(await lookup(name))?.raw??null,merge};
 }
 
-export function arborSession({storage,scope,accountId,client,current,onChange=()=>{},onPending=()=>{}}){
+export function arborSession({storage,scope,accountId,client,current,onChange=()=>{},onPending=()=>{},refreshVisible=()=>false}){
   const suffix=encodeURIComponent(scope),key=base+"exploration."+suffix,cacheKey=base+"work."+suffix;
   const cloud=arborTransport({client,accountId,current:()=>!closed && current()});
   let closed=false,flight,timer,version=0,pending=false;
   const live=()=>!closed && current();
-  const listeners=[], work=new Map(), inflight=new Map();
+  const listeners=[], work=new Map(), inflight=new Map(), confirmed=new Set();
   const get=()=>storage.getItem(key);
   const readLegacy=(tag,def)=>JSON.parse(storage.getItem(base+tag+"."+suffix) || def);
-  let raw=migrateExploration(get(),readLegacy("reflections",'{"answers":[],"hidden":[]}'),readLegacy("hidden","[]"));
+  let raw=mergeExploration(get(),null);
+  try {
+    raw=migrateExploration(raw,readLegacy("reflections",'{"answers":[],"hidden":[]}'),readLegacy("hidden","[]"));
+  } catch { /* Leave malformed legacy entries untouched for recovery. */ }
   const state=()=>readExploration(raw);
   const setPending=value=>{pending=value;onPending(value);};
   function persist(){
@@ -67,7 +70,7 @@ export function arborSession({storage,scope,accountId,client,current,onChange=()
     raw=mergeExploration(raw,get());
     if(raw!==get())storage.setItem(key,raw);
   }
-  if(JSON.parse(raw).entries.length)persist();
+  if(JSON.parse(raw).entries.length && raw!==get()){setPending(true);try{persist();}catch{ /* Retry on sync. */ }}
   try {
     for(const [name,value] of readLegacy("work","[]")) {
       if(typeof value==="string" && /^(discovery|analysis)-v1-[0-9a-f]{64}$/.test(name))work.set(name,value);
@@ -89,7 +92,7 @@ export function arborSession({storage,scope,accountId,client,current,onChange=()
     raw=changeExploration(mergeExploration(raw,get()),{...change,at:Date.now()});
     version++;
     setPending(true);
-    try{persist();}finally{schedule();}
+    try{persist();}catch{ /* Keep in memory until the cloud write succeeds. */ }finally{schedule();}
   }
   async function sync(){
     if(!live())return false;
@@ -124,6 +127,10 @@ export function arborSession({storage,scope,accountId,client,current,onChange=()
   }
   function start(){
     watch(globalThis.window,"online",()=>schedule());
+    const poll=setInterval(()=>{
+      if(live() && !globalThis.document?.hidden && refreshVisible())schedule();
+    },60000);
+    listeners.push(()=>clearInterval(poll));
     watch(globalThis.window,"focus",()=>schedule());
     watch(globalThis.document,"visibilitychange",()=>{if(!document.hidden)schedule();});
     watch(globalThis.window,"storage",e=>{if(e.key===key && e.newValue)schedule();});
@@ -144,22 +151,27 @@ export function arborSession({storage,scope,accountId,client,current,onChange=()
     const eligible=()=>live() && valid();
     const refs=notes || [topic,...topics].flatMap(t=>t.passages);
     const read=async name=>{
-      if(work.has(name))return work.get(name);
+      if(work.has(name) && (!share || confirmed.has(name)))return work.get(name);
+      if(work.has(name) && unpackWork({kind,key,notes,topic,topics},work.get(name))){
+        try{await save(name,work.get(name));}catch{}
+        return work.get(name);
+      }
       if(!share)return null;
       const value=await cloud.read(name);
-      if(value && eligible())remember(name,value);
+      if(value && eligible()){remember(name,value);confirmed.add(name);}
       return value;
     };
     const save=async(name,value)=>{
       if(!eligible())return;
       remember(name,value);
       if(!share || !await verify(refs) || !eligible())return;
-      await cloud.merge(name,prior=>prior??value,eligible);
+      const result=await cloud.merge(name,prior=>unpackWork({kind,key,notes,topic,topics},prior)?prior:value,eligible);
+      if(eligible()){remember(name,result);confirmed.add(name);}
     };
-    if(inflight.has(name)){
+    while(inflight.has(name)){
       try{await inflight.get(name);}catch{}
     }
-    const op=reuseWork({kind,key,notes,topic,topics,compute,valid:eligible,read,save});
+    const op=reuseWork({kind,key,notes,topic,topics,compute,valid:eligible,read,save,remember});
     inflight.set(name,op);
     try{return await op;}finally{if(inflight.get(name)===op)inflight.delete(name);}
   }

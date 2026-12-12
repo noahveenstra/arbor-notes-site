@@ -1,6 +1,12 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.2.9";
+export const WEB_VERSION = "0.2.10";
 export const releaseNotes = [
+  {
+    version: "0.2.10", date: "2026-12-11",
+    Improved: [
+      "Arbors Beta syncs saved themes, hidden connections and reflection history with iPhone. Matching discoveries and readings can open without running the model again."
+    ],
+  },
   {
     version: "0.2.9", date: "2026-12-11",
     Improved: [

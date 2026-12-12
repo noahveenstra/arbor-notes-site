@@ -745,6 +745,40 @@ function setPanelVisible(panel, visible) {
   panel.inert = !visible;
 }
 
+export async function projectArborTopics(state,context,preferred,includeEmpty=false) {
+    const { arbors, themes } = state.definitions;
+    const latest = chooseLatestSnapshot(state.snapshots,preferred);
+    const items = await resolveSnapshotEvidence(latest, context, themes, state.corrections);
+    const overrides = activeThemeOverrides(state.corrections);
+    const visible = flattenVisibleTree(buildThemeTree(themes, state.corrections));
+    const visibleIds = new Set(visible.map(theme => theme.id));
+    const usable = items.filter(item => item.anchor && item.status === "resolved" && item.citation.themeIds.every(id => visibleIds.has(id)));
+    const voices = { writer: "first-person", attributed: "attributed", "saved-source": "quoted", "reference-only": "reference" };
+    const result = visible.flatMap(theme => {
+      const branch = themePath(theme.id, themes, state.corrections);
+      const arbor = arbors.find(candidate => candidate.id === theme.arborId);
+      if (!arbor || !branch) return [];
+      const label = overrides.labels.get(arbor.id) || arbor.label;
+      const path = label === branch.labels[0] ? branch.labels : [label, ...branch.labels];
+      const passages = collectThemeItems(usable, theme.id).map(({anchor, citation}) => ({
+        noteId: anchor.noteId, start: anchor.start, end: anchor.end, excerpt: anchor.excerpt,
+        voice: voices[citation.sourceType] || "unknown", attribution: citation.attribution
+      }));
+      if (!includeEmpty && !passages.length) return [];
+      return [{ id: theme.id, title: theme.visibleLabel, primary:true, connections:[], path, identity: ["theme", theme.id], passages,
+        noteCount: new Set(passages.map(p => p.noteId)).size }];
+    });
+    if (!includeEmpty) return result;
+    for (const root of arbors) {
+      const title = overrides.labels.get(root.id) || root.label;
+      const children = result.filter(t=>themes.some(theme=>theme.id===t.id && theme.arborId===root.id));
+      const passages = [...new Map(children.flatMap(t=>t.passages).map(p=>[JSON.stringify([p.noteId,p.start,p.end]),p])).values()];
+      result.push({id:root.id,title,path:[title],identity:["arbor",root.id],primary:true,connections:[],
+        noteCount:new Set(passages.map(p=>p.noteId)).size,passages});
+    }
+    return result;
+}
+
 export function mountArborView(options) {
   const settings = options || {};
   const panel = settings.panel;
@@ -1338,31 +1372,8 @@ export function mountArborView(options) {
     if (!context?.ready || token !== moduleState.renderToken) return [];
     ensureStore(context);
     const state = currentState();
-    const { arbors, themes } = state.definitions;
-    const branches = getSnapshotBranches(state.snapshots);
-    const latest = branches.find(item => item.id === moduleState.activeBranchSnapshotId) || chooseLatestSnapshot(state.snapshots);
-    if (!latest) return [];
-    const items = await resolveSnapshotEvidence(snapshotForView(latest), context, themes, state.corrections);
-    if (token !== moduleState.renderToken) return [];
-    const overrides = activeThemeOverrides(state.corrections);
-    const visible = flattenVisibleTree(buildThemeTree(themes, state.corrections));
-    const visibleIds = new Set(visible.map(theme => theme.id));
-    const usable = items.filter(item => item.anchor && item.status === "resolved" && item.citation.themeIds.every(id => visibleIds.has(id)));
-    const voices = { writer: "first-person", attributed: "attributed", "saved-source": "quoted", "reference-only": "reference" };
-    return visible.flatMap(theme => {
-      const branch = themePath(theme.id, themes, state.corrections);
-      const arbor = arbors.find(candidate => candidate.id === theme.arborId);
-      if (!arbor || !branch) return [];
-      const label = overrides.labels.get(arbor.id) || arbor.label;
-      const path = label === branch.labels[0] ? branch.labels : [label, ...branch.labels];
-      const passages = collectThemeItems(usable, theme.id).map(({anchor, citation}) => ({
-        noteId: anchor.noteId, start: anchor.start, end: anchor.end, excerpt: anchor.excerpt,
-        voice: voices[citation.sourceType] || "unknown", attribution: citation.attribution
-      }));
-      if (!passages.length) return [];
-      return [{ id: theme.id, title: theme.visibleLabel, path, identity: ["theme", theme.id], passages,
-        noteCount: new Set(passages.map(p => p.noteId)).size }];
-    });
+    const result = await projectArborTopics({...state,snapshots:state.snapshots.map(snapshotForView)},context,moduleState.activeBranchSnapshotId);
+    return token===moduleState.renderToken ? result : [];
   }
 
   function handleSyncedState() {

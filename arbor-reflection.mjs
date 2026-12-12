@@ -1,4 +1,4 @@
-// Reflection links are browser-local, like the opt-in. The account-cache wipe
+// Retain the legacy local keys during migration. The account-cache wipe
 // covers this prefix. No prompt, title, passage or answer text goes in storage.
 const prefix = "arbor.web.arbors-beta.v1.reflections.";
 const normalize = value => String(value).normalize("NFKC").toLowerCase().trim().replace(/\s+/gu, " ");
@@ -20,7 +20,7 @@ function keys(question, meaning) {
   return ids;
 }
 
-export function reflectionLinks({ scope, readSource, storage }) {
+export function reflectionLinks({ scope, readSource, storage, session }) {
   const name = prefix + encodeURIComponent(scope);
   let links = { answers: [], hidden: [] };
   try {
@@ -33,7 +33,13 @@ export function reflectionLinks({ scope, readSource, storage }) {
     }
   } catch { /* Storage unavailable. Keep this session usable. */ }
 
-  function save() {
+  function refresh() {
+    if (!session) return;
+    const state=session.state();
+    links={answers:state.answers,hidden:state.dismissed};
+  }
+  function save(change) {
+    if(session){session.edit(change);return;}
     try { storage?.setItem(name, JSON.stringify(links)); }
     catch { /* A full browser store must never interrupt writing. */ }
   }
@@ -45,31 +51,39 @@ export function reflectionLinks({ scope, readSource, storage }) {
 
   return {
     link(id, question, path, meaning) {
+      refresh();
       if (!id || !path.length || links.answers.some(answer => answer.id === id)) return;
       links.answers.unshift({ id, path: path.map(fingerprint), keys: keys(question, meaning) });
-      save();
+      save({kind:"answer",key:id,value:links.answers[0]});
     },
     answers(path) {
+      refresh();
       const location = path.map(fingerprint);
       return links.answers.filter(answer => location.length && location.every((value, i) => value === answer.path[i]))
         .map(answer => readSource(answer.id)).filter(Boolean);
     },
     answered(question, path, meaning) {
+      refresh();
       const same = matches(question, meaning);
       return links.answers.some(answer => same(answer.keys) && readSource(answer.id));
     },
     dismissed(question, path, meaning) {
+      refresh();
       return links.hidden.some(matches(question, meaning));
     },
     dismiss(question, path, meaning) {
+      refresh();
       if (links.hidden.some(matches(question, meaning))) return;
-      links.hidden.push(keys(question, meaning));
-      save();
+      const value=keys(question,meaning);
+      links.hidden.push(value);
+      save({kind:"dismissed",key:value[0],value});
     },
     undoDismiss(question, path, meaning) {
+      refresh();
       const same = matches(question, meaning);
+      const removed=links.hidden.filter(same);
       links.hidden = links.hidden.filter(ids => !same(ids));
-      save();
+      for(const ids of removed) save({kind:"dismissed",key:ids[0],value:null});
     }
   };
 }

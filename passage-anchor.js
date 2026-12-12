@@ -4,6 +4,7 @@ const CONTEXT_CODE_UNITS = 96;
 
 async function sha256(text) {
   if (!globalThis.crypto || !globalThis.crypto.subtle) {
+    if(globalThis.webkit?.messageHandlers?.digest) return globalThis.webkit.messageHandlers.digest.postMessage(String(text));
     throw new Error("SHA-256 is unavailable in this browser context");
   }
   const bytes = new TextEncoder().encode(String(text));

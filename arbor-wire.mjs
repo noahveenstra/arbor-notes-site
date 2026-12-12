@@ -1,4 +1,4 @@
-import {ARBOR_STATE_MAX_BYTES,ARBOR_STATE_VERSION,normalizeArborState} from "./check-ed516656e0507eb1-arbor-state.js";
+import {ARBOR_STATE_MAX_BYTES,ARBOR_STATE_VERSION,normalizeArborState} from "./arbor-state.js";
 export const ARBOR_SYNC_ENVELOPE_FORMAT = "arbor-knowledge-state";
 export const ARBOR_SYNC_ENVELOPE_VERSION = 1;
 const encoder = new TextEncoder();

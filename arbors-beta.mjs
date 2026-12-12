@@ -1,5 +1,6 @@
 import { reflectionLinks, showReflectionContext } from "./arbor-reflection.mjs";
-import { mountArborView } from "./arbor-view.js";
+import { orderedSources } from "./arbor-work.mjs";
+import { projectArborTopics, mountArborView } from "./arbor-view.js";
 import { mountExplorer, verifyPassages } from "./arbor-explorer.mjs";
 
 function element(tag, className, text) {
@@ -20,7 +21,7 @@ function noteCount(count) {
   return count + (count === 1 ? " note" : " notes");
 }
 
-export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, readLibrary, readSource, isActive, selectedNote, openSource, reflectionScope, writeNote, discardUntouched, savedAPI, onVisibility, pushVisit }) {
+export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, readLibrary, readSource, isActive, selectedNote, openSource, reflectionScope, writeNote, discardUntouched, savedAPI, onVisibility, pushVisit, session=()=>null, savedState=()=>null }) {
   const heading = workspace.querySelector("#arbors-beta-title");
   const content = workspace.querySelector(".arbors-beta-content");
   const back = workspace.querySelector(".arbors-beta-back");
@@ -66,7 +67,7 @@ export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, re
 
   let directVisit;
   let links;
-  let linksScope;
+  let linksScope, linkSession;
   // The note may remain open in a tab after the direct-return visit ends.
   // Keep the disclosure and authorship boundary separate from navigation.
   const writingSessions = new Map();
@@ -74,18 +75,19 @@ export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, re
 
   function reflections() {
     const scope = reflectionScope();
-    if (!links || scope !== linksScope) {
+    if (!links || scope !== linksScope || session()!==linkSession) {
+      linkSession=session();
       linksScope = scope;
       let storage;
       try { if (scope && scope !== "sample") storage = window.localStorage; } catch {}
-      links = reflectionLinks({ scope, readSource, storage });
+      links = reflectionLinks({ scope, readSource, storage,session:linkSession });
     }
     return links;
   }
 
   function explorerActions() {
     return {
-      openPassage: (anchor, path) => go({ view: "source", anchor, path }),
+      session, openPassage: (anchor, path) => go({ view: "source", anchor, path }),
       openAnswer: (noteId, path) => go({ view: "source", anchor: { noteId }, path, wholeNote: true }),
       writeReflection: (question, path, meaning, identity) => go({ view: "write", question, path, meaning, identity }),
       answers: path => reflections().answers(path),
@@ -163,6 +165,7 @@ export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, re
   function showTopics() {
     const { total, ready } = results;
     const topics = results.topics.filter(topic => topic.primary);
+    const names=session()?.state().names || {};
     const waiting = ready < total;
     if (!topics.length) {
       const message = waiting ? "Waiting for active note text to finish loading."
@@ -175,11 +178,12 @@ export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, re
     const list = element("ul", "arbors-beta-list");
     for (const topic of topics) {
       const item = element("li");
-      const button = action("", "arbors-beta-topic", () => go({ view: "topic", topicId: topic.id }));
+      const button = action("", "arbors-beta-topic", () => go(topic.identity && !topic.passages.length ?
+        {view:"saved",location:{type:topic.identity[0],id:topic.id}} : {view:"topic",topicId:topic.id}));
       const preview = topic.preview;
-      const label = element("span", "arbor-topic-name", topic.title);
+      const label = element("span", "arbor-topic-name", names[topic.id] || topic.title);
       if (preview) label.append(element("span", "arbor-topic-preview", "“" + preview + "”"));
-      button.setAttribute("aria-label", topic.title + " " + noteCount(topic.noteCount));
+      button.setAttribute("aria-label", (names[topic.id] || topic.title) + " " + noteCount(topic.noteCount));
       button.append(label, element("small", "", noteCount(topic.noteCount)));
       item.append(button);
       list.append(item);
@@ -201,8 +205,8 @@ export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, re
       status("The source passages have changed or are unavailable.");
       return;
     }
-    const collection = route.view === "collection";
-    const manage = surface => go({view:"saved", location:{type:"theme", id:topic.id, surface}});
+    const collection = route.view === "collection" || !!topic.identity;
+    const manage = surface => go({view:"saved", location:{type:topic.identity?.[0] || "theme", id:topic.id, surface}});
     explorer.show({
       topic, topics, verified, route, focus,
       manage: collection ? manage : null
@@ -212,15 +216,18 @@ export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, re
   function findTopics(request) {
     const { notes, total } = readLibrary();
     const ready = notes.length;
-    if (!ready) return Promise.resolve({ topics: [], ready, total });
-    return new Promise((resolve, reject) => {
+    if (!ready && !savedState()?.definitions.arbors.length) return Promise.resolve({ topics: [], ready, total });
+    const selected=orderedSources(notes.map(n=>({...n,title:n.authoredTitle??n.title})));
+    const active=session();
+    const current=()=>request===generation && isEnabled() && session()===active;
+    const compute=()=>new Promise((resolve, reject) => {
       const analysis = new Worker("./arbors-beta-worker.mjs", { type: "module", name: "arbor-topics" });
-      worker = analysis;
+      worker = {terminate(){analysis.terminate();reject(new DOMException("Discovery canceled","AbortError"));}};
       analysis.addEventListener("message", event => {
         analysis.terminate();
         if (request !== generation) return;
         worker = null;
-        resolve({ topics: event.data, ready, total });
+        resolve(event.data);
       }, { once: true });
       analysis.addEventListener("error", () => {
         analysis.terminate();
@@ -228,7 +235,18 @@ export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, re
         worker = null;
         reject(new Error("Topic analysis could not start"));
       }, { once: true });
-      analysis.postMessage(notes);
+      analysis.postMessage(selected);
+    });
+    const discovered=active ? active.discovery(selected,compute,current,
+      ready===total && selected.every(n=>n.portable)) : compute();
+    return discovered.then(async topics=>{
+      const state=savedState();
+      if (state?.definitions.arbors.length && current()) {
+        const saved=await projectArborTopics(state,{notes:notes.map(n=>({...n,bodyAvailable:true,modifiedAt:n.modifiedAt??n.createdAt}))},null,true);
+        const labels=new Set(saved.map(t=>t.title.toLowerCase()));
+        topics=[...saved,...topics.filter(t=>!labels.has(t.title.toLowerCase()))];
+      }
+      return {topics,ready,total};
     });
   }
 
@@ -326,9 +344,12 @@ export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, re
     renderRoute(next, true, true);
   }
 
-  document.addEventListener("arbor:state-sync-updated", () => {
-    if (!workspace.hidden && route?.view === "collection" && isEnabled()) renderRoute(route, false);
-  });
+  function refreshRemote() {
+    results=null;
+    if (!workspace.hidden && ["topics","topic","collection"].includes(route?.view) && isEnabled()) renderRoute(route,false);
+  }
+  document.addEventListener("arbor:state-sync-updated", refreshRemote);
+  document.addEventListener("arbor:exploration-updated",refreshRemote);
   back.addEventListener("click", () => go({ view: "topics" }));
 
 

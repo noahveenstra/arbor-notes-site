@@ -3,7 +3,8 @@
 import {createCloudKitAuthTransport, CloudKitEncryptedWebServices} from "./cloudkit-encrypted-web-services.mjs";
 import {cloudKitDocuments,encodeDocument,decodeDocument} from "./rich-document/writer.mjs";
 import {richSourceText} from "./filing-text.mjs";
-import {intelligenceSync} from "./intelligence-sync.mjs";
+import {intelligenceStore,intelligenceSync} from "./intelligence-sync.mjs";
+import {portableProfiles,syncCorrections} from "./portable-folders.mjs";
 import {localNoteTitle,titleSource} from "./local-note-title.mjs";
 import {localSimilarities,releaseFirstPass} from "./recall-first-pass.mjs";
 import {prepareSemanticIndex,completeSemanticIndex,resetSemanticIndex} from "./semantic-search-index.js";
@@ -16,6 +17,45 @@ const show = message => { status.textContent = message; };
 const disable = value => buttons.forEach(b=>b.disabled=value);
 const signedOut = "Sign in through Open Arbor in this browser, then reload this page.";
 const check = value=>{if (!value) throw Error("Verification incomplete");};
+async function learningCheck(store,current) {
+  const folderId="ef0acb25-52c4-44ef-a8b1-ed0aebcc09d5";
+  const noteId="rich-note-"+web.id, revision="verified-web-1", accountId="fixture";
+  const library={snapshot:{accountId,complete:true},folders:[{accountId,id:folderId,path:"Glasshouse",name:"Glasshouse"}],
+    evidence:[{accountId,id:noteId,revision,folderId,title:"",text:web.text}]};
+  const approvals=[{accountId,folderId,noteId,revision,disposition:"manual"}];
+  const prefix="check-v1-", pending=[];
+  // These keys never enter normal profile lookup or the user's Undo log.
+  const isolated={
+    async lookup(names) {
+      const rows=await store.lookup(names.map(name=>prefix+name));
+      return new Map([...rows].map(([k,v])=>[k.slice(prefix.length),v]));
+    },
+    async save(name,value,prior,live) {
+      check(!prior && current());
+      const job=store.save(prefix+name,value,null,live);
+      pending.push(job);
+      return job;
+    }
+  };
+  await syncCorrections(isolated,[{noteId,folderId,terms:["seedling","irrigation"],at:1800000000000}],current);
+  const profiles=()=>portableProfiles(isolated,library,approvals,approvals,new Map(),current);
+  await profiles();
+  await Promise.all(pending);
+  const writes=pending.length;
+  const verified=await profiles();
+  const rows=await isolated.lookup(["corrections-v1","phone-feedback"]);
+  check(current() && pending.length===writes && verified.folders.get(folderId)?.members[0]?.id===noteId);
+  const fromWeb=item=>item.noteId===noteId && item.folderId===folderId &&
+    item.at===1800000000000 && item.terms.join(" ")==="seedling irrigation";
+  check(rows.get("corrections-v1")?.value?.items?.some(fromWeb));
+  const reply=rows.get("phone-feedback")?.value;
+  const complete=reply?.version===1 && reply.items?.length===2 && reply.items.some(fromWeb) &&
+    reply.items.some(item=>item.noteId==="rich-note-"+phone.id && item.folderId===folderId &&
+      item.at===1800000000001 && item.terms.join(" ")==="cedar valve");
+  show("Web profile and Undo verified. Profile rebuilds on readback 0. "+
+    (complete?"iPhone feedback verified. Both decisions received.":"Waiting for iPhone feedback."));
+}
+
 async function start() {
   const config = window.ARBOR_CLOUDKIT_CONFIG;
   if (window.top!==window || config?.environment!=="production" ||
@@ -108,7 +148,10 @@ async function start() {
   for (const button of buttons) button.onclick=async()=>{
     disable(true);
     show("Checking the saved revision and the model inputs…");
-    try {await inspect(button.id==="send"?web:phone);}
+    try {
+      if (button.id==="learning") await learningCheck(intelligenceStore({client,appleId,current}),current);
+      else await inspect(button.id==="send"?web:phone);
+    }
     catch(error){
       const code=["ZONE_NOT_FOUND","ACCESS_DENIED","AUTHENTICATION_REQUIRED","THROTTLED","SERVER_RECORD_CHANGED","INVALID_ARGUMENTS"].includes(error.code)?error.code:"";
       show(current() ? "Check incomplete. "+code+" Retry after sync finishes." : signedOut);

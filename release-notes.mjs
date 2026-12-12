@@ -1,6 +1,12 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.2.3";
+export const WEB_VERSION = "0.2.4";
 export const releaseNotes = [
+  {
+    version: "0.2.4", date: "2026-12-11",
+    Improved: [
+      "Move to the left edge of a note to select it, or press X when the row has keyboard focus. Right-click for note actions. Selected notes share a floating toolbar."
+    ],
+  },
   {
     version: "0.2.3", date: "2026-12-11",
     New: [

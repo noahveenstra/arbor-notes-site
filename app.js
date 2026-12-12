@@ -4504,7 +4504,6 @@
       event.stopImmediatePropagation();
     }, true);
     card.addEventListener("contextmenu", function (event) {
-      if (event.target.closest(".note-row-select, .note-row-more-actions")) return;
       event.preventDefault();
       if (suppressTouchClick && (touch || event.pointerType === "touch")) return;
       if (touch || event.pointerType === "touch") suppressTouchClick = true;
@@ -4607,7 +4606,15 @@
       if (card.isConnected) void renameNoteFromList(note.recordName, card);
     });
     card.addEventListener("keydown", function (event) {
-      if (event.target !== card || (event.key !== "Enter" && event.key !== " ")) return;
+      if (event.target !== card) return;
+      if (event.key.toLowerCase() === "x" && !event.altKey && !event.metaKey && !event.ctrlKey &&
+          !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) select.click();
+        return;
+      }
+      if (event.key !== "Enter" && event.key !== " ") return;
       event.preventDefault();
       card.click();
     });

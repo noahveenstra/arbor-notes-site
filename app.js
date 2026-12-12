@@ -8771,20 +8771,26 @@
     dialog.style.setProperty("--search-pane-width", pane.width / scale + "px");
   }
 
-  function openSearchResults(query) {
+  function openSearchResults(query, { submitted = true } = {}) {
     const text = String(query || "").trim();
     if (!text) return;
-    state.searchQuery = text;
-    state.searchActiveIndex = -1;
-    state.searchItems = [];
-    $("search-results-query").textContent = "“" + text + "”";
-    placeSearchResults();
     const list = $("expanded-search-results");
-    list.scrollTop = 0;
-    scheduleSemanticSearch(text, true);
-    renderSearchResults();
-    scheduleCloudKitTitleSearch(text);
-    list.focus({ preventScroll: true });
+    const changed = text !== state.searchQuery;
+    if (changed) {
+      state.searchQuery = text;
+      state.searchActiveIndex = -1;
+      state.searchItems = [];
+      state.searchRestoreSelection = state.searchRestoreSelection?.query === text ? state.searchRestoreSelection : null;
+      $("search-results-query").textContent = "“" + text + "”";
+      if (!recallInList()) placeSearchResults();
+      list.scrollTop = 0;
+    }
+    // Search local notes as the query changes. Only submit a title lookup to
+    // iCloud on explicit confirmation, cancelling any previous lookup on edit.
+    scheduleCloudKitTitleSearch(submitted ? text : "");
+    scheduleSemanticSearch(text, submitted);
+    if (changed) renderSearchResults();
+    if (submitted) list.focus({ preventScroll: true });
   }
 
   function closeSearchResults(restoreFocus = true) {
@@ -22153,9 +22159,15 @@
     const searchResults = $("expanded-search-results");
     $("recall-list-clear").addEventListener("click", () => clearRecall());
     $("recall-clear").addEventListener("click", () => clearRecall());
-    searchInput.addEventListener("input", () => {
-      if (recallInList() && searchInput.value.trim() !== state.searchQuery) closeSearchResults(false);
-    });
+    function previewRecall(event) {
+      if (!desktopWorkspace.matches || event.isComposing) return;
+      const text = searchInput.value.trim();
+      if (text === state.searchQuery) return;
+      if (text) openSearchResults(text, { submitted: false });
+      else closeSearchResults(false);
+    }
+    searchInput.addEventListener("input", previewRecall);
+    searchInput.addEventListener("compositionend", previewRecall);
     desktopWorkspace.addEventListener("change", () => {
       placeSearchResults();
       if (state.searchQuery) {
@@ -22183,20 +22195,27 @@
       const box = searchDialog.getBoundingClientRect();
       if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) closeSearchResults();
     });
-    searchResults.addEventListener("keydown", function (event) {
-      if (event.isComposing || event.target !== searchResults) return;
+    function navigateRecall(event) {
+      if (event.isComposing) return;
       const count = state.searchItems.length;
       if (!count) return;
-      if (event.key === "Enter") {
+      if (event.key === "Enter" && event.target === searchResults) {
         event.preventDefault();
         const chosen = state.searchItems[Math.max(0, state.searchActiveIndex)];
         openSearchResult(chosen.id, null, chosen);
       } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
+        if (event.target === searchInput) searchResults.focus({ preventScroll: true });
         const delta = event.key === "ArrowDown" ? 1 : -1;
         state.searchActiveIndex = state.searchActiveIndex < 0 ? (delta > 0 ? 0 : count - 1) : (state.searchActiveIndex + delta + count) % count;
         updateSearchResultSelection(true);
       }
+    }
+    searchResults.addEventListener("keydown", event => {
+      if (event.target === searchResults) navigateRecall(event);
+    });
+    searchInput.addEventListener("keydown", event => {
+      if (recallInList() && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) navigateRecall(event);
     });
     searchResults.addEventListener("click", function (event) {
       const result = event.target.closest("[data-search-note-id]");

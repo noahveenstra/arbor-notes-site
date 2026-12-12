@@ -1,6 +1,13 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.2.20";
+export const WEB_VERSION = "0.2.21";
 export const releaseNotes = [
+  {
+    version: "0.2.21", date: "2026-12-12",
+    New: [
+      "Arbor opens your Arbor account on the web and in the installed app. Sign in with your passkey and recovery key.",
+      "Choose Import from iCloud to copy your private library. Your originals stay in iCloud."
+    ],
+  },
   {
     version: "0.2.20", date: "2026-12-12",
     New: [

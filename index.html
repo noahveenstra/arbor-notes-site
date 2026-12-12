@@ -16,7 +16,7 @@
   <link rel="icon" href="./icons/favicon.ico" sizes="any">
   <link rel="icon" href="./icons/favicon-32.png" type="image/png" sizes="32x32">
   <link rel="icon" href="./icons/favicon-16.png" type="image/png" sizes="16x16">
-  <script src="./cloud-entry.js?v=1"></script>
+  <script src="./cloud-entry.js?v=2"></script>
   <script src="./theme-bootstrap.js?v=full-setup"></script>
   <script src="./rust-search.js?v=arb-125-integrity-20261126-a" defer></script>
   <style>
@@ -64,7 +64,7 @@
   <script src="./auto-filing-preference.js" data-required-global="ArborAutoFilingPreference" defer></script>
   <script src="./home-greeting.js?v=rail-polish-066" data-required-global="ArborHomeGreeting" defer></script>
   <script src="./capture-writing.js?v=arb-512" defer></script>
-  <script src="./app-bootstrap.js?v=cloud-beta-1" defer></script>
+  <script src="./app-bootstrap.js?v=accounts-021" defer></script>
 </head>
 <body>
   <div class="shell-boot-error" id="shell-boot-error" role="alert" hidden>
@@ -1200,7 +1200,7 @@
               <p>When signed in, the display name you save syncs through your private iCloud account. Its words are added to your synced dictionary. Earlier note versions keep the name used when they were saved.</p>
               <p>The text of your notes is downloaded to this browser and stored unencrypted. Attachments and audio load when needed. Signing out deletes that cache. It does not delete your iCloud notes. Unfinished Quick Captures and pending editor changes are stored unencrypted here until they save or you sign out. Note versions are also stored unencrypted in this browser and clear on sign-out. Arbor syncs note versions through an encrypted field in your private iCloud database when available. Clearing site data or running low on storage can erase an edit before it reaches iCloud. Safari can also clear a site's data after seven days of Safari use without interaction with the site.</p>
               <p>Ignoring a proofreading suggestion stores the marked text and a short excerpt on either side in this browser. Ignored words and counts of accepted or dismissed suggestions also stay on this device, in the IndexedDB database <code>arbor-web-proofreading-learning</code>. Signing out deletes the database.</p>
-              <p>To connect to iCloud, this page loads Apple’s CloudKit JS library from <code>cdn.apple-cloudkit.com</code>. It runs in this page alongside the note editor. Apple serves and controls that library; Arbor does not host or pin its contents. Sign-in and ordinary note requests go directly from this browser to Apple’s CloudKit service. For attachment and snapshot uploads, Arbor’s Cloudflare relay forwards your current Apple session credential and the asset record identifiers to Apple for authorization. The relay keeps the signed upload destination for up to two minutes or until the upload uses it. Cloudflare processes up to 15 MiB of upload data in memory before forwarding it to Apple. The relay does not save the session credential or upload data, and request logging is disabled.</p>
+              <p>To connect to iCloud, this page loads Apple’s CloudKit JS library from <code>cdn.apple-cloudkit.com</code>. It runs in this page alongside the note editor. Apple serves and controls that library; Arbor does not host or pin its contents. Sign-in and ordinary note requests go directly from this browser to Apple’s CloudKit service. For attachment and snapshot uploads, Arbor’s hosted relay forwards your current Apple session credential and the asset record identifiers to Apple for authorization. The relay keeps the signed upload destination for up to two minutes or until the upload uses it. Our hosting provider processes up to 15 MiB of upload data in memory before forwarding it to Apple. The relay does not save the session credential or upload data, and request logging is disabled.</p>
             </details>
           </div>
         </section>

@@ -55,15 +55,14 @@
   let manualFolderOrders = new Map(), manualFolderOrderTags = new Map(), manualFolderOrderSyncSignature = "", manualFolderOrderRefreshPromise = null,
     manualFolderOrderWritePromise = Promise.resolve(), manualFolderOrderAccount = "", folderOrderDrag = null, noteRowDrag = null, noteDragPreviewElement = null;
   const config = window.ARBOR_CLOUDKIT_CONFIG || { demoMode: false };
-  // Cloudflare requires explicit entry, separate credentials and an unlocked
-  // workspace. Ordinary iCloud sessions never switch based on cached state.
+  // The hosted editor uses an isolated profile and never falls back to Apple.
   const isolatedCloud = ["cloudflare","cloudflare-rehearsal"].includes(config.storageProvider);
   let cloudWorkspace = null;
   const EDITOR_DIVIDER_MARKER = "────────────";
   const previewMode = new URLSearchParams(window.location.search).get("preview");
   const largeDemoMode = previewMode === "large";
   const arborExample = previewMode === "sample" && new URLSearchParams(location.search).get("example") === "arbors";
-  const metadataFixtureMode = previewMode === "metadata-test";
+  const metadataFixtureMode = !isolatedCloud && previewMode === "metadata-test";
   const setupSample = window.arborSetupSample === true;
   const demoMode = setupSample || Boolean(config.demoMode) || previewMode === "sample" || largeDemoMode || metadataFixtureMode;
 
@@ -941,7 +940,7 @@
     updateArborName();
     setConnection("Not connected", false);
     syncFlagshipMigrationSettingsUI();
-    showWelcomeSignedOut();
+    if (!isolatedCloud) showWelcomeSignedOut();
     return session;
   }
 
@@ -950,7 +949,9 @@
       indexedDB: window.indexedDB,
       localStorage: window.localStorage,
       sessionStorage: window.sessionStorage,
-      caches: window.caches,
+      // The account replica uses namespaced IndexedDB and Web Storage.
+      // Legacy Cache Storage entries belong to the original iCloud profile.
+      caches: isolatedCloud ? null : window.caches,
       clearDrafts: clearDraftsHook,
       onBlocked: onAccountCacheBlocked,
       prepareForDelete: releaseAccountCacheConnections
@@ -1942,6 +1943,7 @@
 
   // Keep invite secrets in this tab's memory after handling the link.
   function readSharedInvite() {
+    if (isolatedCloud) return null;
     if (window.location.hash !== "#share" && !window.location.hash.startsWith("#share=")) return null;
     const url = new URL(window.location.href);
     const link = new URLSearchParams(url.hash.slice(1)).get("share") || "";
@@ -9087,6 +9089,9 @@
     closeCaptureFolderMenu();
     $("capture-status").textContent = "Saving…";
     try {
+      // A recovered draft can outlive its database connection. Report its
+      // local durability before the session guard can return silently.
+      if (!state.demo && browserOffline()) throw new Error("You’re offline. Press Enter to retry after reconnecting.");
       const fresh = asNew || draft.needsFreshID;
       if (fresh) {
         const replacement = await renewCaptureIdentity(draft);

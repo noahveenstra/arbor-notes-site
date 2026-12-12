@@ -152,7 +152,7 @@ export function installCollaboration({ session, database, current, grant }) {
   function consent(source, getSource) {
     const context = page(source ? "Create a shared copy?" : "New shared note");
     if (source) body.append(node("p","Everyone edits this copy together. Your original stays private and won’t receive edits from the copy. Legacy Markdown appears as text. Files aren’t included."));
-    body.append(node("p","Your browser encrypts the note, edits and cursors before sending them to Arbor on Cloudflare. The service sees account IDs, membership, activity and sizes. People you invite can read and copy the note and see who’s here. Earlier edits may be visible."),
+    body.append(node("p","Your browser encrypts the note, edits and cursors before sending them to Arbor’s hosting provider. The service sees account IDs, membership, activity and sizes. People you invite can read and copy the note and see who’s here. Earlier edits may be visible."),
       node("p","No one else has access until you send an invitation."));
     let prepared, entry;
     body.append(action(source ? "Create shared copy" : "Create shared note",async () => {

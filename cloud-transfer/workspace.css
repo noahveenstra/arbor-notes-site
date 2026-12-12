@@ -1,27 +1,69 @@
+/* The account screen uses the same canvas and type roles as the editor.
+   Keep the backdrop opaque while an old browser profile is locked. */
 #cloud-library {
-  color: var(--label); background: var(--modal); border: 1px solid var(--separator);
-  box-shadow: 0 15px 65px #0002;
-  margin: auto; max-width: min(27rem, calc(100vw - 24px)); width: 100%;
-  border-radius: var(--radius-xl); padding: clamp(20px,4vw,32px);
-  max-height: calc(100dvh - 32px); overflow: auto;
-  font: 400 15px/1.45 var(--font-sans);
+  color-scheme: dark;
+  color: var(--label);
+  background: var(--surface-canvas);
+  border: 0;
+  box-shadow: none;
+  box-sizing: border-box;
+  width: min(25rem, 100%);
+  max-width: 100%;
+  max-height: 100dvh;
+  margin: auto;
+  padding: max(24px, env(safe-area-inset-top)) clamp(22px, 6vw, 36px) max(24px, env(safe-area-inset-bottom));
+  overflow: auto;
+  text-align: center;
+  font: 400 14px/1.5 var(--font-sans);
 }
-#cloud-library::backdrop { background: var(--system-background); }
-#cloud-library h2 { margin: 6px 0 14px; font: 600 22px/1.25 var(--font-sans); }
-#cloud-library p { margin: 0 0 14px; }
-#cloud-library small { display: block; color: var(--secondary-label); margin-bottom: 8px; }
-#cloud-library label { display:block; font-weight: 500; margin: 14px 0; }
+#cloud-library::backdrop { color-scheme: dark; background: var(--surface-canvas); }
+#cloud-library .account-mark {
+  display: block;
+  width: 48px;
+  height: 44px;
+  margin: 0 auto 22px;
+  mask: url("../icons/desktop-arbor-mark.svg") center / contain no-repeat;
+  background: currentColor;
+}
+#cloud-library h2 {
+  outline: none;
+  margin: 0 0 10px;
+  font: 600 23px/1.25 var(--font-display);
+  letter-spacing: -.035em;
+}
+#cloud-library p { margin: 0 auto 20px; color: var(--secondary-label); text-wrap: pretty; }
+#cloud-library small { display: block; color: var(--secondary-label); margin: 22px auto 0; font-size: 12px; text-wrap: balance; }
+#cloud-library label { display: block; text-align: left; font: 500 13px/1.4 var(--font-sans); margin: 16px 0 4px; }
 #cloud-library input, #cloud-library button {
-  font: inherit; color: inherit; width:100%; padding:11px 12px; box-sizing:border-box;
-  background: transparent; border:1px solid var(--separator); border-radius:var(--radius-sm);
+  color: inherit;
+  font: inherit;
+  width: 100%;
+  padding: 11px 14px;
+  box-sizing: border-box;
+  background: var(--surface-control);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  min-height: 45px;
 }
-#cloud-library input { font-size:16px; margin-top:6px; }
-#cloud-library button { margin-top:8px; cursor:pointer; font-weight:500; }
-#cloud-library button:disabled { opacity:.55; cursor:default; }
-#cloud-library button.primary { background:var(--label);color:var(--system-background); }
-#cloud-library a { display:block; margin-top:16px; text-align:center; color:var(--secondary-label); }
-#cloud-library [role="status"]:not(:empty) { margin:12px 0; }
-#cloud-library code { display:block; padding:12px; border-radius:8px; background:var(--tertiary-system-fill);
-  overflow-wrap:anywhere; user-select:all; -webkit-user-select:all; }
-#cloud-library :is(a,input,button):focus-visible { outline:2px solid var(--focus-ring); outline-offset:2px; }
-#cloud-library [hidden] { display:none; }
+#cloud-library input { font-size: 16px; margin-top: 7px; background: var(--surface-editor); border-color: var(--separator); }
+#cloud-library button { margin-top: 12px; cursor: pointer; font-weight: 540; }
+#cloud-library button:disabled { opacity: .55; cursor: default; }
+#cloud-library button.primary { background: var(--label); color: var(--surface-editor); }
+#cloud-library [role="status"]:not(:empty) { margin-top: 16px; color: var(--label); }
+#cloud-library code {
+  display: block;
+  padding: 14px;
+  background: var(--surface-control);
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+  font: 14px/1.55 var(--font-mono);
+  user-select: all;
+  -webkit-user-select: all;
+}
+#cloud-library :is(input,button):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
+#cloud-library button:enabled:hover { filter: brightness(.92); }
+#cloud-library [hidden] { display: none; }
+@media (forced-colors: active) {
+  #cloud-library button { border-color: ButtonText; }
+  #cloud-library .account-mark { forced-color-adjust: none; background: CanvasText; }
+}

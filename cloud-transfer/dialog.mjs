@@ -62,7 +62,7 @@ function receipt({ items, bytes }) {
   return items.toLocaleString() + " parts · " + bytes.toLocaleString() + " bytes";
 }
 
-export function installTransfer({ current, verified, verifiedCopy, blocker, sourceName, ownerRecordName, client }) {
+export function installTransfer({ current, verified, verifiedCopy, blocker, sourceName, ownerRecordName, client, onDismiss }) {
   const styles = element("link");
   styles.rel = "stylesheet";
   styles.href = new URL("./dialog.css", import.meta.url).href;
@@ -71,17 +71,17 @@ export function installTransfer({ current, verified, verifiedCopy, blocker, sour
   prompt.id = "cloud-transfer-prompt";
   prompt.hidden = verified;
   prompt.setAttribute("aria-haspopup", "dialog");
-  document.querySelector("#sidebar .sidebar-bottom").before(prompt);
+  if (!onDismiss) document.querySelector("#sidebar .sidebar-bottom").before(prompt);
   const settings = element("div", "", "settings-setting-row");
   settings.dataset.settingLabel = "Arbor Cloud beta";
   const copy = element("div", "Arbor Cloud beta", "settings-setting-copy");
-  copy.append(element("small", "Copy your private library or check a saved copy. iCloud sync stays on."));
+  copy.append(element("small", "Copy your private iCloud library or check a saved copy. Your originals stay in place."));
   const actions = element("div", "", "settings-actions");
   const review = button("Review transfer…", open);
   review.setAttribute("aria-haspopup", "dialog");
   actions.append(review);
   settings.append(copy, actions);
-  document.querySelector("#settings-connection-line").closest(".settings-setting-row").after(settings);
+  if (!onDismiss) document.querySelector("#settings-connection-line").closest(".settings-setting-row").after(settings);
 
   const dialog = element("dialog");
   dialog.id = "cloud-transfer";
@@ -116,6 +116,7 @@ export function installTransfer({ current, verified, verifiedCopy, blocker, sour
 
   function reset() {
     clearInterval(watch);
+    const dismissed = Boolean(run);
     if (run && fromSidebar && current()) document.getElementById("settings-open").focus({ preventScroll: true });
     run?.abort();
     run = null;
@@ -123,6 +124,7 @@ export function installTransfer({ current, verified, verifiedCopy, blocker, sour
     session = null;
     body.replaceChildren();
     status.textContent = "";
+    if (dismissed) onDismiss?.();
   }
 
   function page(heading, cancel = "Not now") {
@@ -136,7 +138,7 @@ export function installTransfer({ current, verified, verifiedCopy, blocker, sour
 
   function open(event) {
     if (run) return;
-    fromSidebar = event.currentTarget === prompt;
+    fromSidebar = event?.currentTarget === prompt;
     prompt.hidden = true;
     run = new AbortController();
     dialog.showModal();
@@ -153,11 +155,11 @@ export function installTransfer({ current, verified, verifiedCopy, blocker, sour
 
   async function login(signal, active, error) {
     page("Copy your iCloud library");
-    body.append(element("p", "Make a one-time copy of private notes, folders, attachments and related records on Cloudflare. Shared content and unsynced edits are excluded. iCloud keeps your originals and syncs future edits."));
+    body.append(element("p", "Make a one-time copy of private notes, folders, attachments and related records in Arbor. Shared content and unsynced edits are excluded. Your iCloud originals stay in place. Later edits in Arbor won’t sync back to iCloud."));
     const privacy = element("details");
-    privacy.append(element("summary", "What Arbor and Cloudflare can see"),
-      element("p", "Your browser reads your library and encrypts the copy before upload. Cloudflare hosts Arbor Cloud. Both services can see account and network information, transfer times, sizes and counts. Anyone with the saved data and your recovery key can read it. Browser caches and drafts remain unencrypted."),
-      element("p", "Signing in sends account details to Arbor Cloud. Only Transfer sends library content to Cloudflare. Backups remain for at least seven days. Canceling can leave encrypted parts on the server."));
+    privacy.append(element("summary", "What leaves this browser"),
+      element("p", "Your browser reads your library and encrypts the copy before upload. Arbor and its hosting provider can see account and network information, transfer times, sizes and counts. Anyone with the saved data and your recovery key can read it. Browser caches and drafts remain unencrypted."),
+      element("p", "Signing in sends account details to Arbor Cloud. Only Transfer sends library content to Arbor’s hosted storage. Backups remain for at least seven days. Canceling can leave encrypted parts on the server."));
     body.append(privacy);
     const inspect=button("Check iCloud before transfer",async()=>{
       if (!active() || inspect.disabled) return;
@@ -265,7 +267,7 @@ export function installTransfer({ current, verified, verifiedCopy, blocker, sour
       body.append(element("p", "Use the same key for retries. Checking the saved copy decrypts it in this browser without changing either library."));
     }
     const input = field(body, create ? "Re-enter the key you saved" : "Recovery key");
-    body.append(element("small", "Before transferring, let all devices sync and pause editing. A transfer updates your saved copy. Later edits stay in iCloud. Canceling can leave encrypted data on Cloudflare."));
+    body.append(element("small", "Before transferring, let all devices sync and pause editing. A transfer updates your saved copy. Future changes in iCloud won’t follow. Canceling can leave encrypted data on the server."));
     body.append(button("Transfer", () => start(false), true));
     if (!create) body.append(button("Check saved copy", () => start(true)));
     body.append(button(create ? "Use an existing key" : "Create a new key", () => keys(signal, active, !create)));
@@ -299,7 +301,7 @@ export function installTransfer({ current, verified, verifiedCopy, blocker, sour
         if (!check) verifiedCopy();
         page(check ? "Saved copy verified" : "Transfer verified", "Done");
         if(result.counts) body.append(element("p",describeInventory(result.counts)));
-        body.append(element("p", receipt(result)), element("p", "Arbor read back and decrypted this copy. Your originals and ongoing edits stay in iCloud. You can check the copy again in Settings → Account."));
+        body.append(element("p", receipt(result)), element("p", "Arbor read back and decrypted this copy. Your originals stay in iCloud. Choose Done and sign in with your Arbor passkey and recovery key."));
         if (check) {
           const compare=button("Compare with current iCloud",async()=>{
             if (!active() || compare.disabled) return;
@@ -340,7 +342,7 @@ export function installTransfer({ current, verified, verifiedCopy, blocker, sour
     }
   }
 
-  return { dispose() {
+  return { open, dispose() {
     dismiss();
     window.removeEventListener("pagehide", dismiss);
     window.removeEventListener("storage", checkOwner);

@@ -21,7 +21,7 @@ const CLOUDKIT_WEB_ZONE_URL = "./cloudkit-web-zone.mjs?v=arb-17-native-field-con
 const CLOUDKIT_WEB_SERVICES_URL = "./cloudkit-encrypted-web-services.mjs?v=arb-441-fixed-length-upload-20261204";
 const NOTE_SELECTION_URL = "./note-selection.mjs?v=arb-221-post370-20261127-a";
 const NOTE_METADATA_URL = "./note-metadata.mjs?v=arb-288-delete-marker";
-const APP_SCRIPT_URL = "./app.js?v=cloud-beta-1";
+const APP_SCRIPT_URL = "./app.js?v=accounts-021";
 const UI_SCALE_URL = "./ui-scale.mjs?v=arb-446-scale-baseline-20261204";
 const PROOFREADING_SCHEDULE_URL = "./proofreading-schedule.mjs?v=arb-260-coverage";
 let startupStatusTimer = null;
@@ -171,7 +171,7 @@ async function prepareShell() {
     }
     if (workerReady === null) return true;
 
-    if (!serviceWorkers.controller) {
+    if (!serviceWorkers.controller && window.arborCloudEntry !== "enabled") {
       let alreadyReloaded = false;
       try {
         alreadyReloaded = window.sessionStorage.getItem(FIRST_CONTROL_RELOAD_KEY) === "1";
@@ -202,11 +202,18 @@ async function startApp() {
       });
   setStartupStatus(
     "Starting Arbor…",
-    "Arbor is still starting. It is preparing the workspace and Apple sign-in connection."
+    "Arbor is still preparing your workspace."
   );
-  const setupSample = new URLSearchParams(location.search).get("preview") === "setup";
-  if (window.arborCloudEntry === "blocked") throw new Error("Arbor Cloud requires browser storage.");
+  const preview = new URLSearchParams(window.location.search).get("preview");
+  const setupSample = preview === "setup" && (location.origin !== "https://notes.usearbor.app" || window.top !== window);
+  const isSamplePreview = setupSample || preview === "sample" || preview === "large";
+  if (!isSamplePreview && location.origin === "https://notes.usearbor.app" && window.arborCloudEntry !== "enabled") {
+    throw new Error("Arbor requires isolated browser storage.");
+  }
   if (window.arborCloudEntry === "enabled") {
+    // Captured only for the explicit, read-only import flow. The editor
+    // receives a replica configuration and never the Apple API credentials.
+    window.arborImportConfig = window.ARBOR_CLOUDKIT_CONFIG;
     window.ARBOR_CLOUDKIT_CONFIG = Object.freeze({
       storageProvider:"cloudflare", apiToken:"replica", environment:"production", schemaMode:"web",
       containerIdentifier:"iCloud.com.noahveenstra.arbor", attachmentPreview:true,
@@ -225,8 +232,6 @@ async function startApp() {
     "Loading Arbor’s workspace…",
     "Arbor is still loading its workspace. Keep this page open; it will show a retry option if a required component fails."
   );
-  const preview = new URLSearchParams(window.location.search).get("preview");
-  const isSamplePreview = setupSample || preview === "sample" || preview === "large";
   const isolatedCloud = !isSamplePreview && ["cloudflare","cloudflare-rehearsal"].includes(window.ARBOR_CLOUDKIT_CONFIG?.storageProvider);
   // Known shared notes use the regular editor immediately after launch. Load
   // their code alongside sign-in, before the first library row can be clicked.

@@ -1,6 +1,12 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.2.7";
+export const WEB_VERSION = "0.2.8";
 export const releaseNotes = [
+  {
+    version: "0.2.8", date: "2026-12-11",
+    Improved: [
+      "Arbors now highlights ideas you’ve reflected on across at least three notes. Each opens directly from a simpler list with no save step."
+    ],
+  },
   {
     version: "0.2.7", date: "2026-12-11",
     New: [

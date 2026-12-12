@@ -112,7 +112,7 @@ export function mountExplorer({workspace, go, actions, readSource, scope}) {
     disposeArborInference();
   }
 
-  function show({topic, topics, verified, route, save, manage, focus = true}) {
+  function show({topic, topics, verified, route, manage, focus = true}) {
     close();
     const controller = new AbortController();
     const currentScope = scope();
@@ -139,7 +139,6 @@ export function mountExplorer({workspace, go, actions, readSource, scope}) {
     let tab = route.section || "overview";
     let filter = route.filter || "";
     let expanded = false;
-    let saving = false;
     let pending = false;
     let run = 0;
     const nav = node("nav", "ax-trail");
@@ -155,7 +154,6 @@ export function mountExplorer({workspace, go, actions, readSource, scope}) {
     tabs.setAttribute("aria-label", "Topic views");
     const mobile = iconButton("Open navigation", "panel", "ax-mobile", () => workspace.querySelector(".arbors-beta-menu").click());
     const browse = button("Arbors", "", () => go({view: "topics"}));
-    const saved = button("Saved Arbors", "", () => go({view:"saved", location:{type:"library"}}));
     if (currentScope === "sample") browse.title = "Fictional sample · changes reset on reload";
     const details = button("Related ideas", "ax-toggle", () => {
       side.classList.toggle("is-open");
@@ -163,7 +161,7 @@ export function mountExplorer({workspace, go, actions, readSource, scope}) {
       if (side.classList.contains("is-open")) side.querySelector("button")?.focus();
     }, "panel");
     details.setAttribute("aria-expanded", "false");
-    nav.append(mobile, browse, icon("right"), saved, details);
+    nav.append(mobile, browse, icon("right"), node("span", "ax-current", topic.title), details);
     const study = node("div", "ax-study", nav, node("div","ax-heading", heading, headingCount), tabs, body, message);
     root.append(node("div", "ax-space", study, side));
     workspace.classList.add("is-exploring");
@@ -171,17 +169,7 @@ export function mountExplorer({workspace, go, actions, readSource, scope}) {
     const noteCount = new Set(entries.map(item => item.anchor.noteId)).size;
     const accessibleSummary = node("span","sr-only",count(noteCount)+(noteCount === 1 ? " touches" : " touch")+" on this topic.");
     headingCount.after(accessibleSummary);
-    if (manage || save) {
-      const command = button(manage ? "Manage theme" : "Save as Arbor", "ax-save", async () => {
-        if (manage) return manage();
-        if (saving) return;
-        saving = command.disabled = true;
-        try { await save(); }
-        catch { if (current()) message.textContent = "Couldn’t save this topic. Check its sources and try again."; }
-        finally { saving = command.disabled = false; }
-      });
-      nav.insertBefore(command, details);
-    }
+    if (manage) nav.insertBefore(button("Manage theme", "ax-save", () => manage()), details);
 
     function closeDrawer() {
       side.classList.remove("is-open");

@@ -122,8 +122,7 @@ function rank(candidate) {
     Math.log2(Math.min(32, count)) + weight / count + (id.includes(" ") ? 1 : 0);
 }
 
-function overlaps(a, b) {
-  if (!contains(a.id, b.id) && !contains(b.id, a.id)) return false;
+function sameEvidence(a, b) {
   const shared = a.samples.filter(item => b.samples.some(other => item.passage.noteId === other.passage.noteId));
   return shared.length >= 0.8 * Math.max(a.samples.length, b.samples.length);
 }
@@ -138,6 +137,7 @@ function representatives(topic, selected) {
     const row = samples.find(predicate);
     if (row && keep.size < MAX_EVIDENCE) keep.add(row);
   };
+  take(reflection);
   take(row => row.contrast);
   take(row => row.passage.voice === "first-person");
   take(row => ["quoted", "attributed"].includes(row.passage.voice));
@@ -149,7 +149,14 @@ function representatives(topic, selected) {
   return samples.filter(item => keep.has(item)).map(item => item.passage);
 }
 
-export function suggestArborTopics(notes) {
+// A lexical match can help find a passage. It cannot establish a recurring
+// thought. Require a stance in the matching sentence, independently per note.
+const stance = /\b(?:i (?:think|thought|believe|realized?|realised?|wonder|noticed?|see|saw|learn(?:ed|t)?|practice|struggle|used to|keep|feel|felt|value|fear|doubt|hope|find|found|understand|question)|to me|for me|my (?:view|understanding|experience)|means to me)\b/u;
+function reflection(sample) {
+  return sample.passage.voice === "first-person" && stance.test(sample.context || sample.fingerprint);
+}
+
+export function suggestArborTopics(notes, { discovery = true } = {}) {
   const candidates = new Map(), seen = new Set();
   for (const note of notes) {
     if (!note.noteId || note.archived || note.deleted || note.revoked || note.complete === false ||
@@ -160,17 +167,39 @@ export function suggestArborTopics(notes) {
   const ranked = [];
   for (const candidate of candidates.values()) {
     const score = rank(candidate);
-    if (score) ranked.push({ ...candidate, score });
+    if (!score) continue;
+    const personal = candidate.samples.filter(reflection);
+    if (discovery && personal.length < 2) continue;
+    const primary = candidate.count >= 3 && personal.length >= 2;
+    ranked.push({ ...candidate, score, primary, personal });
   }
-  ranked.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id, "en"));
+  ranked.sort((a, b) => (discovery && b.primary - a.primary) || b.score - a.score || a.id.localeCompare(b.id, "en"));
   const selected = [];
   for (const item of ranked) {
-    if (!selected.some(other => overlaps(item, other))) selected.push(item);
+    if (discovery && !item.primary && !selected.some(other =>
+      other.samples.some(a => item.samples.some(b => a.passage === b.passage)))) continue;
+    const similar = selected.find(other => sameEvidence(item, other));
+    if (similar && (contains(item.id, similar.id) || contains(similar.id, item.id))) continue;
+    if (discovery && similar) item.primary = false;
+    selected.push(item);
     if (selected.length === MAX_TOPICS) break;
   }
   const topics = selected.map(item => ({
+    ...(discovery && { primary: item.primary }),
     id: item.id, title: item.title, noteCount: item.count, passages: representatives(item, selected), connections: []
   }));
+  if (discovery) {
+    const used = new Set();
+    for (const [index, topic] of topics.entries()) {
+      if (!topic.primary) continue;
+      const preview = selected[index].personal.find(({ passage }) =>
+        topic.passages.includes(passage) && !used.has(key(passage.excerpt)));
+      if (preview) {
+        topic.preview = preview.passage.excerpt;
+        used.add(key(topic.preview));
+      }
+    }
+  }
   // Sharing a note is insufficient. Readers can inspect the exact same passage
   // from either end of every edge, including after the evidence cap is applied.
   for (const topic of topics) {

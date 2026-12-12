@@ -103,13 +103,27 @@
 .ax-intro p { margin-top: 9px; }
 .arbors-beta .arbors-beta-page { width: min(100%, 848px); padding-top: clamp(36px,8vh,96px); }
 .arbors-beta .arbors-beta-header { gap: 14px; border-color: var(--ax-rule); }
-.arbors-beta .arbors-beta-header nav { gap: 18px; }
-.arbors-beta .arbors-beta-header nav button { background: transparent; border: 0; padding: 4px; color: var(--ax-muted); border-radius: 0; }
-.arbors-beta .arbors-beta-header nav button[aria-pressed=true] { box-shadow: inset 0 -2px var(--ax-accent); color: var(--label); }
-.arbors-beta .arbors-beta-list { margin-top: 44px; }
-.arbors-beta .arbors-beta-topic { background: transparent; border: 0; border-top: 1px solid var(--ax-rule); border-radius: 0; font-size: 17px; font-weight: 550; padding: 20px 5px; }
-.arbors-beta .arbors-beta-topic:hover { color: var(--ax-accent); }
-.arbors-beta .arbors-beta-topic small { font-size: 14px; font-weight: 400; }
+.ax-current { font-size: 14px; color: var(--ax-muted); overflow-wrap: anywhere; }
+@media (min-width: 900px) {
+  #arbors-workspace .arbors-beta-header { display: none; }
+  #arbors-workspace .arbors-beta-page { grid-row: 2; }
+}
+#arbors-beta-title { font-size: 27px; font-weight: 600; letter-spacing: -.025em; }
+.arbors-beta-page .arbors-beta-status { color: var(--ax-muted); font-size: 15px; }
+.arbors-beta .arbors-beta-list { margin-top: 38px; }
+.arbors-beta .arbors-beta-list li { margin: 0; border-top: 1px solid var(--ax-rule); }
+#arbors-workspace .arbors-beta-topic {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  align-items: baseline;
+  padding: 26px 0;
+  font: 550 19px/1.35 var(--font-sans);
+  letter-spacing: -.015em;
+}
+#arbors-workspace .arbors-beta-topic:is(:hover,:focus-visible) { color: var(--ax-accent); }
+.arbors-beta .arbors-beta-topic small { font: 400 14px/1.5 var(--font-sans); color: var(--ax-muted); }
+.arbors-beta-topic small::after { content: "›"; margin-inline-start: 16px; font-size: 18px; }
 #arbors-beta-launch[aria-current] svg { color: var(--workspace-active-accent, var(--workspace-accent)); }
 @container arbor-space (max-width: 1150px) {
   .ax-space { grid-template-columns: minmax(0,1fr) 284px; }
@@ -148,5 +162,5 @@
 }
 @media (pointer: coarse) { .arbor-explorer button { min-height: 44px; } }
 
-.arbor-topic-name { display: grid; min-width: 0; gap: 6px; overflow-wrap: anywhere; }
-.arbor-topic-preview { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 400 14px/21px var(--font-sans); color: var(--ax-muted); }
+.arbor-topic-name { min-width: 0; overflow-wrap: anywhere; }
+.arbor-topic-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; margin-top: 9px; letter-spacing: normal; font: 400 16px/25px var(--font-sans); color: var(--ax-muted); }

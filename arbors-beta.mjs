@@ -24,8 +24,6 @@ export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, re
   const heading = workspace.querySelector("#arbors-beta-title");
   const content = workspace.querySelector(".arbors-beta-content");
   const back = workspace.querySelector(".arbors-beta-back");
-  const discover = workspace.querySelector(".arbors-beta-discover");
-  const saved = workspace.querySelector(".arbors-beta-saved");
   const discoveryPage = workspace.querySelector(".arbors-beta-page");
   const savedPanel = workspace.querySelector("#arbor-view-panel");
   const savedView = mountArborView({
@@ -163,23 +161,24 @@ export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, re
   }
 
   function showTopics() {
-    const { total, ready, topics } = results;
+    const { total, ready } = results;
+    const topics = results.topics.filter(topic => topic.primary);
     const waiting = ready < total;
     if (!topics.length) {
       const message = waiting ? "Waiting for active note text to finish loading."
-        : total ? "No recurring topics found yet." : "Add an active note to get started.";
+        : total ? "When you return to an idea across several notes, its connections will appear here." : "Add an active note to get started.";
       status(message);
       return;
     }
     status(waiting ? ready + " of " + total + " active notes are ready to check."
-      : "Suggested topics from " + noteCount(ready) + ".");
+      : "Ideas you’ve returned to in your writing.");
     const list = element("ul", "arbors-beta-list");
     for (const topic of topics) {
       const item = element("li");
       const button = action("", "arbors-beta-topic", () => go({ view: "topic", topicId: topic.id }));
-      const preview = topic.passages[0]?.excerpt;
+      const preview = topic.preview;
       const label = element("span", "arbor-topic-name", topic.title);
-      if (preview) label.append(element("span", "arbor-topic-preview", preview));
+      if (preview) label.append(element("span", "arbor-topic-preview", "“" + preview + "”"));
       button.setAttribute("aria-label", topic.title + " " + noteCount(topic.noteCount));
       button.append(label, element("small", "", noteCount(topic.noteCount)));
       item.append(button);
@@ -203,14 +202,9 @@ export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, re
       return;
     }
     const collection = route.view === "collection";
-    const save = async () => {
-      const location = await savedView.saveSuggestion(topic.title, verified.map(item => item.anchor));
-      if (request === generation && isEnabled()) go({view:"saved", location});
-    };
     const manage = surface => go({view:"saved", location:{type:"theme", id:topic.id, surface}});
     explorer.show({
       topic, topics, verified, route, focus,
-      save: collection ? null : save,
       manage: collection ? manage : null
     });
   }
@@ -249,8 +243,6 @@ export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, re
       return;
     }
     const savedRoute = route.view === "saved";
-    discover.setAttribute("aria-pressed", String(!savedRoute));
-    saved.setAttribute("aria-pressed", String(savedRoute));
     if (savedRoute) {
       discoveryPage.hidden = true;
       content.replaceChildren();
@@ -307,7 +299,7 @@ export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, re
     const currentTopic = () => results?.topics.find(topic => topic.id === next.topicId);
     show(currentTopic()?.title || "Arbors", next.view === "topic", focus);
     if (!results) {
-      status("Finding topics in your active notes…");
+      status("Looking for recurring ideas…");
       const found = await findTopics(request);
       if (request !== generation || !isEnabled()) return;
       results = found;
@@ -338,8 +330,8 @@ export function mountArborsBeta({ workspace, launch, returnButton, isEnabled, re
     if (!workspace.hidden && route?.view === "collection" && isEnabled()) renderRoute(route, false);
   });
   back.addEventListener("click", () => go({ view: "topics" }));
-  discover.addEventListener("click", () => go({ view: "topics" }));
-  saved.addEventListener("click", () => go({ view: "saved", location: { type: "library" } }));
+
+
   returnButton.addEventListener("click", () => {
     if (directVisit) history.back();
   });

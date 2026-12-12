@@ -1503,6 +1503,7 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
   --about-toggle-size: calc(32px / var(--app-scale));
   --about-drawer-width: min(var(--about-drawer-max-width), calc(100% - var(--about-toggle-size) - 2.25rem));
   --about-drawer-top: calc(4rem + var(--about-drawer-inset));
+  --about-drawer-space: calc(var(--about-drawer-width) + var(--about-drawer-inset));
   --about-drawer-motion: 240ms cubic-bezier(.22, .75, .25, 1);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1519,8 +1520,44 @@ body.is-resizing-pane, body.is-resizing-pane * { cursor: col-resize !important; 
 #note-pane:has(#note-attach-button:not([hidden])):has(#note-move-folder-button:not([hidden])) {
   --about-drawer-width: min(var(--about-drawer-max-width), calc(100% - 3 * var(--about-toggle-size) - 5rem));
 }
-.has-about-note #note-pane #note-workspace .editor-header:has(.arbors-beta-return[hidden]) {
-  padding-inline-end: calc(var(--about-drawer-width) + var(--about-drawer-inset) + .55rem);
+.has-about-note #note-pane:not(.about-below) #note-workspace .editor-header:has(.arbors-beta-return[hidden]) {
+  padding-inline-end: calc(var(--about-drawer-space) + .55rem);
+}
+/* Leave the original percentage width relative to the entire editor. Only the
+   center moves, by half the space occupied by the open drawer and its inset. */
+#note-page { left: 0; transition: left var(--about-drawer-motion); }
+.has-about-note #note-pane:not(.about-below) #note-page {
+  left: calc(var(--about-drawer-space) / -2);
+}
+
+/* Keep the writing controls accessible when editing beside the drawer. */
+.has-about-note #note-pane:not(.about-below) #editor-formatting-tools {
+  translate: calc((var(--about-drawer-max-width) + var(--about-drawer-inset)) / -2) 0;
+  max-width: calc(100% - var(--about-drawer-space) - 12px);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.has-about-note #note-pane:not(.about-below) #editor-insert-menu {
+  right: calc(var(--about-drawer-space) + var(--about-drawer-inset));
+}
+
+/* Stack the two independently scrolling surfaces if the full note cannot fit. */
+#note-pane.about-below { --about-bottom-space: 44%; }
+#note-pane.about-below .about-note-panel {
+  inset: auto var(--about-drawer-inset) var(--about-drawer-inset);
+  margin-inline: auto;
+  width: min(var(--about-drawer-max-width), 100% - 2 * var(--about-drawer-inset));
+  height: calc(var(--about-bottom-space) - 2 * var(--about-drawer-inset));
+  transform: translateY(calc(100% + var(--about-drawer-inset)));
+}
+#note-pane.about-below .about-note-panel.is-open { transform: none; }
+#note-pane.about-below #note-editor-column { transition: height var(--about-drawer-motion); }
+.has-about-note #note-pane.about-below #note-editor-column { height: calc(100% - var(--about-bottom-space)); }
+/* A focused mobile editor normally requests the entire viewport height. */
+.has-about-note #note-pane.about-below #note-workspace { position: relative; min-height: 0; }
+@media (max-height: 520px) {
+  #note-pane.about-below .about-note-panel { overflow-y: auto; }
+  #note-pane.about-below .about-note-content { flex: none; overflow: visible; }
 }
 .about-note-panel {
   position: absolute;

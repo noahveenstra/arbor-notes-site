@@ -1,6 +1,12 @@
 // Entries are bundled with the shell and ordered by publication, newest first.
-export const WEB_VERSION = "0.1.76";
+export const WEB_VERSION = "0.1.77";
 export const releaseNotes = [
+  {
+    version: "0.1.77", date: "2026-12-11",
+    Fixed: [
+      "Opening About this Note now centers the title and body beside the panel without changing line breaks. When space is tight, the panel opens below the note."
+    ],
+  },
   {
     version: "0.1.76", date: "2026-12-11",
     Improved: [

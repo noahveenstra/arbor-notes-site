@@ -6270,13 +6270,25 @@
     if (name === "information") { renderAboutHistory(); void loadAboutMembership(); }
   }
 
+  // Compare the full note and drawer widths, including a gutter on each side.
+  // Keep the editor width independent of the dock position to avoid feedback.
+  function placeAboutPanel() {
+    const pane = $("note-pane");
+    const panel = $("about-note-panel");
+    if (panel.hidden) return;
+    const inset = parseFloat(getComputedStyle(panel).right);
+    const available = pane.clientWidth - panel.offsetWidth - inset;
+    pane.classList.toggle("about-below", available < $("note-page").offsetWidth + 2 * inset);
+  }
+
+  const aboutLayout = new ResizeObserver(placeAboutPanel);
+
   function toggleAboutPanel(forceOpen, { immediate = false, focus = false } = {}) {
     const panel = $("about-note-panel");
     const open = forceOpen ?? !frame.classList.contains("has-about-note");
     if (!panel || (open && !historyNoteId())) return;
     const toggle = $("note-actions-button");
     window.clearTimeout(state.aboutCloseTimer);
-    frame.classList.toggle("has-about-note", open);
     toggle.setAttribute("aria-expanded", String(open));
     if (open) {
       const wasHidden = panel.hidden;
@@ -6290,11 +6302,16 @@
       setAboutTab("information", false);
       renderAboutPanel();
       if (panel.hidden) return;
+      placeAboutPanel();
+      for (const id of ["note-pane", "note-page", "about-note-panel"]) aboutLayout.observe($(id));
       // Resolve the offscreen position before starting the slide.
       if (wasHidden) panel.getBoundingClientRect();
+      frame.classList.add("has-about-note");
       panel.classList.add("is-open");
       if (focus) $("about-tab-information").focus({ preventScroll: true });
     } else {
+      aboutLayout.disconnect();
+      frame.classList.remove("has-about-note");
       if (!immediate && panel.contains(document.activeElement)) toggle.focus({ preventScroll: true });
       panel.classList.remove("is-open");
       panel.inert = true;
